@@ -82,8 +82,10 @@ func TestOverviewFindingsAndNormalItems(t *testing.T) {
 	if !tt.HasText("需要处理") {
 		t.Errorf("section title 需要处理 missing")
 	}
-	if !tt.HasText("忽略了项目级配置") {
-		t.Errorf("project-config finding missing")
+	// The app reads the global file only and never mentions project
+	// configuration, which does not take effect.
+	if tt.HasText("忽略了项目级配置") || tt.HasText("项目配置") {
+		t.Errorf("project-config notice still shows; texts %q", tt.Texts())
 	}
 	if tt.HasText("Herdr 与本地服务") {
 		t.Errorf("normal items start expanded")
@@ -174,7 +176,7 @@ func TestSidebarNavigationKeepsDraft(t *testing.T) {
 	if a.page.Peek() != PageMembers {
 		t.Fatalf("page = %q", a.page.Peek())
 	}
-	if !tt.HasText("Senior") || !tt.HasText("画师") || !tt.HasText("思考强度") {
+	if !tt.HasText("高级") || !tt.HasText("画师") || !tt.HasText("思考强度") {
 		t.Errorf("members page incomplete; texts %q", tt.Texts())
 	}
 
@@ -283,18 +285,22 @@ func TestMembersTabsSwitchLevels(t *testing.T) {
 	if tt.HasText("更多") || tt.HasText("全局生效") {
 		t.Fatalf("removed members controls still show; texts %q", tt.Texts())
 	}
-	if !tt.HasText("Senior") || !tt.HasText("Junior") || !tt.HasText("Temp") {
+	if !tt.HasText("高级") || !tt.HasText("常规") || !tt.HasText("轻量") || !tt.HasText("临时") {
 		t.Fatalf("level tabs missing; texts %q", tt.Texts())
 	}
+	// Every tab summarizes its level, whether or not it is the one shown.
+	if !tt.HasText("高级，2 个候选") || !tt.HasText("常规，1 个候选") {
+		t.Fatalf("level tab counts missing; texts %q", tt.Texts())
+	}
 	// Mid is the default tab, so its level header shows and Senior's does not.
-	if !tt.HasText("常规成员") || !tt.HasText("1 个候选") || tt.HasText("高级成员") {
+	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
 		t.Fatalf("default tab content wrong; texts %q", tt.Texts())
 	}
-	click(t, tt, "Senior")
-	if !tt.HasText("高级成员") || !tt.HasText("2 个候选") || tt.HasText("常规成员") {
+	click(t, tt, "高级")
+	if !tt.HasText("高级成员") || tt.HasText("常规成员") {
 		t.Errorf("senior tab content wrong; texts %q", tt.Texts())
 	}
-	click(t, tt, "Mid")
+	click(t, tt, "常规")
 	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
 		t.Errorf("mid tab did not come back; texts %q", tt.Texts())
 	}
@@ -446,7 +452,7 @@ func TestMembersReorderAndDelete(t *testing.T) {
 	a, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	click(t, tt, "Senior")
+	click(t, tt, "高级")
 	if got := a.draft().Levels["senior"][0].Agent; got != "claude" {
 		t.Fatalf("first senior agent = %q", got)
 	}
@@ -465,6 +471,57 @@ func TestMembersReorderAndDelete(t *testing.T) {
 	click(t, tt, "删除候选 3")
 	if got := len(a.draft().Levels["senior"]); got != 2 {
 		t.Errorf("senior candidates = %d after delete", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersDragReordersAndReachesTheEnd(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "高级")
+	src, ok := tt.Find("拖动候选 1")
+	if !ok {
+		t.Fatalf("drag handle missing; texts %q", tt.Texts())
+	}
+	dst, ok := tt.Find("候选卡片 2")
+	if !ok {
+		t.Fatalf("second card missing; texts %q", tt.Texts())
+	}
+	// Dropping on the lower half of the second card puts the first
+	// candidate after it, which the up and down buttons cannot do.
+	tt.Drag(src.Center(), ui.Point{X: dst.X + dst.W/2, Y: dst.Y + dst.H - 3})
+	if got := a.draft().Levels["senior"][0].Agent; got != "codex" {
+		t.Errorf("after dragging to the end, first senior agent = %q", got)
+	}
+	if got := a.draft().Levels["senior"][1].Agent; got != "claude" {
+		t.Errorf("after dragging to the end, second senior agent = %q", got)
+	}
+	if m := a.dropMark.Peek(); m.Set {
+		t.Errorf("drop mark left set: %+v", m)
+	}
+	if a.dragSource.Peek() != 0 {
+		t.Errorf("drag source left set: %d", a.dragSource.Peek())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersTabsSummarizeProblems(t *testing.T) {
+	m := app.NewMock()
+	_, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "添加候选")
+	click(t, tt, "添加候选")
+	// Both new candidates are Claude with the CLI default model, so the
+	// third repeats the second: the mid tab and the panel both say one
+	// problem.
+	if !tt.HasText("常规，3 个候选，1 个问题") {
+		t.Fatalf("mid tab summary missing; texts %q", tt.Texts())
+	}
+	if !tt.HasText("1 处问题") {
+		t.Errorf("panel problem badge missing; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }

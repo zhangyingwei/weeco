@@ -54,9 +54,32 @@ func main() {
 		{"members-dark", appui.PageMembers, true, 1024, 720, nil},
 		{"members-narrow", appui.PageMembers, false, 820, 560, nil},
 		{"members-senior", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
-			if err := tt.Click("Senior"); err != nil {
+			if err := tt.Click("高级"); err != nil {
 				log.Fatal(err)
 			}
+		}},
+		{"members-problems", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("添加候选"); err != nil {
+				log.Fatal(err)
+			}
+			if err := tt.Click("添加候选"); err != nil {
+				log.Fatal(err)
+			}
+		}},
+		{"members-dragging", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("高级"); err != nil {
+				log.Fatal(err)
+			}
+			src, ok := tt.Find("拖动候选 1")
+			if !ok {
+				log.Fatal("drag handle missing")
+			}
+			dst, ok := tt.Find("候选卡片 2")
+			if !ok {
+				log.Fatal("second card missing")
+			}
+			tt.PressButton(src.Center(), 0, 1)
+			tt.MoveTo(ui.Point{X: dst.X + dst.W/2, Y: dst.Y + dst.H*0.7})
 		}},
 		{"agents-light", appui.PageAgents, false, 1024, 720, nil},
 		{"agents-dark", appui.PageAgents, true, 1024, 720, nil},

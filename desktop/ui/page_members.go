@@ -9,12 +9,61 @@ import (
 	"weeco/desktop/internal/app"
 )
 
-var levelTitles = map[string]struct{ Title, Sub string }{
-	"senior": {"Senior", "高级成员"},
-	"mid":    {"Mid", "常规成员"},
-	"junior": {"Junior", "轻量成员"},
-	"temp":   {"Temp", "临时成员"},
+// levelNames is the human name of each level; levelShort names them in the
+// tabs, where the control already says they are members.
+var levelNames = map[string]string{
+	"senior": "高级成员",
+	"mid":    "常规成员",
+	"junior": "轻量成员",
+	"temp":   "临时成员",
 }
+
+var levelShort = map[string]string{
+	"senior": "高级",
+	"mid":    "常规",
+	"junior": "轻量",
+	"temp":   "临时",
+}
+
+// segmentOn is the raised pill of a chosen segment: white in light mode,
+// a lighter gray in dark mode, as a Mac segmented control's.
+var segmentOn = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#3A3A3C"))
+
+// dropBorder marks the card a dragged candidate is over, while the solid
+// bar inside its edge marks which side it will land on.
+var dropBorder = s.LightDark(s.RGBA(0, 122, 255, 0.4), s.RGBA(10, 132, 255, 0.5))
+
+// metaFg is for the small counts and keys inside chips, where TextMuted is
+// a little too low in contrast at 11px.
+var metaFg = s.LightDark(s.Hex("#5F5F64"), s.Hex("#C7C7CC"))
+
+var (
+	segmentTrack = s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Stretch), s.Padding(2), s.Gap(2),
+		s.Radius(9), s.NoShrink(true),
+		s.Background(insetBG), s.BorderWidth(1), s.BorderColor(separator),
+	)
+	segmentItem = s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(6),
+		s.Padding(5, 9), s.Radius(7), s.NoShrink(true),
+		s.Hover(s.Background(hoverRow)),
+		s.Checked(
+			s.Background(segmentOn),
+			s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.16)}),
+		),
+	)
+	segmentText  = s.Of(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+	segmentCount = s.Of(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(metaFg))
+	countPill    = s.Of(
+		s.MinWidth(18), s.Height(17), s.Padding(0, 5), s.Radius(5),
+		s.Background(hoverRow), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	)
+	keyChipBox = s.Of(
+		s.Padding(2, 6), s.Radius(4), s.Background(hoverRow),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	)
+	keyChipText = s.Of(s.FontSize(11), s.Font(monoFamily()), s.TextColor(metaFg))
+)
 
 var agentOptions = []string{"Claude", "Codex", "Pi", "OMP"}
 
@@ -45,9 +94,9 @@ func (a *App) membersPage() {
 	})
 }
 
-// configNotices keeps the two configuration states that need a warning
-// without the configuration card the page used to show. Both are hidden in
-// the normal case, so the page starts with the level tabs.
+// configNotices shows the one configuration state that needs a warning: a
+// global file that could not be read. It is hidden in the normal case, so
+// the page starts with the level tabs.
 func (a *App) configNotices() {
 	ui.Show(func() bool { return a.cfgErr.Get() != "" }, func() {
 		ui.Row().Style(
@@ -60,26 +109,47 @@ func (a *App) configNotices() {
 			}).Style(captionStyle, s.TextColor(dangerFg), s.Grow(1), s.LineHeight(1.45))
 		})
 	})
-	ui.Show(func() bool { return a.reportValue().Config.IgnoredProjectConfig != "" }, func() {
-		ui.Row().Style(
-			s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(8),
-			s.Align(s.Center), s.Background(warningBG),
-		).Children(func() {
-			ui.Icon(iconInfo).Style(s.Width(13), s.Height(13), s.TextColor(warningFg))
-			ui.Text(func() string {
-				return "项目配置 " + a.reportValue().Config.IgnoredProjectConfig + " 已忽略；只读取全局配置。"
-			}).Style(captionStyle, s.TextColor(warningFg), s.Grow(1), s.LineHeight(1.45))
-		})
+}
+
+// levelTabs picks the level being edited and summarizes every level: how
+// many candidates it has, and whether any of them has a problem. One level
+// is shown at a time so its candidates get the full width.
+func (a *App) levelTabs() {
+	parts := ui.SegmentedBase(a.levelTab)
+	parts.Group.Label("成员等级").Style(segmentTrack, s.Width(s.Fill), s.MaxWidth(520))
+	parts.Group.Children(func() {
+		for _, name := range app.LevelNames {
+			a.levelTabSegment(parts.Segment(), name)
+		}
 	})
 }
 
-// levelTabs picks the level being edited. One level is shown at a time so the
-// candidates get the full width and the page keeps a single hierarchy.
-func (a *App) levelTabs() {
-	tabs := ui.Segmented(a.levelTab, "Senior", "Mid", "Junior", "Temp")
-	tabs.Label("成员等级")
-	tabs.FillEqually()
-	tabs.Style(s.MaxWidth(460))
+func (a *App) levelTabSegment(seg ui.Element, name string) {
+	level := a.level(name)
+	seg.Style(segmentItem, s.Width(0), s.Grow(1), s.MaxLines(1))
+	seg.Label(func() string {
+		text := fmt.Sprintf("%s，%d 个候选", levelShort[name], len(level.rows.Get()))
+		if n := a.levelProblemCount(name); n > 0 {
+			text += fmt.Sprintf("，%d 个问题", n)
+		}
+		return text
+	})
+	seg.Tooltip(func() string {
+		text := fmt.Sprintf("%d 个候选", len(level.rows.Get()))
+		if n := a.levelProblemCount(name); n > 0 {
+			text += fmt.Sprintf("，%d 个问题", n)
+		}
+		return levelNames[name] + "：" + text
+	})
+	seg.Children(func() {
+		ui.Text(levelShort[name]).Style(segmentText)
+		ui.Box().Style(countPill).Children(func() {
+			ui.Text(func() string { return fmt.Sprint(len(level.rows.Get())) }).Style(segmentCount)
+		})
+		ui.Show(func() bool { return a.levelProblemCount(name) > 0 }, func() {
+			ui.Icon(iconWarning).Style(s.Width(11), s.Height(11), s.TextColor(dangerFg))
+		})
+	})
 }
 
 func (a *App) levelEditor() {
@@ -92,17 +162,21 @@ func (a *App) levelEditor() {
 }
 
 func (a *App) levelPanel(level *levelState) {
-	meta := levelTitles[level.name]
 	ui.Column().Style(pageEnter, s.Gap(10)).Children(func() {
 		row(func() {
-			ui.Text(meta.Sub).Style(s.FontSize(15), s.FontWeight(s.Semibold))
+			ui.Text(levelNames[level.name]).Style(s.FontSize(15), s.FontWeight(s.Semibold))
+			ui.Box().Style(keyChipBox).Tooltip("命令行 --level " + level.name).Children(func() {
+				ui.Text(level.name).Style(keyChipText)
+			})
 			if level.name == app.DefaultLevel {
 				badge("默认", tone{fg: infoFg, bg: infoBG})
 			}
 			ui.Spacer()
-			ui.Text(func() string {
-				return fmt.Sprintf("%d 个候选", len(level.rows.Get()))
-			}).Style(captionStyle)
+			ui.Show(func() bool { return a.levelProblemCount(level.name) > 0 }, func() {
+				ui.Badge(func() string {
+					return fmt.Sprintf("%d 处问题", a.levelProblemCount(level.name))
+				}).Style(badgeStyle, s.Background(dangerBG), s.TextColor(dangerFg))
+			})
 		})
 		ui.Text(func() string {
 			return app.LevelDescriptions[level.name] + "。按顺序尝试，第一个失败时自动切换到下一个。"
@@ -118,56 +192,19 @@ func (a *App) levelPanel(level *levelState) {
 }
 
 // candidateCard is one candidate. The first line names the attempt (agent and
-// model), the second line sets how hard it thinks and changes its priority.
-// The number badge is the priority; dragging the card reorders it.
+// model), the second sets how hard it thinks and changes its priority. The
+// number badge is the priority; dragging the handle reorders the card.
 func (a *App) candidateCard(level *levelState, c *candidateState) {
 	index := func() int { return a.indexOf(level, c.id) }
-	ui.Column().Style(
+	card := ui.Column().Style(
 		s.Width(s.Fill), s.Padding(12, 14), s.Radius(10), s.Gap(9),
-		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(separator),
-	).OnDrop(func(src dragCandidate, _ ui.Point) {
-		if src.Level == level.name {
-			a.moveBefore(level, src.ID, c.id)
-		}
-	}).Children(func() {
+		s.Background(s.Palette.Background),
+		s.Dynamic(func() s.Attr { return a.candidateCardLook(level, c) }),
+	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			grip := ui.Box().Style(
-				s.Width(14), s.Height(26), s.Align(s.Center), s.Justify(s.Center),
-				s.Cursor(s.CursorGrab), s.Radius(4), s.Hover(s.Background(hoverRow)),
-			).Tooltip("拖动排序").Drag(dragCandidate{Level: level.name, ID: c.id})
-			grip.Children(func() {
-				ui.Icon(iconGrip).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
-			})
-
-			priority := ui.Box().Style(
-				s.Width(22), s.Height(22), s.Radius(999),
-				s.Align(s.Center), s.Justify(s.Center),
-				s.Dynamic(func() s.Attr {
-					if index() == 0 {
-						return s.Background(s.Palette.Accent)
-					}
-					return s.Background(insetBG)
-				}),
-			).Label(func() string {
-				return fmt.Sprintf("候选 %d", index()+1)
-			})
-			priority.Children(func() {
-				ui.Text(func() string { return fmt.Sprintf("%d", index()+1) }).Style(
-					s.FontSize(11), s.FontWeight(s.Semibold),
-					s.Dynamic(func() s.Attr {
-						if index() == 0 {
-							return s.TextColor(s.Palette.AccentText)
-						}
-						return s.TextColor(s.Palette.TextMuted)
-					}),
-				)
-			})
-
+			a.candidateHandle(level, c, index)
 			ui.Select(c.agent, agentOptions).Label("Agent").Style(fieldStyle, s.Width(118))
-			ui.Combobox(c.model, func() []string { return modelOptions(c.agent.Get()) }).
-				Placeholder("CLI 默认模型").
-				Label("模型").
-				Style(fieldStyle, s.Grow(1), s.MinWidth(150))
+			modelField(c)
 
 			remove := iconButton("删除候选", iconTrash, func() { a.removeCandidate(level, c.id) }).
 				Label(func() string { return fmt.Sprintf("删除候选 %d", index()+1) }).
@@ -175,14 +212,19 @@ func (a *App) candidateCard(level *levelState, c *candidateState) {
 			remove.Style(s.Width(26), s.Height(26))
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 0, 44)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 0, 50)).Children(func() {
 			ui.Text("思考强度").Style(captionStyle)
-			ui.Segmented(c.effort, "无", "低", "中", "高").
-				Label("思考强度").
-				Style(s.Width(180))
+			effort := ui.SegmentedBase(c.effort)
+			effort.Group.Label("思考强度").Style(segmentTrack, s.Width(180)).Children(func() {
+				for _, label := range []string{"无", "低", "中", "高"} {
+					seg := effort.Segment().Style(segmentItem, s.Width(0), s.Grow(1), s.MaxLines(1)).
+						Children(func() { ui.Text(label).Style(segmentText) })
+					seg.Label(label)
+				}
+			})
 			ui.Spacer()
 			ui.Show(func() bool { return index() == 0 }, func() {
-				ui.Text("首选").Style(captionStyle, s.TextColor(s.Palette.Accent))
+				badge("首选", tone{fg: infoFg, bg: infoBG})
 			})
 			up := iconButton("上移", iconUp, func() { a.moveCandidate(level, c.id, -1) }).
 				Label(func() string { return fmt.Sprintf("上移候选 %d", index()+1) }).
@@ -195,13 +237,146 @@ func (a *App) candidateCard(level *levelState, c *candidateState) {
 		})
 
 		ui.Show(func() bool { return a.problemFor(level.name, c.id) != "" }, func() {
-			ui.Row().Style(s.Gap(6), s.Padding(0, 0, 0, 44)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Padding(0, 0, 0, 50)).Children(func() {
 				ui.Icon(iconWarning).Style(s.Width(12), s.Height(12), s.TextColor(dangerFg))
 				ui.Text(func() string { return a.problemFor(level.name, c.id) }).
 					Style(captionStyle, s.TextColor(dangerFg), s.Grow(1))
 			})
 		})
+
+		ui.Show(func() bool { return a.dropSide(level, c, false) }, func() {
+			dropBar(true)
+		})
+		ui.Show(func() bool { return a.dropSide(level, c, true) }, func() {
+			dropBar(false)
+		})
 	})
+
+	// The card is also a drop target for the handle it holds. The point is
+	// in window coordinates; the half of the card it is in picks the side
+	// the candidate lands on.
+	card.Label(func() string { return fmt.Sprintf("候选卡片 %d", index()+1) })
+	card.OnDragMove(func(src dragCandidate, at ui.Point) {
+		if src.Level != level.name || src.ID == c.id {
+			return
+		}
+		r := card.Bounds()
+		a.dropMark.Set(dropMark{
+			Level: level.name, ID: c.id,
+			After: at.Y > r.Y+r.H/2, Set: true,
+		})
+	})
+	card.OnDragOver(func(src dragCandidate, over bool) {
+		if over || src.Level != level.name {
+			return
+		}
+		if m := a.dropMark.Peek(); m.Set && m.Level == level.name && m.ID == c.id {
+			a.dropMark.Set(dropMark{})
+		}
+	})
+	card.OnDrop(func(src dragCandidate, at ui.Point) {
+		if src.Level != level.name {
+			return
+		}
+		r := card.Bounds()
+		a.moveRelative(level, src.ID, c.id, at.Y > r.Y+r.H/2)
+		a.clearDrag()
+	})
+}
+
+// candidateHandle is the grip and priority number together: one drag
+// target large enough to grab, and the row's place in the fallback order.
+func (a *App) candidateHandle(level *levelState, c *candidateState, index func() int) {
+	handle := ui.Box().Style(
+		s.Width(42), s.Height(28), s.Align(s.Center), s.Justify(s.Center),
+		s.Direction(s.Horizontal), s.Gap(6), s.Radius(6),
+		s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverRow)),
+	).Tooltip("拖动排序").Drag(dragCandidate{Level: level.name, ID: c.id})
+	handle.Label(func() string { return fmt.Sprintf("拖动候选 %d", index()+1) })
+	handle.OnDragging(func(on bool) {
+		if !on {
+			a.clearDrag()
+			return
+		}
+		a.dragSource.Set(c.id)
+		a.dropMark.Set(dropMark{})
+	})
+	handle.Children(func() {
+		ui.Icon(iconGrip).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
+		priority := ui.Box().Style(
+			s.Width(22), s.Height(22), s.Radius(999),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.Dynamic(func() s.Attr {
+				if index() == 0 {
+					return s.Background(s.Palette.Accent)
+				}
+				return s.Background(insetBG)
+			}),
+		).Label(func() string {
+			return fmt.Sprintf("候选 %d", index()+1)
+		})
+		priority.Children(func() {
+			ui.Text(func() string { return fmt.Sprintf("%d", index()+1) }).Style(
+				s.FontSize(11), s.FontWeight(s.Semibold),
+				s.Dynamic(func() s.Attr {
+					if index() == 0 {
+						return s.TextColor(s.Palette.AccentText)
+					}
+					return s.TextColor(s.Palette.TextMuted)
+				}),
+			)
+		})
+	})
+}
+
+// modelField is the model combobox with the chevron a drop-down has. The
+// chevron takes no input, so a click on it still opens the field's
+// suggestions; typing a model the list does not know still works.
+func modelField(c *candidateState) ui.Element {
+	box := ui.Box().Style(s.Grow(1), s.MinWidth(150), s.Direction(s.Horizontal))
+	box.Children(func() {
+		ui.Combobox(c.model, func() []string { return modelOptions(c.agent.Get()) }).
+			Placeholder("CLI 默认模型").
+			Label("模型").
+			Style(fieldStyle, s.Width(s.Fill), s.Padding(6, 30, 6, 10))
+		ui.Icon(iconChevronDown).Style(
+			s.Width(10), s.Height(10),
+			s.Position(s.Absolute), s.Right(11), s.Top(10),
+			s.TextColor(s.Palette.TextMuted),
+		).IgnoreInput(true)
+	})
+	return box
+}
+
+func (a *App) candidateCardLook(level *levelState, c *candidateState) s.Attr {
+	if m := a.dropMark.Get(); m.Set && m.Level == level.name && m.ID == c.id {
+		return s.Of(s.BorderWidth(1), s.BorderColor(dropBorder))
+	}
+	if a.dragSource.Get() == c.id {
+		return s.Of(s.Opacity(0.4), s.BorderWidth(1), s.BorderColor(separator))
+	}
+	return s.Of(s.BorderWidth(1), s.BorderColor(separator))
+}
+
+// dropSide reports whether the dragged candidate would land on this card,
+// on the side after says.
+func (a *App) dropSide(level *levelState, c *candidateState, after bool) bool {
+	m := a.dropMark.Get()
+	return m.Set && m.Level == level.name && m.ID == c.id && m.After == after
+}
+
+// dropBar is the solid line inside the edge a dragged candidate lands on.
+func dropBar(top bool) {
+	style := s.Of(
+		s.Position(s.Absolute), s.Left(12), s.Right(12), s.Height(2), s.Radius(1),
+		s.Background(s.Palette.Accent),
+	)
+	if top {
+		style = s.Of(style, s.Top(-1))
+	} else {
+		style = s.Of(style, s.Bottom(-1))
+	}
+	ui.Box().Style(style)
 }
 
 func (a *App) addCandidateButton(level *levelState) {
@@ -261,6 +436,18 @@ func (a *App) indexOf(level *levelState, id int) int {
 		}
 	}
 	return -1
+}
+
+// levelProblemCount is how many validation problems the level has, for the
+// tab summary and the panel's problem badge.
+func (a *App) levelProblemCount(name string) int {
+	n := 0
+	for _, problem := range a.problems() {
+		if problem.Level == name {
+			n++
+		}
+	}
+	return n
 }
 
 // problemFor is the first problem of one candidate row, for its inline

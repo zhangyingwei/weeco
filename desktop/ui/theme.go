@@ -152,13 +152,14 @@ var (
 var (
 	buttonStyle     = s.Of(s.Height(30), s.Padding(0, 14), s.Radius(7), s.FontSize(13), s.FontWeight(s.Medium))
 	smallButton     = s.Of(s.Height(26), s.Padding(0, 10), s.Radius(6), s.FontSize(12))
-	iconButtonStyle = s.Of(s.Width(28), s.Height(28), s.Padding(0), s.Radius(6), s.Justify(s.Center))
-	plainButton     = s.Of(s.Height(28), s.Padding(0, 8), s.Radius(6), s.FontSize(12), s.Hover(s.Background(hoverRow)))
-	fieldStyle      = s.Of(s.Height(30), s.Radius(7), s.FontSize(13))
-	badgeStyle      = s.Of(s.Padding(2, 8), s.Radius(6), s.FontSize(11), s.FontWeight(s.Medium))
-	dotStyle        = s.Of(s.Width(8), s.Height(8), s.Radius(999), s.NoShrink(true))
-	dividerStyle    = s.Of(s.Width(s.Fill), s.Height(1), s.Background(separator))
-	pageEnter       = s.Of(ui.Animate(&ui.Transition{
+	iconButtonStyle = s.Of(s.Width(28), s.Height(28), s.Padding(0), s.Radius(6), s.Justify(s.Center),
+		s.Disabled(s.Opacity(0.35)))
+	plainButton  = s.Of(s.Height(28), s.Padding(0, 8), s.Radius(6), s.FontSize(12), s.Hover(s.Background(hoverRow)))
+	fieldStyle   = s.Of(s.Height(30), s.Radius(7), s.FontSize(13))
+	badgeStyle   = s.Of(s.Padding(2, 8), s.Radius(6), s.FontSize(11), s.FontWeight(s.Medium))
+	dotStyle     = s.Of(s.Width(8), s.Height(8), s.Radius(999), s.NoShrink(true))
+	dividerStyle = s.Of(s.Width(s.Fill), s.Height(1), s.Background(separator))
+	pageEnter    = s.Of(ui.Animate(&ui.Transition{
 		Animation: ui.Animation{Duration: 160_000_000, Ease: ui.EaseOut},
 		Opacity:   true, Pose: true,
 	}), s.Enter(s.Opacity(0), s.X(10)))

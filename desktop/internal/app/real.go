@@ -378,9 +378,8 @@ func mapReport(rep desktop.Report) Report {
 			Findings:          mapFindings(rep.Herdr.Findings),
 		},
 		Config: ConfigReport{
-			Path:                 rep.Config.Path,
-			IgnoredProjectConfig: strings.Join(rep.Config.IgnoredProjectConfig, ", "),
-			Legacy:               append([]string(nil), rep.Config.Legacy...),
+			Path:   rep.Config.Path,
+			Legacy: append([]string(nil), rep.Config.Legacy...),
 		},
 		Findings: mapFindings(rep.Findings),
 		Versions: Versions{App: rep.Versions.Weeco},

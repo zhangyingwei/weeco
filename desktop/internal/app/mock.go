@@ -60,9 +60,8 @@ type Services struct {
 }
 
 // Mock is an in-memory Services implementation with data that exercises
-// every state of the UI: a warning finding with an L1 command, a project
-// config that is ignored, a conflict, an unlinked Agent, and one Agent that
-// is not installed.
+// every state of the UI: a warning finding with an L1 command, a conflict,
+// an unlinked Agent, and one Agent that is not installed.
 type Mock struct {
 	mu sync.Mutex
 
@@ -123,7 +122,6 @@ func NewMockGood() *Mock {
 	rep.GeneratedAt = m.now()
 	rep.Herdr.SessionAvailable = true
 	rep.Herdr.Findings = nil
-	rep.Config.IgnoredProjectConfig = ""
 	rep.Findings = nil
 	for i := range rep.Agents {
 		a := &rep.Agents[i]
@@ -531,20 +529,6 @@ func mockReport() Report {
 			},
 		},
 		{
-			ID: "config-project-ignored", Severity: SeverityWarning,
-			Title:   "忽略了项目级配置",
-			Summary: "发现项目中的 .weeco/config.json；v1 只读取全局配置。",
-			Detail:  "项目配置不会合并。若其中的等级候选仍需要，请手动复制到全局配置。",
-			Evidence: []string{
-				"~/.weeco/config.json ← 全局配置（生效）",
-				"./.weeco/config.json ← 已忽略",
-			},
-			Actions: []Action{
-				{Kind: ActionNavigate, Label: "查看成员配置", Value: "members"},
-				{Kind: ActionOpenURL, Label: "了解配置规则", Value: docs + "#config"},
-			},
-		},
-		{
 			ID: "herdr-session", Severity: SeverityInfo,
 			Title:   "还没有激活的 Herdr 会话",
 			Summary: "环境已就绪，但启动团队需要 Herdr 中的 Agent pane。",
@@ -573,8 +557,7 @@ func mockReport() Report {
 		},
 		Agents: agents,
 		Config: ConfigReport{
-			Path:                 "~/.weeco/config.json",
-			IgnoredProjectConfig: "./.weeco/config.json",
+			Path: "~/.weeco/config.json",
 		},
 		Versions: Versions{App: "1.0.0", CLI: "0.12.2", Skills: "0.12.2"},
 		Skills: []SkillStatus{

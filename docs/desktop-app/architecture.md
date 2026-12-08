@@ -31,7 +31,7 @@ v1 不做：
 1. **App = weeco + 其他**：App 内置 weeco CLI；升级 App 即升级 CLI、技能源和链接。
 2. **唯一安装**：`~/.weeco/bin/weeco` 是唯一二进制；PATH 入口和 Agent 技能目录只放链接或 shim。
 3. **唯一技能源**：`~/.weeco/skills/weeco/`；所有 Agent 目录链接到这里。
-4. **全局配置**：只读 `~/.weeco/config.json`；项目配置被忽略并警告，提供迁移入口。
+4. **全局配置**：只读 `~/.weeco/config.json`；App 不扫描、不提示项目配置，也不提供迁移入口。
 5. **L1 外部依赖**：Herdr/Agent 相关修复只展示命令和文档，不代跑。
 6. **UI**：MyGo 原生 UI，不使用 WebView；所有平台统一 Mac App 设计语言。
 7. **MyGo 是薄壳**：业务逻辑放在根模块，App 只做绑定、页面、动画和桌面集成。
@@ -59,7 +59,7 @@ weeco/                         # 根模块，保持 go 1.24
 
 ### 4.1 `internal/config`
 
-- `Load(projectDir string)` 只读全局 `~/.weeco/config.json`；若 `projectDir/.weeco/config.json` 存在，记录到 `Config.IgnoredProjectConfig`，不合并。
+- `Load(projectDir string)` 只读全局 `~/.weeco/config.json`；若 `projectDir/.weeco/config.json` 存在，记录到 `Config.IgnoredProjectConfig`，不合并。桌面 App 使用 `LoadGlobalAt`，不扫描项目目录，因此界面中没有项目配置提示。
 - `config init --project` 返回明确错误，说明项目配置已停用。
 - `config check` / `weeco start` 发现被忽略的项目配置时输出一次性警告。
 - 新增 `SaveGlobal(*Config) error`：原子写、先备份、校验后写。
@@ -243,7 +243,7 @@ App 不执行以上命令。
 单窗口，侧边栏三项 + 关于：
 
 1. **概览**：环境体检。只列需要处理的 findings；正常项折叠；L1 命令卡片支持复制；`重新检测`。
-2. **成员配置**：等级切换（Senior/Mid/Junior/Temp）与候选编辑（agent/model/effort）、排序、增删；画师只读；保存/丢弃/校验。
+2. **成员配置**：等级切换（高级/常规/轻量/临时，切换条显示各等级候选数与问题提示）与候选编辑（agent/model/effort）、拖动或上下移动排序、增删；画师只读；保存/丢弃/校验。
 3. **Agent 集成**：已安装 Agent 列表；weeco 技能勾选/状态/修复；未安装折叠。
 4. **关于**：App/CLI/技能版本、路径、检查更新、复制诊断信息。
 
@@ -284,7 +284,7 @@ App 不执行以上命令。
 - 检测 fixture 测试：Herdr status JSON、integration 文本、agent 版本、link 状态。
 - 链接测试：symlink/junction、broken、foreign、conflict、copy、source stale。
 - 配置测试：global-only、项目配置忽略警告、迁移、原子保存、备份。
-- UI 测试：首页 findings、成员配置保存/校验、Agent 勾选/冲突弹窗、⌘S/⌘R、深色模式。
+- UI 测试：首页 findings、成员配置保存/校验、等级切换摘要（候选数与问题）、拖动到末尾与上下移动、Agent 勾选/冲突弹窗、⌘S/⌘R、深色模式。
 - 跨平台：Windows 构建与启动（10.222.0.11）；Linux 构建；记录未验证项。
 - 真实验收：安装 App → 自动安装 weeco → 链接 Agent → 编辑 levels → 重启 Agent 后 `/weeco` 可见；旧副本迁移。
 

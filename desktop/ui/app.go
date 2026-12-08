@@ -54,6 +54,8 @@ type App struct {
 	normal     *ui.Signal[bool]
 	levels     []*levelState
 	levelTab   *ui.Signal[int]
+	dragSource *ui.Signal[int]
+	dropMark   *ui.Signal[dropMark]
 	nextID     int
 	cfgPath    *ui.Signal[string]
 	saved      *ui.Signal[app.Config]
@@ -85,6 +87,8 @@ func New(svc app.Services) *App {
 		busy:            ui.NewSignal(false),
 		normal:          ui.NewSignal(false),
 		levelTab:        ui.NewSignal(levelTabIndex(app.DefaultLevel)),
+		dragSource:      ui.NewSignal(0),
+		dropMark:        ui.NewSignal(dropMark{}),
 		cfgPath:         ui.NewSignal(""),
 		saved:           ui.NewSignalFunc(app.Config{}, app.Config.Equal),
 		cfgErr:          ui.NewSignal(""),
@@ -384,23 +388,54 @@ type dragCandidate struct {
 	ID    int
 }
 
-func (a *App) moveBefore(level *levelState, sourceID, targetID int) {
+// dropMark is where a dragged candidate would land: on which card, and on
+// which side of it. Set is false while nothing is dragged over a card.
+type dropMark struct {
+	Level string
+	ID    int
+	After bool
+	Set   bool
+}
+
+func (a *App) clearDrag() {
+	a.dragSource.Set(0)
+	a.dropMark.Set(dropMark{})
+}
+
+// moveRelative moves one candidate before or after another. The target's
+// position is read after the source is taken out, so the two orders agree
+// whether the source was above or below the target.
+func (a *App) moveRelative(level *levelState, sourceID, targetID int, after bool) {
+	if sourceID == targetID {
+		return
+	}
 	rows := level.rows.Peek()
-	var source *candidateState
-	var out []*candidateState
+	source := (*candidateState)(nil)
+	rest := make([]*candidateState, 0, len(rows))
 	for _, row := range rows {
 		if row.id == sourceID {
 			source = row
 			continue
 		}
-		if row.id == targetID && source != nil {
-			out = append(out, source)
-		}
-		out = append(out, row)
+		rest = append(rest, row)
 	}
-	if source == nil || len(out) != len(rows) {
+	if source == nil {
 		return
 	}
+	at := len(rest)
+	for i, row := range rest {
+		if row.id == targetID {
+			at = i
+			if after {
+				at++
+			}
+			break
+		}
+	}
+	out := make([]*candidateState, 0, len(rows))
+	out = append(out, rest[:at]...)
+	out = append(out, source)
+	out = append(out, rest[at:]...)
 	level.rows.Set(out)
 }
 
@@ -768,18 +803,11 @@ func (a *App) saveBar() {
 	ui.Row().Style(saveBarStyle).Children(func() {
 		statusDot(tone{label: "未保存", fg: warningFg})
 		ui.Text("有未保存的更改").Style(bodyStyle, s.FontWeight(s.Medium))
-		ui.Text(func() string {
-			n := len(a.problems())
-			if n == 0 {
-				return "全部字段有效"
-			}
-			return fmt.Sprintf("%d 处问题需修正", n)
-		}).Style(captionStyle, s.Dynamic(func() s.Attr {
-			if len(a.problems()) > 0 {
-				return s.TextColor(dangerFg)
-			}
-			return s.TextColor(mutedFg)
-		}))
+		ui.Show(func() bool { return len(a.problems()) > 0 }, func() {
+			ui.Text(func() string {
+				return fmt.Sprintf("%d 处问题需修正", len(a.problems()))
+			}).Style(captionStyle, s.TextColor(dangerFg))
+		})
 		ui.Spacer()
 		ui.Button("放弃").Style(buttonStyle).OnClick(func() { a.confirmDiscard.Set(true) })
 		ui.PrimaryButton("保存").Style(buttonStyle).

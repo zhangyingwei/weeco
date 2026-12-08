@@ -149,9 +149,8 @@ type AgentReport struct {
 
 // ConfigReport says where the configuration came from.
 type ConfigReport struct {
-	Path                 string
-	IgnoredProjectConfig string
-	Legacy               []string
+	Path   string
+	Legacy []string
 }
 
 // Versions are the three versions the About page shows.
