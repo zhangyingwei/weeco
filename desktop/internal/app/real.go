@@ -602,8 +602,14 @@ func (realConfig) Load() (Config, string, error) {
 }
 
 func (realConfig) Save(cfg Config) error {
-	out := &config.Config{Levels: make(map[string][]config.Candidate, len(cfg.Levels))}
-	for level, candidates := range cfg.Normalize().Levels {
+	cfg = cfg.Normalize()
+	out := &config.Config{
+		Levels: make(map[string][]config.Candidate, len(cfg.Levels)),
+		Artist: config.Candidate{
+			Agent: cfg.Artist.Agent, Model: cfg.Artist.Model, Effort: cfg.Artist.Effort,
+		},
+	}
+	for level, candidates := range cfg.Levels {
 		out.Levels[level] = make([]config.Candidate, 0, len(candidates))
 		for _, c := range candidates {
 			out.Levels[level] = append(out.Levels[level], config.Candidate{
@@ -629,6 +635,9 @@ func fromRootConfig(cfg *config.Config) Config {
 				Agent: c.Agent, Model: c.Model, Effort: c.Effort,
 			})
 		}
+	}
+	out.Artist = Candidate{
+		Agent: cfg.Artist.Agent, Model: cfg.Artist.Model, Effort: cfg.Artist.Effort,
 	}
 	return out
 }

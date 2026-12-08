@@ -202,6 +202,22 @@ func TestRuntimeArtistUsesCodex(t *testing.T) {
 	}
 }
 
+func TestRuntimeArtistUsesConfiguredCandidate(t *testing.T) {
+	f := setupRuntime(t)
+	writeGlobalConfig(t, `{"levels":{},"artist":{"agent":"claude","model":"claude-sonnet-4-5","effort":"high"}}`)
+	if code := Run([]string{"start", "--name", "illustrator", "--role", "artist", "--task", f.task}); code != 0 {
+		t.Fatal("artist start failed")
+	}
+	m := f.run(t).Members["illustrator"]
+	if m.Kind != "claude" || m.Role != "画师" || m.Level != "" || m.Model != "claude-sonnet-4-5" || m.Effort != "high" {
+		t.Fatalf("configured artist member = %+v", m)
+	}
+	args := agentNativeArgs(t, f, m.Agent)
+	if !strings.Contains(args, "--model claude-sonnet-4-5") || !strings.Contains(args, "--effort high") {
+		t.Fatalf("artist model args missing: %q", args)
+	}
+}
+
 func TestRuntimeArtistRejectsLevelModelAndOtherAgents(t *testing.T) {
 	f := setupRuntime(t)
 	for _, args := range [][]string{

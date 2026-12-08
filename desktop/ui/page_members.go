@@ -25,15 +25,59 @@ var levelShort = map[string]string{
 	"temp":   "临时",
 }
 
+// The candidate editor is a grouped list, as Settings is: a small section
+// header with an action menu, then one inset group of 44pt rows.
+var (
+	groupBG       = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E"))
+	settingsGroup = s.Of(
+		s.Width(s.Fill), s.Direction(s.Vertical), s.Radius(10),
+		s.Background(groupBG), s.BorderWidth(1), s.BorderColor(separator),
+		s.Overflow(s.Clip),
+	)
+	settingsRow = s.Of(
+		s.Width(s.Fill), s.Height(44), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Padding(0, 16), s.Gap(8), s.Hover(s.Background(hoverRow)),
+	)
+	rowLabel          = s.Of(s.FontSize(13), s.TextColor(s.Palette.Text), s.NoShrink(true))
+	rowValue          = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.MaxLines(1))
+	sectionHeaderText = s.Of(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Start))
+	modelField        = s.Of(
+		s.Height(44), s.Grow(1), s.MinWidth(120), s.Padding(0, 35, 0, 0),
+		s.Background(s.Transparent), s.BorderWidth(0), s.Radius(0),
+		s.TextAlign(s.End), s.FontSize(13), s.TextColor(s.Palette.Text),
+	)
+	addRow = s.Of(
+		s.Width(s.Fill), s.Height(40), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Justify(s.Start), s.Padding(0, 16), s.Gap(8), s.Radius(8),
+		s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(hoverRow)),
+	)
+	artistRow = s.Of(
+		s.Width(s.Fill), s.Height(52), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Padding(0, 16), s.Gap(12),
+	)
+)
+
+var agentOptions = []string{"Claude", "Codex", "Pi", "OMP"}
+
+var modelsByAgent = map[string][]string{
+	"Claude": {"claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"},
+	"Codex":  {"gpt-5.2", "gpt-5.2-codex"},
+	"Pi":     {"claude-sonnet-4-5", "gpt-5.2"},
+	"OMP":    {"omp-default"},
+}
+
+var effortLabels = []string{"无", "低", "中", "高"}
+
+func modelOptions(agent string) []string {
+	out := []string{"默认"}
+	return append(out, modelsByAgent[agent]...)
+}
+
 // segmentOn is the raised pill of a chosen segment: white in light mode,
 // a lighter gray in dark mode, as a Mac segmented control's.
 var segmentOn = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#3A3A3C"))
 
-// dropBorder marks the card a dragged candidate is over, while the solid
-// bar inside its edge marks which side it will land on.
-var dropBorder = s.LightDark(s.RGBA(0, 122, 255, 0.4), s.RGBA(10, 132, 255, 0.5))
-
-// metaFg is for the small counts and keys inside chips, where TextMuted is
+// metaFg is for the small counts inside the level tabs, where TextMuted is
 // a little too low in contrast at 11px.
 var metaFg = s.LightDark(s.Hex("#5F5F64"), s.Hex("#C7C7CC"))
 
@@ -58,26 +102,7 @@ var (
 		s.MinWidth(18), s.Height(17), s.Padding(0, 5), s.Radius(5),
 		s.Background(hoverRow), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	)
-	keyChipBox = s.Of(
-		s.Padding(2, 6), s.Radius(4), s.Background(hoverRow),
-		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-	)
-	keyChipText = s.Of(s.FontSize(11), s.Font(monoFamily()), s.TextColor(metaFg))
 )
-
-var agentOptions = []string{"Claude", "Codex", "Pi", "OMP"}
-
-var modelsByAgent = map[string][]string{
-	"Claude": {"claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"},
-	"Codex":  {"gpt-5.2", "gpt-5.2-codex"},
-	"Pi":     {"claude-sonnet-4-5", "gpt-5.2"},
-	"OMP":    {"omp-default"},
-}
-
-func modelOptions(agent string) []string {
-	out := []string{"CLI 默认模型"}
-	return append(out, modelsByAgent[agent]...)
-}
 
 func (a *App) membersPage() {
 	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
@@ -85,10 +110,13 @@ func (a *App) membersPage() {
 			ui.Column().Style(contentInner, s.Gap(22)).Children(func() {
 				ui.Column().Style(s.Gap(14)).Children(func() {
 					a.configNotices()
-					a.levelTabs()
+					ui.Column().Style(s.Gap(6)).Children(func() {
+						ui.Text("等级成员").Style(sectionHeaderText)
+						a.levelTabs()
+					})
 					a.levelEditor()
 				})
-				a.artistCard()
+				a.artistSection()
 			})
 		})
 	})
@@ -112,11 +140,10 @@ func (a *App) configNotices() {
 }
 
 // levelTabs picks the level being edited and summarizes every level: how
-// many candidates it has, and whether any of them has a problem. One level
-// is shown at a time so its candidates get the full width.
+// many candidates it has, and whether any of them has a problem.
 func (a *App) levelTabs() {
 	parts := ui.SegmentedBase(a.levelTab)
-	parts.Group.Label("成员等级").Style(segmentTrack, s.Width(s.Fill), s.MaxWidth(520))
+	parts.Group.Label("等级成员").Style(segmentTrack, s.Width(s.Fill), s.MaxWidth(520))
 	parts.Group.Children(func() {
 		for _, name := range app.LevelNames {
 			a.levelTabSegment(parts.Segment(), name)
@@ -133,13 +160,6 @@ func (a *App) levelTabSegment(seg ui.Element, name string) {
 			text += fmt.Sprintf("，%d 个问题", n)
 		}
 		return text
-	})
-	seg.Tooltip(func() string {
-		text := fmt.Sprintf("%d 个候选", len(level.rows.Get()))
-		if n := a.levelProblemCount(name); n > 0 {
-			text += fmt.Sprintf("，%d 个问题", n)
-		}
-		return levelNames[name] + "：" + text
 	})
 	seg.Children(func() {
 		ui.Text(levelShort[name]).Style(segmentText)
@@ -165,9 +185,6 @@ func (a *App) levelPanel(level *levelState) {
 	ui.Column().Style(pageEnter, s.Gap(10)).Children(func() {
 		row(func() {
 			ui.Text(levelNames[level.name]).Style(s.FontSize(15), s.FontWeight(s.Semibold))
-			ui.Box().Style(keyChipBox).Tooltip("命令行 --level " + level.name).Children(func() {
-				ui.Text(level.name).Style(keyChipText)
-			})
 			if level.name == app.DefaultLevel {
 				badge("默认", tone{fg: infoFg, bg: infoBG})
 			}
@@ -179,94 +196,120 @@ func (a *App) levelPanel(level *levelState) {
 			})
 		})
 		ui.Text(func() string {
-			return app.LevelDescriptions[level.name] + "。按顺序尝试，第一个失败时自动切换到下一个。"
+			return app.LevelDescriptions[level.name] + "。按顺序尝试，失败后自动切换。"
 		}).Style(secondaryStyle, s.LineHeight(1.45))
 
-		ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Gap(20)).Children(func() {
 			ui.For(level.rows, func(c *candidateState) int { return c.id }, func(c *candidateState) {
-				a.candidateCard(level, c)
+				a.candidateSection(level, c)
 			})
 		})
-		a.addCandidateButton(level)
+		a.addCandidateRow(level)
 	})
 }
 
-// candidateCard is one candidate. The first line names the attempt (agent and
-// model), the second sets how hard it thinks and changes its priority. The
-// number badge is the priority; dragging the handle reorders the card.
-func (a *App) candidateCard(level *levelState, c *candidateState) {
-	index := func() int { return a.indexOf(level, c.id) }
-	card := ui.Column().Style(
-		s.Width(s.Fill), s.Padding(12, 14), s.Radius(10), s.Gap(9),
-		s.Background(s.Palette.Background),
-		s.Dynamic(func() s.Attr { return a.candidateCardLook(level, c) }),
+func (a *App) candidateSection(level *levelState, c *candidateState) {
+	ui.Column().Style(
+		s.Gap(6),
+		s.Dynamic(func() s.Attr {
+			if a.dragSource.Get() == c.id {
+				return s.Opacity(0.45)
+			}
+			return s.Opacity(1)
+		}),
 	).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			a.candidateHandle(level, c, index)
-			ui.Select(c.agent, agentOptions).Label("Agent").Style(fieldStyle, s.Width(118))
-			modelField(c)
-
-			remove := iconButton("删除候选", iconTrash, func() { a.removeCandidate(level, c.id) }).
-				Label(func() string { return fmt.Sprintf("删除候选 %d", index()+1) }).
-				Disabled(func() bool { return len(level.rows.Get()) <= 1 })
-			remove.Style(s.Width(26), s.Height(26))
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(0, 0, 0, 50)).Children(func() {
-			ui.Text("思考强度").Style(captionStyle)
-			effort := ui.SegmentedBase(c.effort)
-			effort.Group.Label("思考强度").Style(segmentTrack, s.Width(180)).Children(func() {
-				for _, label := range []string{"无", "低", "中", "高"} {
-					seg := effort.Segment().Style(segmentItem, s.Width(0), s.Grow(1), s.MaxLines(1)).
-						Children(func() { ui.Text(label).Style(segmentText) })
-					seg.Label(label)
-				}
-			})
-			ui.Spacer()
-			ui.Show(func() bool { return index() == 0 }, func() {
-				badge("首选", tone{fg: infoFg, bg: infoBG})
-			})
-			up := iconButton("上移", iconUp, func() { a.moveCandidate(level, c.id, -1) }).
-				Label(func() string { return fmt.Sprintf("上移候选 %d", index()+1) }).
-				Disabled(func() bool { return index() == 0 })
-			up.Style(s.Width(24), s.Height(24))
-			down := iconButton("下移", iconDown, func() { a.moveCandidate(level, c.id, 1) }).
-				Label(func() string { return fmt.Sprintf("下移候选 %d", index()+1) }).
-				Disabled(func() bool { return index() == len(level.rows.Get())-1 })
-			down.Style(s.Width(24), s.Height(24))
-		})
-
+		a.candidateHeader(level, c)
+		a.candidateGroup(level, c)
 		ui.Show(func() bool { return a.problemFor(level.name, c.id) != "" }, func() {
-			ui.Row().Style(s.Gap(6), s.Padding(0, 0, 0, 50)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconWarning).Style(s.Width(12), s.Height(12), s.TextColor(dangerFg))
 				ui.Text(func() string { return a.problemFor(level.name, c.id) }).
 					Style(captionStyle, s.TextColor(dangerFg), s.Grow(1))
 			})
 		})
+	})
+}
 
-		ui.Show(func() bool { return a.dropSide(level, c, false) }, func() {
-			dropBar(true)
+// candidateHeader is the grouped list's section header: the fallback
+// position, and the menu that moves or deletes it. Dragging the header
+// reorders directly; the menu is the same action for a click and for the
+// keyboard.
+func (a *App) candidateHeader(level *levelState, c *candidateState) {
+	index := func() int { return a.indexOf(level, c.id) }
+	ui.Row().Style(
+		s.Width(s.Fill), s.Height(28), s.Padding(0, 16), s.Gap(8),
+		s.Align(s.Center), s.Justify(s.Start),
+	).Children(func() {
+		ui.Box().Style(
+			s.Grow(1), s.Height(28), s.Direction(s.Horizontal),
+			s.Align(s.Center), s.Justify(s.Start),
+		).Children(func() {
+			ui.Text(func() string { return fmt.Sprintf("候选 %d", index()+1) }).
+				Style(sectionHeaderText)
 		})
-		ui.Show(func() bool { return a.dropSide(level, c, true) }, func() {
-			dropBar(false)
+
+		ui.Show(func() bool { return len(level.rows.Get()) > 1 }, func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				reorder := ui.Box().Style(
+					s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center),
+					s.Radius(6), s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverRow)),
+				).Drag(dragCandidate{Level: level.name, ID: c.id})
+				reorder.Label(func() string { return fmt.Sprintf("拖动候选 %d", index()+1) })
+				reorder.OnDragging(func(on bool) {
+					if !on {
+						a.clearDrag()
+						return
+					}
+					a.dragSource.Set(c.id)
+					a.dropMark.Set(dropMark{})
+				})
+				reorder.Children(func() {
+					ui.Icon(iconReorder).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted))
+				})
+
+				more := ui.Button("").Label(func() string {
+					return fmt.Sprintf("候选 %d 操作", index()+1)
+				}).Style(
+					s.Width(24), s.Height(24), s.Padding(0), s.Radius(6), s.Justify(s.Center),
+					s.Background(s.Transparent), s.BorderWidth(0), s.Hover(s.Background(hoverRow)),
+				)
+				more.Children(func() {
+					ui.Icon(iconDots).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted))
+				})
+				more.PopoverMenuButton(func(m *ui.Menu) {
+					m.Item("上移").Disabled(index() == 0).OnClick(func() { a.moveCandidate(level, c.id, -1) })
+					m.Item("下移").Disabled(index() == len(level.rows.Peek())-1).OnClick(func() { a.moveCandidate(level, c.id, 1) })
+					m.Separator()
+					m.Item("删除").Danger().OnClick(func() { a.removeCandidate(level, c.id) })
+				}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
+			})
 		})
 	})
+}
 
-	// The card is also a drop target for the handle it holds. The point is
-	// in window coordinates; the half of the card it is in picks the side
-	// the candidate lands on.
-	card.Label(func() string { return fmt.Sprintf("候选卡片 %d", index()+1) })
-	card.OnDragMove(func(src dragCandidate, at ui.Point) {
+func (a *App) candidateGroup(level *levelState, c *candidateState) {
+	index := func() int { return a.indexOf(level, c.id) }
+	group := ui.Column().Style(settingsGroup).Children(func() {
+		a.agentSettingRow(c)
+		settingsSeparator()
+		a.modelRow(c)
+		settingsSeparator()
+		a.effortRow(c)
+		ui.Show(func() bool { return a.dropSide(level, c, false) }, func() { insertLine(true) })
+		ui.Show(func() bool { return a.dropSide(level, c, true) }, func() { insertLine(false) })
+	})
+	group.Label(func() string { return fmt.Sprintf("候选卡片 %d", index()+1) })
+	group.OnDragMove(func(src dragCandidate, at ui.Point) {
 		if src.Level != level.name || src.ID == c.id {
 			return
 		}
-		r := card.Bounds()
+		r := group.Bounds()
 		a.dropMark.Set(dropMark{
 			Level: level.name, ID: c.id,
 			After: at.Y > r.Y+r.H/2, Set: true,
 		})
 	})
-	card.OnDragOver(func(src dragCandidate, over bool) {
+	group.OnDragOver(func(src dragCandidate, over bool) {
 		if over || src.Level != level.name {
 			return
 		}
@@ -274,150 +317,139 @@ func (a *App) candidateCard(level *levelState, c *candidateState) {
 			a.dropMark.Set(dropMark{})
 		}
 	})
-	card.OnDrop(func(src dragCandidate, at ui.Point) {
+	group.OnDrop(func(src dragCandidate, at ui.Point) {
 		if src.Level != level.name {
 			return
 		}
-		r := card.Bounds()
+		r := group.Bounds()
 		a.moveRelative(level, src.ID, c.id, at.Y > r.Y+r.H/2)
 		a.clearDrag()
 	})
 }
 
-// candidateHandle is the grip and priority number together: one drag
-// target large enough to grab, and the row's place in the fallback order.
-func (a *App) candidateHandle(level *levelState, c *candidateState, index func() int) {
-	handle := ui.Box().Style(
-		s.Width(42), s.Height(28), s.Align(s.Center), s.Justify(s.Center),
-		s.Direction(s.Horizontal), s.Gap(6), s.Radius(6),
-		s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverRow)),
-	).Tooltip("拖动排序").Drag(dragCandidate{Level: level.name, ID: c.id})
-	handle.Label(func() string { return fmt.Sprintf("拖动候选 %d", index()+1) })
-	handle.OnDragging(func(on bool) {
-		if !on {
-			a.clearDrag()
-			return
+func (a *App) agentSettingRow(c *candidateState) {
+	a.menuRow("Agent", func() string { return c.agent.Get() }, func(m *ui.Menu) {
+		for _, name := range agentOptions {
+			n := name
+			m.Item(n).Checked(c.agent.Peek() == n).OnClick(func() { c.agent.Set(n) })
 		}
-		a.dragSource.Set(c.id)
-		a.dropMark.Set(dropMark{})
-	})
-	handle.Children(func() {
-		ui.Icon(iconGrip).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
-		priority := ui.Box().Style(
-			s.Width(22), s.Height(22), s.Radius(999),
-			s.Align(s.Center), s.Justify(s.Center),
-			s.Dynamic(func() s.Attr {
-				if index() == 0 {
-					return s.Background(s.Palette.Accent)
-				}
-				return s.Background(insetBG)
-			}),
-		).Label(func() string {
-			return fmt.Sprintf("候选 %d", index()+1)
-		})
-		priority.Children(func() {
-			ui.Text(func() string { return fmt.Sprintf("%d", index()+1) }).Style(
-				s.FontSize(11), s.FontWeight(s.Semibold),
-				s.Dynamic(func() s.Attr {
-					if index() == 0 {
-						return s.TextColor(s.Palette.AccentText)
-					}
-					return s.TextColor(s.Palette.TextMuted)
-				}),
-			)
-		})
 	})
 }
 
-// modelField is the model combobox with the chevron a drop-down has. The
-// chevron takes no input, so a click on it still opens the field's
-// suggestions; typing a model the list does not know still works.
-func modelField(c *candidateState) ui.Element {
-	box := ui.Box().Style(s.Grow(1), s.MinWidth(150), s.Direction(s.Horizontal))
-	box.Children(func() {
-		ui.Combobox(c.model, func() []string { return modelOptions(c.agent.Get()) }).
-			Placeholder("CLI 默认模型").
+func (a *App) effortRow(c *candidateState) {
+	a.menuRow("思考强度", func() string { return effortLabels[c.effort.Get()] }, func(m *ui.Menu) {
+		for i, label := range effortLabels {
+			idx := i
+			m.Item(label).Checked(c.effort.Peek() == idx).OnClick(func() { c.effort.Set(idx) })
+		}
+	})
+}
+
+// modelRow is the one field that is typed rather than chosen: a plain,
+// borderless text field in a form row. The suggestions are the known models
+// of the chosen Agent, and a model the list does not know still works.
+func (a *App) modelRow(c *candidateState) {
+	ui.Row().Style(settingsRow).Children(func() {
+		label := ui.Text("模型").Style(rowLabel, s.Cursor(s.CursorText))
+		field := ui.Combobox(c.model, func() []string { return modelOptions(c.agent.Get()) }).
+			Placeholder("默认").
 			Label("模型").
-			Style(fieldStyle, s.Width(s.Fill), s.Padding(6, 30, 6, 10))
-		ui.Icon(iconChevronDown).Style(
-			s.Width(10), s.Height(10),
-			s.Position(s.Absolute), s.Right(11), s.Top(10),
-			s.TextColor(s.Palette.TextMuted),
-		).IgnoreInput(true)
+			Style(modelField)
+		label.OnClick(func() { field.Focus() })
 	})
-	return box
 }
 
-func (a *App) candidateCardLook(level *levelState, c *candidateState) s.Attr {
-	if m := a.dropMark.Get(); m.Set && m.Level == level.name && m.ID == c.id {
-		return s.Of(s.BorderWidth(1), s.BorderColor(dropBorder))
-	}
-	if a.dragSource.Get() == c.id {
-		return s.Of(s.Opacity(0.4), s.BorderWidth(1), s.BorderColor(separator))
-	}
-	return s.Of(s.BorderWidth(1), s.BorderColor(separator))
+// menuRow is a Settings-style value row: a label, its value, and a chevron,
+// opening a menu of choices with a check mark on the current one.
+func (a *App) menuRow(label string, value func() string, build func(*ui.Menu)) {
+	row := ui.Row().Style(settingsRow)
+	row.Label(func() string { return label + "，" + value() })
+	row.Children(func() {
+		ui.Text(label).Style(rowLabel)
+		ui.Spacer()
+		ui.Text(value).Style(rowValue)
+		ui.Icon(iconChevronRight).Style(
+			s.Width(11), s.Height(11), s.NoShrink(true), s.TextColor(s.Palette.TextMuted),
+		)
+	})
+	row.PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 }
 
-// dropSide reports whether the dragged candidate would land on this card,
+func settingsSeparator() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 0, 16)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(separator))
+	})
+}
+
+// insertLine is the two-point line inside the group's edge that says where a
+// dragged candidate will land.
+func insertLine(top bool) {
+	style := s.Of(
+		s.Position(s.Absolute), s.Left(16), s.Right(16), s.Height(2), s.Radius(1),
+		s.Background(s.Palette.Accent),
+	)
+	if top {
+		style = s.Of(style, s.Top(0))
+	} else {
+		style = s.Of(style, s.Bottom(0))
+	}
+	ui.Box().Style(style)
+}
+
+func (a *App) addCandidateRow(level *levelState) {
+	add := ui.Button("").Label("添加候选").Style(addRow).OnClick(func() { a.addCandidate(level) })
+	add.Children(func() {
+		ui.Icon(iconPlus).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent))
+		ui.Text("添加").Style(
+			s.FontSize(13), s.FontWeight(s.Medium),
+			s.TextColor(s.Palette.Accent), s.NoWrap(true),
+		)
+	})
+}
+
+// dropSide reports whether the dragged candidate would land on this group,
 // on the side after says.
 func (a *App) dropSide(level *levelState, c *candidateState, after bool) bool {
 	m := a.dropMark.Get()
 	return m.Set && m.Level == level.name && m.ID == c.id && m.After == after
 }
 
-// dropBar is the solid line inside the edge a dragged candidate lands on.
-func dropBar(top bool) {
-	style := s.Of(
-		s.Position(s.Absolute), s.Left(12), s.Right(12), s.Height(2), s.Radius(1),
-		s.Background(s.Palette.Accent),
-	)
-	if top {
-		style = s.Of(style, s.Top(-1))
-	} else {
-		style = s.Of(style, s.Bottom(-1))
-	}
-	ui.Box().Style(style)
-}
-
-func (a *App) addCandidateButton(level *levelState) {
-	add := ui.Button("").Label("添加候选").
-		Style(s.Width(s.Fill), s.Height(34), s.Radius(8), s.FontSize(12),
-			s.Background(s.Transparent), s.BorderWidth(1), s.BorderStyle(s.Dashed), s.BorderColor(separator),
-			s.Hover(s.Background(hoverRow))).
-		OnClick(func() { a.addCandidate(level) })
-	add.Children(func() {
-		ui.Icon(iconPlus).Style(s.Width(13), s.Height(13))
-		ui.Text("添加候选").Style(s.NoWrap(true))
-	})
-}
-
-func (a *App) artistCard() {
-	ui.Column().Style(s.Gap(10)).Children(func() {
-		sectionTitle("内置员工", "固定使用 Codex 与 CLI 默认模型，不随等级变化。")
-		ui.Column().Style(cardStyle).Children(func() {
-			row(func() {
+// artistSection is the one skill member. Its classification is the kind of
+// work it takes, not a level, but it is configured like any other member:
+// Agent, model and effort all live in the global file.
+func (a *App) artistSection() {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Text("技能成员").Style(sectionHeaderText)
+		ui.Column().Style(settingsGroup).Children(func() {
+			ui.Row().Style(artistRow).Children(func() {
 				ui.Box().Style(
-					s.Width(34), s.Height(34), s.Radius(9), s.Background(insetBG),
+					s.Width(32), s.Height(32), s.Radius(8), s.Background(insetBG),
 					s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
-					ui.Icon(iconPalette).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.TextMuted))
+					ui.Icon(iconPalette).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
 				})
-				ui.Column().Style(s.Grow(1), s.Gap(3)).Children(func() {
-					row(func() {
-						ui.Text("画师").Style(sectionStyle)
-						badge("内置", tone{fg: mutedFg, bg: mutedBG})
-					})
-					ui.Text("Codex · CLI 默认模型 · 强度 无").Style(secondaryStyle)
-				})
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.Icon(iconLock).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
-					ui.Text("只读").Style(captionStyle)
-				})
+				ui.Text("画师").Style(s.FontSize(15), s.FontWeight(s.Semibold))
 			})
-			ui.Text("需要生成图片时运行 weeco start --role artist；画师不接受 --level、--model 或非 codex 的 --agent。").
-				Style(captionStyle, s.LineHeight(1.45))
+			settingsSeparator()
+			a.agentSettingRow(a.artist)
+			settingsSeparator()
+			a.modelRow(a.artist)
+			settingsSeparator()
+			a.effortRow(a.artist)
+		})
+		ui.Show(func() bool { return a.artistProblem() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconWarning).Style(s.Width(12), s.Height(12), s.TextColor(dangerFg))
+				ui.Text(func() string { return a.artistProblem() }).
+					Style(captionStyle, s.TextColor(dangerFg), s.Grow(1))
+			})
 		})
 	})
+}
+
+// artistProblem is the first validation problem of the artist configuration.
+func (a *App) artistProblem() string {
+	return app.ArtistProblem(a.problems())
 }
 
 func (a *App) level(name string) *levelState {

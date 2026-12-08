@@ -266,7 +266,8 @@ func TestMembersValidationBlocksSave(t *testing.T) {
 		t.Errorf("blocked-save toast missing; texts %q", tt.Texts())
 	}
 	// Removing the extra duplicate clears the error and lets ⌘S through.
-	click(t, tt, "删除候选 3")
+	click(t, tt, "候选 3 操作")
+	click(t, tt, "删除")
 	if len(a.problems()) != 0 {
 		t.Fatalf("problems after removing duplicate: %+v", a.problems())
 	}
@@ -287,6 +288,14 @@ func TestMembersTabsSwitchLevels(t *testing.T) {
 	}
 	if !tt.HasText("高级") || !tt.HasText("常规") || !tt.HasText("轻量") || !tt.HasText("临时") {
 		t.Fatalf("level tabs missing; texts %q", tt.Texts())
+	}
+	// Members are grouped by complexity (等级成员) and by work type
+	// (技能成员), where the fixed artist lives.
+	if !tt.HasText("等级成员") || !tt.HasText("技能成员") || !tt.HasText("画师") {
+		t.Fatalf("member categories missing; texts %q", tt.Texts())
+	}
+	if tt.HasText("内置员工") {
+		t.Errorf("artist is not an employee category; texts %q", tt.Texts())
 	}
 	// Every tab summarizes its level, whether or not it is the one shown.
 	if !tt.HasText("高级，2 个候选") || !tt.HasText("常规，1 个候选") {
@@ -456,11 +465,13 @@ func TestMembersReorderAndDelete(t *testing.T) {
 	if got := a.draft().Levels["senior"][0].Agent; got != "claude" {
 		t.Fatalf("first senior agent = %q", got)
 	}
-	click(t, tt, "下移候选 1")
+	click(t, tt, "候选 1 操作")
+	click(t, tt, "下移")
 	if got := a.draft().Levels["senior"][0].Agent; got != "codex" {
 		t.Errorf("after moving down, first senior agent = %q", got)
 	}
-	click(t, tt, "上移候选 2")
+	click(t, tt, "候选 2 操作")
+	click(t, tt, "上移")
 	if got := a.draft().Levels["senior"][0].Agent; got != "claude" {
 		t.Errorf("after moving back, first senior agent = %q", got)
 	}
@@ -468,9 +479,71 @@ func TestMembersReorderAndDelete(t *testing.T) {
 	if got := len(a.draft().Levels["senior"]); got != 3 {
 		t.Fatalf("senior candidates = %d after add", got)
 	}
-	click(t, tt, "删除候选 3")
+	click(t, tt, "候选 3 操作")
+	click(t, tt, "删除")
 	if got := len(a.draft().Levels["senior"]); got != 2 {
 		t.Errorf("senior candidates = %d after delete", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersAgentMenu(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "Agent，Claude")
+	click(t, tt, "Codex")
+	if got := a.draft().Levels["mid"][0].Agent; got != "codex" {
+		t.Errorf("mid agent = %q after the menu, want codex", got)
+	}
+	if !tt.HasText("Agent，Codex") {
+		t.Errorf("agent row did not follow the menu; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersArtistIsConfigurable(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	if tt.HasText("只读") {
+		t.Fatalf("artist is still shown as read-only; texts %q", tt.Texts())
+	}
+	// The artist has the same Agent menu as a level candidate.
+	click(t, tt, "Agent，Codex")
+	click(t, tt, "Claude")
+	if got := a.draft().Artist.Agent; got != "claude" {
+		t.Errorf("artist agent = %q, want claude", got)
+	}
+	click(t, tt, "思考强度，无")
+	click(t, tt, "高")
+	if got := a.draft().Artist.Effort; got != "high" {
+		t.Errorf("artist effort = %q, want high", got)
+	}
+	if !a.isDirty() {
+		t.Fatal("artist edit did not dirty the draft")
+	}
+	tt.Key(ui.Cmd, ui.KeyS)
+	if m.Saves() != 1 {
+		t.Fatalf("saves = %d, want 1", m.Saves())
+	}
+	if got := m.Config().Artist; got.Agent != "claude" || got.Effort != "high" {
+		t.Errorf("saved artist = %+v", got)
+	}
+
+	// Discard must restore the saved values into the mounted editor, not
+	// just the draft.
+	click(t, tt, "思考强度，高")
+	click(t, tt, "低")
+	click(t, tt, "放弃")
+	click(t, tt, "放弃更改")
+	if got := a.draft().Artist.Effort; got != "high" {
+		t.Errorf("artist effort = %q after discard, want high", got)
+	}
+	if !tt.HasText("思考强度，高") {
+		t.Errorf("artist row did not follow the discard; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }

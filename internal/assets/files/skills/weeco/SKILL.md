@@ -103,7 +103,7 @@ weeco start --name ... --role ... \
 - 分工按交付成果、依赖、并行机会和能力；人数含负责人。
 - 等级：`senior` 用于需求模糊、跨模块、根因定位、方案设计、高风险验收；`mid` 用于边界清晰的常规实现和审查；`junior` 用于机械、单文件、规则明确的修改；`temp` 用于一次性探查；默认 `mid`。
 - 简单任务 → 负责人 + 1 名成员；复杂任务只在分工有收益时加人；不按领域预设岗位；负责人可承担具体工作。
-- 生成图片 → `--role artist`，固定 Codex，不配置图像模型；精确文字、二维码、图表交给 `junior` 合成。
+- 生成图片 → `--role artist`，默认 Codex；画师配置来自全局 `artist`（Agent/模型/强度）；精确文字、二维码、图表交给 `junior` 合成。
 - 任务文件必须包含：目标、等级、边界、原始材料位置、负责的产物或文件、依赖、交付位置、执行上限、核验标准；共享工作区写明文件或资源归属。
 - UI 任务另加：UI 范围、是否做原型（用户确认）、原型路径、原型验收；无原型时写清布局、状态、交互、窄屏、深色模式的验收标准。
 - 项目文档、需求、设计、计划写在项目内或任务指定位置；`/tmp` 只放一次性脚本、测试数据、可丢弃中间文件；任务引用的共享材料必须在项目或 run 目录有副本。
@@ -129,7 +129,7 @@ weeco config check
 
 - 首次 `start` 自动建立 run；保存 run ID；需要定位时加 `--run ID`。
 - `--model` 只从等级候选中选；候选和顺序由 `~/.weeco/config.json` 或项目 `.weeco/config.json` 的 `levels` 决定；用 `weeco config check` 查看。
-- 成员默认 Claude；候选可指定 `agent` 为 `claude`/`codex`/`pi`/`omp`；画师固定 Codex，不接受 `--level`、`--model` 或非 codex 的 `--agent`。
+- 成员默认 Claude；候选可指定 `agent` 为 `claude`/`codex`/`pi`/`omp`；画师默认 Codex，Agent/模型/强度由全局配置 `artist` 决定；启动时不接受 `--agent`、`--level`、`--model`。
 - `--replace` 只在明确替换同名成员时使用；先检查现状、保留必要成果。
 - `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。
 - `send` 时成员仍在 `working` → CLI 会拒绝；先等报告或检查成员 tab。

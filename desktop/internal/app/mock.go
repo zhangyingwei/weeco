@@ -92,22 +92,25 @@ func NewMock() *Mock {
 		now:  time.Now,
 	}
 	m.report = mockReport()
-	m.cfg = Config{Levels: map[string][]Candidate{
-		"senior": {
-			{Agent: "claude", Model: "claude-opus-4-5", Effort: "high"},
-			{Agent: "codex", Model: "gpt-5.2", Effort: "high"},
+	m.cfg = Config{
+		Levels: map[string][]Candidate{
+			"senior": {
+				{Agent: "claude", Model: "claude-opus-4-5", Effort: "high"},
+				{Agent: "codex", Model: "gpt-5.2", Effort: "high"},
+			},
+			"mid": {
+				{Agent: "claude", Model: "claude-sonnet-4-5", Effort: "medium"},
+			},
+			"junior": {
+				{Agent: "claude", Model: "claude-haiku-4-5", Effort: "low"},
+				{Agent: "pi", Model: "", Effort: "low"},
+			},
+			"temp": {
+				{Agent: "claude", Model: "", Effort: "low"},
+			},
 		},
-		"mid": {
-			{Agent: "claude", Model: "claude-sonnet-4-5", Effort: "medium"},
-		},
-		"junior": {
-			{Agent: "claude", Model: "claude-haiku-4-5", Effort: "low"},
-			{Agent: "pi", Model: "", Effort: "low"},
-		},
-		"temp": {
-			{Agent: "claude", Model: "", Effort: "low"},
-		},
-	}}
+		Artist: Candidate{Agent: "codex", Model: "", Effort: "none"},
+	}
 	m.updateResult = UpdateResult{Current: "1.0.0", Latest: "1.0.0", Configured: true}
 	return m
 }

@@ -352,3 +352,86 @@ func TestMigrateProjectMissingFile(t *testing.T) {
 		t.Fatalf("missing project error = %v", err)
 	}
 }
+
+func TestArtistBuiltinAndDescribe(t *testing.T) {
+	cfg := Builtin()
+	want := Candidate{Agent: "codex", Model: "", Effort: "none"}
+	if cfg.Artist != want {
+		t.Fatalf("builtin artist = %+v, want %+v", cfg.Artist, want)
+	}
+	if !strings.Contains(cfg.Describe(), "artist:") {
+		t.Fatalf("config check hides the artist: %s", cfg.Describe())
+	}
+}
+
+func TestLoadArtistConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"artist":{"agent":"claude","model":"claude-sonnet-4-5","effort":"high"}}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Candidate{Agent: "claude", Model: "claude-sonnet-4-5", Effort: "high"}
+	if cfg.Artist != want {
+		t.Fatalf("artist = %+v, want %+v", cfg.Artist, want)
+	}
+}
+
+func TestArtistDefaultsWhenTheFileOmitsIt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{"mid":[{"model":"m"}]}}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Artist != (Candidate{Agent: "codex", Model: "", Effort: "none"}) {
+		t.Fatalf("artist default = %+v", cfg.Artist)
+	}
+}
+
+func TestArtistRejectsUnknownAgentAndEffort(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"agent", `{"levels":{},"artist":{"agent":"gemini"}}`, "artist.agent must be"},
+		{"effort", `{"levels":{},"artist":{"effort":"max"}}`, "artist.effort must be"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			writeConfig(t, path, tc.body)
+			_, err := LoadFiles(path, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSaveGlobalWritesArtist(t *testing.T) {
+	home := useHome(t)
+	cfg := Builtin()
+	cfg.Artist = Candidate{Agent: "pi", Model: "glm-5", Effort: "low"}
+	if err := SaveGlobal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"artist"`) || !strings.Contains(string(data), `"glm-5"`) {
+		t.Fatalf("artist not written: %s", data)
+	}
+	reloaded, err := LoadFiles(filepath.Join(home, "config.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Artist; got.Agent != "pi" || got.Model != "glm-5" || got.Effort != "low" {
+		t.Fatalf("reloaded artist = %+v", got)
+	}
+}

@@ -34,11 +34,8 @@ func cmdStart(args []string) int {
 	artist := role == "artist" || role == "画师"
 	if artist {
 		role = "画师"
-		if levelFlag != "" || modelFlag != "" {
-			return fail(fmt.Errorf("--level and --model do not apply to the artist role; the artist is always Codex"))
-		}
-		if agentFlag != "" && agentFlag != "codex" {
-			return fail(fmt.Errorf("the artist role must use --agent codex or no --agent"))
+		if levelFlag != "" || modelFlag != "" || agentFlag != "" {
+			return fail(fmt.Errorf("--agent, --level and --model do not apply to the artist role; configure the artist in %s", config.GlobalPath()))
 		}
 	}
 	if levelFlag != "" && !config.ValidLevel(levelFlag) {
@@ -270,14 +267,8 @@ func cmdStart(args []string) int {
 }
 
 func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, model, agent string) ([]config.Candidate, string, error) {
-	if artist {
-		return []config.Candidate{{Agent: "codex"}}, "", nil
-	}
 	if legacyAgent != "" {
 		return []config.Candidate{{Agent: legacyAgent}}, "", nil
-	}
-	if level == "" {
-		level = config.DefaultLevel
 	}
 	dir := run.Dir
 	if dir == "" {
@@ -293,6 +284,12 @@ func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, mod
 	}
 	// One load per start invocation, so this is the single warning.
 	warnIgnoredProject(cfg)
+	if artist {
+		return []config.Candidate{cfg.Artist}, "", nil
+	}
+	if level == "" {
+		level = config.DefaultLevel
+	}
 	candidates, err := cfg.Resolve(level, agent, model)
 	if err != nil {
 		return nil, "", err
@@ -302,7 +299,9 @@ func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, mod
 
 func memberMatchesCandidates(old *store.Member, candidates []config.Candidate, level string, artist bool) bool {
 	if artist {
-		return old.Kind == "codex" && old.Role == "画师"
+		c := candidates[0]
+		return old.Role == "画师" && old.Kind == c.Agent && old.Model == c.Model &&
+			effortOrNone(old.Effort) == effortOrNone(c.Effort)
 	}
 	if old.Level != "" && old.Level != level {
 		return false
@@ -317,6 +316,15 @@ func memberMatchesCandidates(old *store.Member, candidates []config.Candidate, l
 		}
 	}
 	return false
+}
+
+// effortOrNone treats an omitted effort and the explicit "none" the same:
+// both start the Agent without an effort flag.
+func effortOrNone(effort string) string {
+	if effort == "" {
+		return "none"
+	}
+	return effort
 }
 
 // tryStartMember performs one candidate attempt. stop means the pane must be

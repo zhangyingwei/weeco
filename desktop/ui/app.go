@@ -25,7 +25,7 @@ type candidateState struct {
 	id     int
 	level  string
 	agent  *ui.Signal[string] // display name, Claude / Codex / Pi / OMP
-	model  *ui.Signal[string] // "" or "CLI 默认模型" means the CLI's own default
+	model  *ui.Signal[string] // "" or "默认" means the CLI's own default
 	effort *ui.Signal[int]    // index in effortOrder: none, low, medium, high
 }
 
@@ -53,6 +53,7 @@ type App struct {
 	busy       *ui.Signal[bool]
 	normal     *ui.Signal[bool]
 	levels     []*levelState
+	artist     *candidateState
 	levelTab   *ui.Signal[int]
 	dragSource *ui.Signal[int]
 	dropMark   *ui.Signal[dropMark]
@@ -183,6 +184,16 @@ func (a *App) setDraft(cfg app.Config) {
 		}
 		l.rows.Set(rows)
 	}
+	// The artist editor is a single fixed element, not a ui.For list, so
+	// update its signals in place: replacing the pointer would leave the
+	// mounted rows bound to the old draft after a discard.
+	if a.artist == nil {
+		a.artist = a.newCandidate(app.ArtistMember, cfg.Artist)
+	} else {
+		a.artist.agent.Set(app.AgentLabel(cfg.Artist.Agent))
+		a.artist.model.Set(displayModel(cfg.Artist.Model))
+		a.artist.effort.Set(effortIndex(cfg.Artist.Effort))
+	}
 }
 
 func (a *App) newCandidate(level string, c app.Candidate) *candidateState {
@@ -214,15 +225,22 @@ func (a *App) draft() app.Config {
 	for _, level := range a.levels {
 		var candidates []app.Candidate
 		for _, row := range level.rows.Get() {
-			candidates = append(candidates, app.Candidate{
-				Agent:  app.AgentID(row.agent.Get()),
-				Model:  modelValue(row.model.Get()),
-				Effort: effortOrder[row.effort.Get()],
-			})
+			candidates = append(candidates, candidateValue(row))
 		}
 		out.Levels[level.name] = candidates
 	}
+	if a.artist != nil {
+		out.Artist = candidateValue(a.artist)
+	}
 	return out.Normalize()
+}
+
+func candidateValue(row *candidateState) app.Candidate {
+	return app.Candidate{
+		Agent:  app.AgentID(row.agent.Get()),
+		Model:  modelValue(row.model.Get()),
+		Effort: effortOrder[row.effort.Get()],
+	}
 }
 
 func (a *App) isDirty() bool {
@@ -233,13 +251,13 @@ func (a *App) problems() []app.Problem { return a.svc.Config.Validate(a.draft())
 
 func displayModel(model string) string {
 	if strings.TrimSpace(model) == "" {
-		return "CLI 默认模型"
+		return "默认"
 	}
 	return model
 }
 
 func modelValue(display string) string {
-	if display == "CLI 默认模型" || display == "<CLI default>" {
+	if display == "默认" || display == "CLI 默认模型" || display == "<CLI default>" {
 		return ""
 	}
 	return strings.TrimSpace(display)

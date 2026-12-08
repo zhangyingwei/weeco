@@ -15,6 +15,9 @@ func TestDefaultConfigIsValid(t *testing.T) {
 			t.Errorf("%s = %+v", level, got)
 		}
 	}
+	if got := cfg.Artist; got != (Candidate{Agent: "codex", Model: "", Effort: "none"}) {
+		t.Errorf("artist = %+v", got)
+	}
 }
 
 func TestValidateReportsTheFieldAndRow(t *testing.T) {
@@ -58,12 +61,18 @@ func TestValidateRejectsUnknownAgentEffortAndEmptyLevel(t *testing.T) {
 }
 
 func TestConfigNormalizeAndEqual(t *testing.T) {
-	cfg := Config{Levels: map[string][]Candidate{
-		"mid": {{Agent: "", Model: "  m  ", Effort: ""}},
-	}}
+	cfg := Config{
+		Levels: map[string][]Candidate{
+			"mid": {{Agent: "", Model: "  m  ", Effort: ""}},
+		},
+		Artist: Candidate{Agent: "", Model: "  a  ", Effort: ""},
+	}
 	norm := cfg.Normalize()
 	if got := norm.Levels["mid"][0]; got != (Candidate{Agent: "claude", Model: "m", Effort: "medium"}) {
 		t.Errorf("normalized = %+v", got)
+	}
+	if got := norm.Artist; got != (Candidate{Agent: "codex", Model: "a", Effort: "none"}) {
+		t.Errorf("normalized artist = %+v", got)
 	}
 	if !norm.Equal(norm.Clone()) {
 		t.Errorf("clone differs")
@@ -73,6 +82,25 @@ func TestConfigNormalizeAndEqual(t *testing.T) {
 	}
 	if got := (Report{}).Clone(); len(got.Agents) != 0 || len(got.Findings) != 0 {
 		t.Errorf("zero report clone = %+v", got)
+	}
+}
+
+func TestValidateArtist(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Artist.Agent = "gemini"
+	cfg.Artist.Effort = "max"
+	problems := Validate(cfg)
+	got := map[string]bool{}
+	for _, p := range problems {
+		got[p.Level+"/"+p.Field] = true
+	}
+	for _, want := range []string{"artist/agent", "artist/effort"} {
+		if !got[want] {
+			t.Errorf("no problem %q in %v", want, got)
+		}
+	}
+	if ArtistProblem(problems) == "" {
+		t.Errorf("artist problem not exposed")
 	}
 }
 

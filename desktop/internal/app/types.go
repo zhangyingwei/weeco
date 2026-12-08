@@ -244,6 +244,10 @@ var LevelDescriptions = map[string]string{
 // DefaultLevel is the level new members use.
 const DefaultLevel = "mid"
 
+// ArtistMember is the pseudo-level of the one skill member configuration.
+// It is not one of LevelNames and never appears in the level tabs.
+const ArtistMember = "artist"
+
 // Efforts are the accepted reasoning efforts.
 var Efforts = []string{"low", "medium", "high", "none"}
 
@@ -267,7 +271,7 @@ type Candidate struct {
 // own default.
 func (c Candidate) DisplayModel() string {
 	if c.Model == "" {
-		return "CLI 默认模型"
+		return "默认"
 	}
 	return c.Model
 }
@@ -275,21 +279,25 @@ func (c Candidate) DisplayModel() string {
 // Config is the global configuration the Members page edits.
 type Config struct {
 	Levels map[string][]Candidate
+	// Artist is the skill member configured by work type. It is a single
+	// candidate, not a fallback chain.
+	Artist Candidate
 }
 
 // DefaultConfig is what weeco uses without a file: Claude's own default
-// model for every level.
+// model for every level, and Codex's for the artist.
 func DefaultConfig() Config {
 	c := Config{Levels: make(map[string][]Candidate, len(LevelNames))}
 	for _, level := range LevelNames {
 		c.Levels[level] = []Candidate{{Agent: "claude", Model: "", Effort: DefaultEfforts[level]}}
 	}
+	c.Artist = Candidate{Agent: "codex", Model: "", Effort: "none"}
 	return c
 }
 
 // Clone returns a deep copy of c.
 func (c Config) Clone() Config {
-	out := Config{Levels: make(map[string][]Candidate, len(c.Levels))}
+	out := Config{Levels: make(map[string][]Candidate, len(c.Levels)), Artist: c.Artist}
 	for level, candidates := range c.Levels {
 		out.Levels[level] = append([]Candidate(nil), candidates...)
 	}
@@ -310,11 +318,21 @@ func (c Config) Normalize() Config {
 			candidates[i].Model = strings.TrimSpace(candidates[i].Model)
 		}
 	}
+	if out.Artist.Agent == "" {
+		out.Artist.Agent = "codex"
+	}
+	if out.Artist.Effort == "" {
+		out.Artist.Effort = "none"
+	}
+	out.Artist.Model = strings.TrimSpace(out.Artist.Model)
 	return out
 }
 
 // Equal reports whether two configurations would be written the same.
 func (c Config) Equal(other Config) bool {
+	if c.Artist != other.Artist {
+		return false
+	}
 	if len(c.Levels) != len(other.Levels) {
 		return false
 	}
@@ -389,12 +407,24 @@ func Validate(c Config) []Problem {
 			if first, dup := seen[key]; dup {
 				problems = append(problems, Problem{
 					Level: level, Candidate: i, Field: "model",
-					Message: fmt.Sprintf("与候选 %d 相同；失败转移会重复同一尝试", first+1),
+					Message: fmt.Sprintf("与候选 %d 重复", first+1),
 				})
 			} else {
 				seen[key] = i
 			}
 		}
+	}
+	if !KnownAgent(c.Artist.Agent) {
+		problems = append(problems, Problem{
+			Level: ArtistMember, Candidate: 0, Field: "agent",
+			Message: fmt.Sprintf("未知 Agent %q，可用 claude、codex、pi、omp", c.Artist.Agent),
+		})
+	}
+	if !KnownEffort(c.Artist.Effort) {
+		problems = append(problems, Problem{
+			Level: ArtistMember, Candidate: 0, Field: "effort",
+			Message: fmt.Sprintf("未知思考强度 %q，可用 low、medium、high、none", c.Artist.Effort),
+		})
 	}
 	sort.SliceStable(problems, func(i, j int) bool {
 		if problems[i].Level != problems[j].Level {
@@ -433,6 +463,16 @@ func LevelProblems(problems []Problem, level string) int {
 		}
 	}
 	return n
+}
+
+// ArtistProblem returns the first problem of the artist configuration, or "".
+func ArtistProblem(problems []Problem) string {
+	for _, p := range problems {
+		if p.Level == ArtistMember {
+			return p.Message
+		}
+	}
+	return ""
 }
 
 // SkillLinkPath is where an Agent's weeco skill link lives.

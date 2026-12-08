@@ -66,6 +66,15 @@ func main() {
 				log.Fatal(err)
 			}
 		}},
+		{"members-problem-row", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("添加候选"); err != nil {
+				log.Fatal(err)
+			}
+			if err := tt.Click("添加候选"); err != nil {
+				log.Fatal(err)
+			}
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 380)
+		}},
 		{"members-dragging", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
 			if err := tt.Click("高级"); err != nil {
 				log.Fatal(err)
@@ -81,6 +90,19 @@ func main() {
 			tt.PressButton(src.Center(), 0, 1)
 			tt.MoveTo(ui.Point{X: dst.X + dst.W/2, Y: dst.Y + dst.H*0.7})
 		}},
+		{"members-menu", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("思考强度"); err != nil {
+				log.Fatal(err)
+			}
+		}},
+		{"members-actions", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("高级"); err != nil {
+				log.Fatal(err)
+			}
+			if err := tt.Click("候选 1 操作"); err != nil {
+				log.Fatal(err)
+			}
+		}},
 		{"agents-light", appui.PageAgents, false, 1024, 720, nil},
 		{"agents-dark", appui.PageAgents, true, 1024, 720, nil},
 		{"about-light", appui.PageAbout, false, 1024, 720, nil},
@@ -91,6 +113,11 @@ func main() {
 				log.Fatal(err)
 			}
 			if err := tt.Click("高"); err != nil {
+				log.Fatal(err)
+			}
+		}},
+		{"members-artist", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("思考强度，无"); err != nil {
 				log.Fatal(err)
 			}
 		}},

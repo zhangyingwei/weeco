@@ -64,7 +64,7 @@ weeco/                         # 根模块，保持 go 1.24
 - `config check` / `weeco start` 发现被忽略的项目配置时输出一次性警告。
 - 新增 `SaveGlobal(*Config) error`：原子写、先备份、校验后写。
 - 新增 `MigrateProject(projectPath string) error`：读取项目配置并覆盖全局对应 levels；不删除项目文件。
-- 保持现有 `levels` schema；不新增未接线的字段。
+- 保持现有 `levels` schema；新增顶层 `artist`：技能成员画师的单候选（`agent`/`model`/`effort`），缺省为 `codex` + CLI 默认模型 + `none`。App、`config check/show` 与 `start --role artist` 都读取它，没有未接线字段。
 
 ### 4.2 `internal/desktop`
 
@@ -243,7 +243,7 @@ App 不执行以上命令。
 单窗口，侧边栏三项 + 关于：
 
 1. **概览**：环境体检。只列需要处理的 findings；正常项折叠；L1 命令卡片支持复制；`重新检测`。
-2. **成员配置**：等级切换（高级/常规/轻量/临时，切换条显示各等级候选数与问题提示）与候选编辑（agent/model/effort）、拖动或上下移动排序、增删；画师只读；保存/丢弃/校验。
+2. **成员配置**：成员分两类——**等级成员**（高级/常规/轻量/临时，按工作复杂度；切换条显示各等级候选数与问题提示）与**技能成员**（画师，按工作类型；同样可配置 Agent/模型/思考强度，配置写入全局 `artist`）。等级成员支持候选编辑（agent/model/effort 行）、拖动或菜单上移/下移、增删；技能成员是单候选，不参与等级切换和排序；保存/丢弃/校验。
 3. **Agent 集成**：已安装 Agent 列表；weeco 技能勾选/状态/修复；未安装折叠。
 4. **关于**：App/CLI/技能版本、路径、检查更新、复制诊断信息。
 
@@ -284,7 +284,7 @@ App 不执行以上命令。
 - 检测 fixture 测试：Herdr status JSON、integration 文本、agent 版本、link 状态。
 - 链接测试：symlink/junction、broken、foreign、conflict、copy、source stale。
 - 配置测试：global-only、项目配置忽略警告、迁移、原子保存、备份。
-- UI 测试：首页 findings、成员配置保存/校验、等级切换摘要（候选数与问题）、拖动到末尾与上下移动、Agent 勾选/冲突弹窗、⌘S/⌘R、深色模式。
+- UI 测试：首页 findings、成员配置保存/校验、等级成员/技能成员分类、画师 Agent/强度配置、等级切换摘要（候选数与问题）、拖动到末尾与菜单上移/下移、Agent 菜单选择、Agent 集成勾选/冲突弹窗、⌘S/⌘R、深色模式。
 - 跨平台：Windows 构建与启动（10.222.0.11）；Linux 构建；记录未验证项。
 - 真实验收：安装 App → 自动安装 weeco → 链接 Agent → 编辑 levels → 重启 Agent 后 `/weeco` 可见；旧副本迁移。
 

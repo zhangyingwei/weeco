@@ -1,8 +1,9 @@
 // Package config loads the small user-facing model configuration.
 //
-// Only two things are configurable: the model candidates for each level and
-// nothing else. Defaults, retry policy, guard files and role presets stay in
-// code so a mistyped user file cannot silently change runtime behavior.
+// Two things are configurable: the model candidates for each level and the
+// single artist candidate. Defaults, retry policy, guard files and the other
+// role presets stay in code so a mistyped user file cannot silently change
+// runtime behavior.
 package config
 
 import (
@@ -40,9 +41,12 @@ type Candidate struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-// Config is the resolved set of level candidates.
+// Config is the resolved set of level candidates and the artist candidate.
 type Config struct {
-	Levels  map[string][]Candidate
+	Levels map[string][]Candidate
+	// Artist is the one skill member, chosen by work type rather than level.
+	// It is a single candidate, not a fallback chain.
+	Artist  Candidate
 	Sources []string
 	Legacy  []string
 	// IgnoredProjectConfig lists project configuration files that exist but
@@ -53,6 +57,9 @@ type Config struct {
 
 type fileConfig struct {
 	Levels map[string][]Candidate `json:"levels"`
+	// Artist configures the one skill member. Missing means the built-in
+	// Codex artist, so an existing file keeps working unchanged.
+	Artist *Candidate `json:"artist,omitempty"`
 
 	// Fields written by v0.11 and earlier. They are accepted so an existing
 	// ~/.weeco/config.json does not block startup, but they are ignored: the
@@ -65,12 +72,14 @@ type fileConfig struct {
 }
 
 // Builtin is the behavior of weeco without any configuration file: Claude with
-// the CLI's own default model and no extra model flags.
+// the CLI's own default model and no extra model flags; the artist is Codex
+// with its own default model.
 func Builtin() *Config {
 	c := &Config{Levels: make(map[string][]Candidate, len(LevelNames))}
 	for _, level := range LevelNames {
 		c.Levels[level] = []Candidate{{Agent: "claude", Model: "", Effort: "none"}}
 	}
+	c.Artist = Candidate{Agent: "codex", Model: "", Effort: "none"}
 	return c
 }
 
@@ -118,6 +127,9 @@ func LoadFiles(globalPath, projectPath string) (*Config, error) {
 			for level, candidates := range fc.Levels {
 				cfg.Levels[level] = applyDefaults(level, candidates)
 			}
+			if fc.Artist != nil {
+				cfg.Artist = *fc.Artist
+			}
 			cfg.Sources = append(cfg.Sources, globalPath)
 		}
 	}
@@ -134,7 +146,8 @@ func LoadFiles(globalPath, projectPath string) (*Config, error) {
 // SaveGlobal validates cfg and writes it atomically to GlobalPath. An existing
 // file is copied to config.json.bak first; a failed write leaves it intact.
 func SaveGlobal(cfg *Config) error {
-	fc := &fileConfig{Levels: make(map[string][]Candidate, len(cfg.Levels))}
+	artist := cfg.Artist
+	fc := &fileConfig{Levels: make(map[string][]Candidate, len(cfg.Levels)), Artist: &artist}
 	for level, candidates := range cfg.Levels {
 		fc.Levels[level] = candidates
 	}
@@ -251,6 +264,22 @@ func validateFile(path string, fc *fileConfig) error {
 			}
 			fc.Levels[level][i] = candidate
 		}
+	}
+	if fc.Artist != nil {
+		artist := *fc.Artist
+		if artist.Agent == "" {
+			artist.Agent = "codex"
+		}
+		if !validAgents[artist.Agent] {
+			return fmt.Errorf("%s: artist.agent must be claude, codex, pi or omp", path)
+		}
+		if artist.Effort == "" {
+			artist.Effort = "none"
+		}
+		if !validEfforts[artist.Effort] {
+			return fmt.Errorf("%s: artist.effort must be low, medium, high or none", path)
+		}
+		fc.Artist = &artist
 	}
 	return nil
 }
@@ -369,13 +398,15 @@ func (c *Config) Describe() string {
 	for _, level := range LevelNames {
 		fmt.Fprintf(&b, "%-7s %s\n", level+":", FormatCandidates(c.Levels[level]))
 	}
+	fmt.Fprintf(&b, "%-7s %s\n", "artist:", FormatCandidate(c.Artist, false))
 	return b.String()
 }
 
 // Template is written by config init. It is intentionally valid: an empty
 // levels map means "use the built-in defaults".
 func Template() []byte {
-	data, _ := json.MarshalIndent(fileConfig{Levels: map[string][]Candidate{}}, "", "  ")
+	artist := Candidate{Agent: "codex", Effort: "none"}
+	data, _ := json.MarshalIndent(fileConfig{Levels: map[string][]Candidate{}, Artist: &artist}, "", "  ")
 	return append(data, '\n')
 }
 
@@ -389,5 +420,6 @@ const Example = `{
     "mid":    [ { "model": "<模型名>", "effort": "medium" } ],
     "junior": [ { "model": "<模型名>", "effort": "low" } ],
     "temp":   [ { "agent": "omp", "model": "<模型名>" } ]
-  }
+  },
+  "artist": { "agent": "codex", "model": "<模型名>", "effort": "none" }
 }`

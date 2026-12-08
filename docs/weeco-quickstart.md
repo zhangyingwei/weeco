@@ -60,7 +60,7 @@ weeco config check
 - `effort` 省略时按等级取默认：资深 high、中级 medium、初级和临时 low；写 `none` 表示不传强度参数；
 - 候选按顺序失败转移，只在一轮工作开始前尝试下一个；
 - 未知字段会直接报错，不会静默忽略；
-- 画师不读等级配置，固定使用 Codex。
+- 画师不读等级配置；默认使用 Codex，可在全局配置的 `artist` 里设置 Agent、模型与强度。
 
 ## 用目标启动协作
 
@@ -74,7 +74,7 @@ weeco config check
 
 动手前，负责人会先用简短要点说明：我理解的目标与交付物、不做什么、准备怎么分工、执行顺序、验收方式和关键假设。说明后直接开始，不等待确认；如果发现理解偏差，可以直接打断并提出修改。只有明确要求“先确认”、涉及 UI 原型确认，或计划有分级需要确认执行上限时，负责人才会暂停等待。
 
-每个成员定一个等级：`senior` 处理模糊、跨模块、根因或高风险验收；`mid` 处理边界清晰的常规实现；`junior` 处理机械、单文件修改；`temp` 处理一次性探查。需要生成图片时直接派画师，画师固定用 Codex。
+每个成员定一个等级：`senior` 处理模糊、跨模块、根因或高风险验收；`mid` 处理边界清晰的常规实现；`junior` 处理机械、单文件修改；`temp` 处理一次性探查。需要生成图片时直接派画师；画师默认 Codex，可在全局配置 `artist` 中调整。
 
 只有缺失信息会改变行动时才询问。用户已允许事实缺项留空，就按该边界成稿；用户只要计划或方案，就以方案交付为止，不实施其中的真实操作。
 
@@ -171,7 +171,7 @@ weeco status checker --wait --timeout 60
 
 任务文件、共享契约、报告和验收备注应放在项目内稳定路径（如 `.weeco/tasks/`、`.reports/`）；`/tmp` 只用于可丢弃的临时文件。`weeco start` 只复制 `--task` 指向的任务文件进 run 目录，任务里引用的共享材料必须在项目内或 run 目录有副本。
 
-首名成员自动建立 run，记下输出中的 run ID。等级默认 `mid`；`--model` 在等级候选里精确选择，用 `weeco config check` 查看可用候选。成员默认使用 Claude；配置里的候选可以指定 `agent` 为 `claude`、`codex` 或 `pi`。画师固定用 Codex，不接受 `--level`、`--model` 或非 codex 的 `--agent`。成员是独立 tab 中的真实 Herdr Agent，不能用 Agent/Task 工具代替。共享文件需明确写入归属。需要替换同名成员时，先检查当前状态并保存必要成果，再使用 `start` 的 `--replace`。
+首名成员自动建立 run，记下输出中的 run ID。等级默认 `mid`；`--model` 在等级候选里精确选择，用 `weeco config check` 查看可用候选。成员默认使用 Claude；配置里的候选可以指定 `agent` 为 `claude`、`codex` 或 `pi`。画师读取全局配置的 `artist` 候选（默认 Codex），不接受 `--agent`、`--level`、`--model`。成员是独立 tab 中的真实 Herdr Agent，不能用 Agent/Task 工具代替。共享文件需明确写入归属。需要替换同名成员时，先检查当前状态并保存必要成果，再使用 `start` 的 `--replace`。
 
 测试目录之外的破坏性命令会被拦截：Claude/PI 由 weeco guard 检查，Codex 由 workspace-write 沙箱限制写入。Codex 成员会开启 `sandbox_workspace_write.network_access`，否则它无法通过 Herdr socket 上报；同时允许写 `~/.weeco/runs` 以便加锁和提交报告，其它位置仍不可写。Claude/PI 的 guard 是护栏，脚本混淆仍可能绕过，且只覆盖 Bash 命令，文件写入工具不受其检查；不要把栅栏当成绝对沙箱。
 
@@ -271,7 +271,7 @@ weeco status --run RUN_ID
 - 报告轮次不符：成员按自己收到的明确 turn 报告；过期结果不能改成最新轮次补报。
 - 需要用户决定：负责人只暂停依赖该决定的工作，保留相关成员，其余已授权工作可以继续。
 
-v0.12.2 已通过自动回归、race 检查、静态检查和构建。等级、候选失败转移、画师和 `accept` 目前只在 fake Herdr 测试桩上验证，尚未在真实 Herdr 环境验证；画师固定使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。v0.11.0 的真实 Herdr 验证仍可作为基础参考：用 Python + Vue 记事本项目验证了 Claude 成员的主要协作流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复。前端成员当时因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是全部成员正常提交。
+v0.12.2 已通过自动回归、race 检查、静态检查和构建。等级、候选失败转移、画师和 `accept` 目前只在 fake Herdr 测试桩上验证，尚未在真实 Herdr 环境验证；画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。v0.11.0 的真实 Herdr 验证仍可作为基础参考：用 Python + Vue 记事本项目验证了 Claude 成员的主要协作流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复。前端成员当时因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是全部成员正常提交。
 
 真实测试暴露并修复了两个审批相关问题：成员上报曾被 auto 分类器判为缺少授权；成员 pane 停在模态提示时 herdr 仍报告 prompt 成功。现在 Claude 成员以 `bypassPermissions` 启动并挂 PreToolUse guard，Codex 使用 `workspace-write` 沙箱，PI 使用 `tool_call` guard；`send` 会等待成员真正进入 `working`。Claude/PI 的 guard 是护栏，脚本混淆或解释器内删除仍可能绕过；Codex 的沙箱限制写入范围。测试时必须写清成员可操作范围；小样本也不代表所有任务质量已获证明。
 

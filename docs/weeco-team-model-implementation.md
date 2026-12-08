@@ -204,7 +204,7 @@ type Member struct {
 
 说明：
 
-- `Level / Model / Effort`：普通成员记录实际候选；画师三项为空。
+- `Level / Model / Effort`：普通成员记录实际候选与等级；画师没有 Level，Model/Effort 来自 `artist` 配置（默认 codex、空、none）。
 - `Attempts`：每次候选尝试的 agent、model、effort、错误和时间。
 - `Verdict` 为 `pass` 或 `fail`，绑定 `AcceptedTurn` 和 `AcceptedRev`；与当前 turn/revision 不一致时验收过期。
 - 缺少 `TabID` 的成员使用 pane 关闭路径。
@@ -326,7 +326,7 @@ weeco config check
 
 | 输入 | 行为 |
 |---|---|
-| `--role artist` 或 `--role 画师` | 固定 `agent=codex`，使用 Codex 默认模型；拒绝 `--level`、`--model` 和非 codex 的 `--agent` |
+| `--role artist` 或 `--role 画师` | 使用全局 `artist` 单候选（默认 `agent=codex`）；拒绝 `--agent`、`--level`、`--model` |
 | `--level` | 使用该等级候选；默认 `mid` |
 | `--model` | 在等级候选中精确过滤；无匹配报错并列出候选 |
 | `--level` + `--agent` | 再按 agent 过滤；为空报错 |
