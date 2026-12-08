@@ -53,6 +53,7 @@ func main() {
 		{"members-light", appui.PageMembers, false, 1024, 720, nil},
 		{"members-dark", appui.PageMembers, true, 1024, 720, nil},
 		{"members-narrow", appui.PageMembers, false, 820, 560, nil},
+		{"members-wide", appui.PageMembers, false, 1440, 900, nil},
 		{"members-senior", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
 			if err := tt.Click("高级"); err != nil {
 				log.Fatal(err)
@@ -127,7 +128,7 @@ func main() {
 			}
 		}},
 		{"members-artist", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
-			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 320)
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 220)
 			tt.MoveTo(ui.Point{X: 10, Y: 10})
 		}},
 		{"agents-conflict", appui.PageAgents, false, 1024, 720, func(tt *ui.Tester) {

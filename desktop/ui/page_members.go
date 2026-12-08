@@ -236,38 +236,14 @@ var (
 	levelCardSeal = s.LightDark(s.RGBA(255, 255, 255, 0.80), s.RGBA(255, 255, 255, 0.16))
 )
 
-// The level deck is a hand of bank-card-shaped members: the selected card
-// stands full at the front-right, the others fan out behind it with their
-// name strips showing.
-const (
-	levelSlots    = 4
-	levelCardW    = 228
-	levelCardH    = 144
-	levelCardStep = 88
-	levelDeckW    = levelCardW + (levelSlots-1)*levelCardStep
-	levelDeckH    = 182
+// levelCardRow is the four members side by side. Their widths share the
+// row and their heights follow the bank-card aspect ratio, so the cards
+// grow with the window instead of keeping a fixed size.
+var levelCardRow = s.Of(
+	s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(12),
 )
 
-// levelCardArcs is the little arch the cards wait in: its two middle
-// slots sit a touch higher, and the two outer cards lean out.
-var levelCardArcs = [levelSlots]struct{ y, angle float32 }{
-	{10, -3}, {2, 0}, {2, 0}, {10, 3},
-}
-
 var (
-	levelDeck = s.Of(
-		s.Width(levelDeckW), s.Height(levelDeckH),
-		s.Position(s.Relative),
-	)
-	levelDeckRow = s.Of(
-		s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.Center),
-	)
-	// levelCardMotion carries a card to its new slot with a light spring;
-	// the selected card also grows and comes forward.
-	levelCardMotion = ui.Animate(&ui.Transition{
-		Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 360_000_000, Bounce: 0.12}},
-		Pose:      true, Colors: true, Shadow: true, Opacity: true,
-	})
 	// effortTrack and effortSegment are the compact segmented control of a
 	// row: four short labels, all visible, sized to sit beside the label.
 	effortTrack = s.Of(
@@ -291,18 +267,18 @@ var (
 // levelCardStyle is one member's card: a laminate of layered light, fine
 // security lines and a corner watermark, with a border that lights at the
 // edges on hover and turns accent when chosen, and a shadow that lifts it
-// from the page.
+// from the page. The card shares the row's width and keeps the bank-card
+// aspect until the content needs more room.
 func levelCardStyle(name string) s.Attr {
 	return s.Of(
-		s.Position(s.Absolute), s.Left(0), s.Top(0),
-		s.Width(levelCardW), s.Height(levelCardH),
+		s.Width(0), s.Grow(1), s.Basis(0),
+		s.AspectRatio(1.586), s.MinHeight(98),
 		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start),
-		s.Padding(12), s.Gap(6), s.Radius(12), s.Overflow(s.Clip),
+		s.Padding(7, 10), s.Gap(4), s.Radius(12), s.Overflow(s.Clip),
 		s.Background(groupBG),
 		ui.GradientFill(levelCardGradients[name]),
 		s.BorderWidth(1), s.BorderColor(separator),
 		s.Shadow(s.BoxShadow{Y: 2, Blur: 6, Spread: -1, Color: s.RGBA(0, 0, 0, 0.10)}),
-		levelCardMotion,
 		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
 		s.Pressed(s.BorderColor(s.Palette.Accent)),
 		s.Checked(
@@ -329,7 +305,7 @@ func levelCardDescription(name string) string {
 func (a *App) membersPage() {
 	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 		ui.Column().Style(contentColumn).Children(func() {
-			ui.Column().Style(contentInner, s.Gap(22)).Children(func() {
+			ui.Column().Style(contentInner, s.MaxWidth(960), s.Gap(22)).Children(func() {
 				ui.Column().Style(s.Gap(14)).Children(func() {
 					a.configNotices()
 					ui.Column().Style(s.Gap(6)).Children(func() {
@@ -361,65 +337,21 @@ func (a *App) configNotices() {
 	})
 }
 
-// levelCards picks the level being edited from a hand of member cards:
-// the chosen card stands full at the front, the others fan out behind it.
+// levelCards shows the four levels side by side in fixed order. Each card
+// shares the row's width and keeps the bank-card aspect.
 func (a *App) levelCards() {
-	ui.Row().Style(levelDeckRow).Children(func() {
-		parts := ui.SegmentedBase(a.levelTab)
-		parts.Group.Label("等级成员").Style(levelDeck)
-		parts.Group.Children(func() {
-			for index, name := range app.LevelNames {
-				a.levelCard(parts.Segment(), index, name)
-			}
-		})
-	})
-}
-
-// levelCardPose places one card: the selected level takes the last slot
-// at the front-right; the rest keep their level order in the slots behind
-// it. The y and angle of each slot make a small arch, higher in the middle
-// and leaning out at the two ends.
-func (a *App) levelCardPose(index int) (x, y, angle, scale, opacity float32, z int) {
-	selected := a.levelTab.Get()
-	slot := 0
-	if index == selected {
-		slot = levelSlots - 1
-	} else {
-		for i := range app.LevelNames {
-			if i == selected {
-				continue
-			}
-			if i == index {
-				break
-			}
-			slot++
+	parts := ui.SegmentedBase(a.levelTab)
+	parts.Group.Label("等级成员").Style(levelCardRow)
+	parts.Group.Children(func() {
+		for index, name := range app.LevelNames {
+			a.levelCard(parts.Segment(), index, name)
 		}
-	}
-	arc := levelCardArcs[slot]
-	x = float32(slot) * levelCardStep
-	y, angle = arc.y, arc.angle
-	scale = 0.985
-	opacity = 0.94
-	z = slot + 1
-	if index == selected {
-		// It keeps its place at the right end of the arch and comes
-		// forward: larger, fully opaque, and above the rest.
-		scale = 1.03
-		opacity = 1
-		z = 10
-	}
-	return
+	})
 }
 
 func (a *App) levelCard(seg ui.Element, index int, name string) {
 	level := a.level(name)
-	seg.Style(levelCardStyle(name), s.Dynamic(func() s.Attr {
-		x, y, angle, scale, opacity, z := a.levelCardPose(index)
-		return s.Of(
-			s.X(x), s.Y(y), s.Rotate(angle), s.Scale(scale),
-			s.Opacity(opacity), s.ZIndex(z),
-		)
-	}))
+	seg.Style(levelCardStyle(name))
 	seg.Label(func() string {
 		text := fmt.Sprintf("%s，%d 个候选", levelShort[name], len(level.rows.Get()))
 		if n := a.levelProblemCount(name); n > 0 {
@@ -443,13 +375,13 @@ func (a *App) levelCard(seg ui.Element, index int, name string) {
 		)
 		// A ghosted level mark, as a watermark in the card's corner.
 		ui.Text(levelInitial(name)).Style(
-			s.Position(s.Absolute), s.Right(-4), s.Bottom(-16),
-			s.FontSize(46), s.FontWeight(s.Bold), s.NoWrap(true),
+			s.Position(s.Absolute), s.Right(-4), s.Bottom(-12),
+			s.FontSize(36), s.FontWeight(s.Bold), s.NoWrap(true),
 			s.TextColor(levelCardAccents[name]), s.Opacity(0.045),
 		)
 		ui.Show(func() bool { return a.levelTab.Get() == index }, func() {
 			ui.Box().Style(
-				s.Position(s.Absolute), s.Right(10), s.Top(10), s.Width(16), s.Height(16),
+				s.Position(s.Absolute), s.Right(8), s.Top(8), s.Width(16), s.Height(16),
 				s.Radius(8), s.Background(s.Palette.Accent),
 				s.BorderWidth(1), s.BorderColor(levelCardSeal),
 				s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.18)}),
@@ -461,9 +393,9 @@ func (a *App) levelCard(seg ui.Element, index int, name string) {
 			})
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Box().Style(
-				s.Width(28), s.Height(28), s.Radius(14),
+				s.Width(26), s.Height(26), s.Radius(13),
 				s.Background(levelCardAvatars[name]),
 				ui.GradientFill(levelCardAvatarGlow),
 				s.BorderWidth(1),
@@ -472,11 +404,11 @@ func (a *App) levelCard(seg ui.Element, index int, name string) {
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			).Children(func() {
 				ui.Text(levelInitial(name)).Style(
-					s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(levelCardAccents[name]),
+					s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(levelCardAccents[name]),
 				)
 			})
 			ui.Text(levelShort[name]).Style(
-				s.FontSize(15), s.FontWeight(s.Semibold), s.NoWrap(true), s.MaxLines(1),
+				s.FontSize(14), s.FontWeight(s.Semibold), s.NoWrap(true), s.MaxLines(1),
 			)
 		})
 

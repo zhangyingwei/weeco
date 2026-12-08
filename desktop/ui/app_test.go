@@ -69,8 +69,8 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
-// clickSettled clicks a level card and lets the deck and the editor under
-// it finish their springs before the next interaction.
+// clickSettled clicks a level card and lets the editor under it finish
+// its transition before the next interaction.
 func clickSettled(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	click(t, tt, label)
@@ -290,38 +290,66 @@ func TestMembersValidationBlocksSave(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-// TestMembersDeckBringsSelectionToFront checks the hand of cards: the
-// selected level stands at the front-right, and choosing another level
-// moves that card there.
-func TestMembersDeckBringsSelectionToFront(t *testing.T) {
+// TestMembersCardsFitAndAdapt checks that the four levels stay in one
+// horizontal row and share the window width, at the narrow minimum and
+// when the window grows.
+func TestMembersCardsFitAndAdapt(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	mid, ok := tt.Find("常规")
-	if !ok {
-		t.Fatalf("mid card missing; texts %q", tt.Texts())
+	narrow := levelCardXs(t, tt)
+	for i := 1; i < len(narrow); i++ {
+		if narrow[i] <= narrow[i-1] {
+			t.Fatalf("level cards are out of order: xs=%v", narrow)
+		}
 	}
-	senior, ok := tt.Find("高级")
-	if !ok {
-		t.Fatalf("senior card missing; texts %q", tt.Texts())
+	if narrow[3] >= 1024 {
+		t.Errorf("fourth card is outside the 1024 window: x=%v", narrow[3])
 	}
-	if mid.X <= senior.X {
-		t.Errorf("default mid card is not at the front-right: mid.X=%v senior.X=%v", mid.X, senior.X)
+
+	tt.Resize(1440, 900)
+	tt.Frame()
+	wide := levelCardXs(t, tt)
+	for i := 1; i < len(wide); i++ {
+		if wide[i] <= wide[i-1] {
+			t.Fatalf("level cards are out of order after growing: xs=%v", wide)
+		}
 	}
-	clickSettled(t, tt, "高级")
-	mid, ok = tt.Find("常规")
-	if !ok {
-		t.Fatalf("mid card missing after switching; texts %q", tt.Texts())
+	if wide[3] <= narrow[3] {
+		t.Errorf("cards did not grow with the window: narrow=%v wide=%v", narrow[3], wide[3])
 	}
-	senior, ok = tt.Find("高级")
-	if !ok {
-		t.Fatalf("senior card missing after switching; texts %q", tt.Texts())
+	if wide[3] >= 1440 {
+		t.Errorf("fourth card is outside the 1440 window: x=%v", wide[3])
 	}
-	if senior.X <= mid.X {
-		t.Errorf("senior card did not come to the front-right: senior.X=%v mid.X=%v", senior.X, mid.X)
+
+	tt.Resize(820, 560)
+	tt.Frame()
+	small := levelCardXs(t, tt)
+	for i := 1; i < len(small); i++ {
+		if small[i] <= small[i-1] {
+			t.Fatalf("level cards are out of order at the minimum: xs=%v", small)
+		}
+	}
+	if small[3] >= 820 {
+		t.Errorf("fourth card is outside the 820 window: x=%v", small[3])
 	}
 	noUntracked(t, tt)
+}
+
+// levelCardXs returns the x of the four level names in order.
+func levelCardXs(t *testing.T, tt *ui.Tester) []float32 {
+	t.Helper()
+	names := []string{"高级", "常规", "轻量", "临时"}
+	xs := make([]float32, len(names))
+	for i, name := range names {
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("%s card missing; texts %q", name, tt.Texts())
+		}
+		xs[i] = r.X
+	}
+	return xs
 }
 
 func TestMembersCardsSwitchLevels(t *testing.T) {
