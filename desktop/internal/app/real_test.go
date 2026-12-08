@@ -287,29 +287,6 @@ func TestRealSkillsDiff(t *testing.T) {
 	}
 }
 
-func TestRealConfigMigrateProject(t *testing.T) {
-	isolateHome(t)
-	project := realTemp(t)
-	if err := os.MkdirAll(filepath.Join(project, ".weeco"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	projectConfig := `{"levels":{"mid":[{"agent":"codex","model":"gpt-5.2","effort":"high"}]}}`
-	if err := os.WriteFile(filepath.Join(project, ".weeco", "config.json"), []byte(projectConfig), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	store := realConfig{}
-	if err := store.MigrateProject(project); err != nil {
-		t.Fatal(err)
-	}
-	cfg, _, err := store.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.Levels["mid"]; len(got) != 1 || got[0].Agent != "codex" || got[0].Model != "gpt-5.2" {
-		t.Errorf("migrated mid = %+v", got)
-	}
-}
-
 func TestRealSkillsConflictBackupAndUnlink(t *testing.T) {
 	isolateHome(t)
 	res := fixture(t, "9.9.9")

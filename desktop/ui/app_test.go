@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,7 +174,7 @@ func TestSidebarNavigationKeepsDraft(t *testing.T) {
 	if a.page.Peek() != PageMembers {
 		t.Fatalf("page = %q", a.page.Peek())
 	}
-	if !tt.HasText("Senior") || !tt.HasText("画师") || !tt.HasText("~/.weeco/config.json") {
+	if !tt.HasText("Senior") || !tt.HasText("画师") || !tt.HasText("思考强度") {
 		t.Errorf("members page incomplete; texts %q", tt.Texts())
 	}
 
@@ -276,40 +275,28 @@ func TestMembersValidationBlocksSave(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestMembersMoreMenuActions(t *testing.T) {
+func TestMembersTabsSwitchLevels(t *testing.T) {
 	m := app.NewMock()
-	a, tt := open(t, m)
+	_, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	// The toolbar's More menu is drawn by MyGo; its items are reachable
-	// as menu labels after opening.
-	click(t, tt, "更多")
-	menu := tt.Menu()
-	if !slices.Contains(menu, "导入旧项目配置…") || !slices.Contains(menu, "导入 .weeco/config.json…") {
-		t.Errorf("migration items missing from %q", menu)
+	if tt.HasText("更多") || tt.HasText("全局生效") {
+		t.Fatalf("removed members controls still show; texts %q", tt.Texts())
 	}
-	if err := tt.ChooseMenuItem("恢复默认"); err != nil {
-		t.Fatalf("choose restore defaults: %v", err)
+	if !tt.HasText("Senior") || !tt.HasText("Junior") || !tt.HasText("Temp") {
+		t.Fatalf("level tabs missing; texts %q", tt.Texts())
 	}
-	if !a.isDirty() {
-		t.Errorf("restoring defaults did not change the draft")
+	// Mid is the default tab, so its level header shows and Senior's does not.
+	if !tt.HasText("常规成员") || !tt.HasText("1 个候选") || tt.HasText("高级成员") {
+		t.Fatalf("default tab content wrong; texts %q", tt.Texts())
 	}
-	if got := a.draft().Levels["senior"][0].Model; got != "" {
-		t.Errorf("default senior model = %q", got)
+	click(t, tt, "Senior")
+	if !tt.HasText("高级成员") || !tt.HasText("2 个候选") || tt.HasText("常规成员") {
+		t.Errorf("senior tab content wrong; texts %q", tt.Texts())
 	}
-	click(t, tt, "更多")
-	if err := tt.ChooseMenuItem("打开配置目录"); err != nil {
-		t.Fatalf("choose open config dir: %v", err)
-	}
-	if m.OpenDirCalls() != 1 {
-		t.Errorf("open dir calls = %d", m.OpenDirCalls())
-	}
-	click(t, tt, "更多")
-	if err := tt.ChooseMenuItem("重新加载"); err != nil {
-		t.Fatalf("choose reload: %v", err)
-	}
-	if a.isDirty() {
-		t.Errorf("reload left a dirty draft")
+	click(t, tt, "Mid")
+	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
+		t.Errorf("mid tab did not come back; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
@@ -454,18 +441,30 @@ func TestAgentDiffReadErrorIsShown(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestConfigStoreMigration(t *testing.T) {
+func TestMembersReorderAndDelete(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
-	if err := a.MigrateProject("/tmp/legacy-project"); err != nil {
-		t.Fatal(err)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "Senior")
+	if got := a.draft().Levels["senior"][0].Agent; got != "claude" {
+		t.Fatalf("first senior agent = %q", got)
 	}
-	if got := m.MigratedTo(); got != "/tmp/legacy-project" {
-		t.Errorf("migrated = %q", got)
+	click(t, tt, "下移候选 1")
+	if got := a.draft().Levels["senior"][0].Agent; got != "codex" {
+		t.Errorf("after moving down, first senior agent = %q", got)
 	}
-	m.SetMigrateError(errors.New("bad config"))
-	if err := a.MigrateProject("/tmp/broken"); err == nil {
-		t.Errorf("broken migration reported success")
+	click(t, tt, "上移候选 2")
+	if got := a.draft().Levels["senior"][0].Agent; got != "claude" {
+		t.Errorf("after moving back, first senior agent = %q", got)
+	}
+	click(t, tt, "添加候选")
+	if got := len(a.draft().Levels["senior"]); got != 3 {
+		t.Fatalf("senior candidates = %d after add", got)
+	}
+	click(t, tt, "删除候选 3")
+	if got := len(a.draft().Levels["senior"]); got != 2 {
+		t.Errorf("senior candidates = %d after delete", got)
 	}
 	noUntracked(t, tt)
 }

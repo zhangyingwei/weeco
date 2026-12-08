@@ -52,6 +52,12 @@ func main() {
 		{"overview-dark", appui.PageOverview, true, 1024, 720, nil},
 		{"members-light", appui.PageMembers, false, 1024, 720, nil},
 		{"members-dark", appui.PageMembers, true, 1024, 720, nil},
+		{"members-narrow", appui.PageMembers, false, 820, 560, nil},
+		{"members-senior", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("Senior"); err != nil {
+				log.Fatal(err)
+			}
+		}},
 		{"agents-light", appui.PageAgents, false, 1024, 720, nil},
 		{"agents-dark", appui.PageAgents, true, 1024, 720, nil},
 		{"about-light", appui.PageAbout, false, 1024, 720, nil},

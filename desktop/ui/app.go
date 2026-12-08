@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -27,12 +26,11 @@ type candidateState struct {
 	level  string
 	agent  *ui.Signal[string] // display name, Claude / Codex / Pi / OMP
 	model  *ui.Signal[string] // "" or "CLI 默认模型" means the CLI's own default
-	effort *ui.Signal[string] // high / medium / low / none
+	effort *ui.Signal[int]    // index in effortOrder: none, low, medium, high
 }
 
 type levelState struct {
 	name string
-	open *ui.Signal[bool]
 	rows *ui.Signal[[]*candidateState]
 }
 
@@ -55,6 +53,7 @@ type App struct {
 	busy       *ui.Signal[bool]
 	normal     *ui.Signal[bool]
 	levels     []*levelState
+	levelTab   *ui.Signal[int]
 	nextID     int
 	cfgPath    *ui.Signal[string]
 	saved      *ui.Signal[app.Config]
@@ -85,6 +84,7 @@ func New(svc app.Services) *App {
 		detectKey:       ui.NewSignal(0),
 		busy:            ui.NewSignal(false),
 		normal:          ui.NewSignal(false),
+		levelTab:        ui.NewSignal(levelTabIndex(app.DefaultLevel)),
 		cfgPath:         ui.NewSignal(""),
 		saved:           ui.NewSignalFunc(app.Config{}, app.Config.Equal),
 		cfgErr:          ui.NewSignal(""),
@@ -112,9 +112,6 @@ func New(svc app.Services) *App {
 	cfg = fillLevels(cfg.Normalize())
 	a.setSaved(cfg)
 	a.setDraft(cfg)
-	for _, level := range a.levels {
-		level.open.Set(level.name == app.DefaultLevel)
-	}
 	return a
 }
 
@@ -170,7 +167,6 @@ func (a *App) setDraft(cfg app.Config) {
 		for _, level := range app.LevelNames {
 			a.levels = append(a.levels, &levelState{
 				name: level,
-				open: ui.NewSignal(false),
 				rows: ui.NewSignalFunc[[]*candidateState](nil, candidatesEqual),
 			})
 		}
@@ -192,7 +188,7 @@ func (a *App) newCandidate(level string, c app.Candidate) *candidateState {
 		level:  level,
 		agent:  ui.NewSignal(app.AgentLabel(c.Agent)),
 		model:  ui.NewSignal(displayModel(c.Model)),
-		effort: ui.NewSignal(effortLabel(c.Effort)),
+		effort: ui.NewSignal(effortIndex(c.Effort)),
 	}
 }
 
@@ -217,7 +213,7 @@ func (a *App) draft() app.Config {
 			candidates = append(candidates, app.Candidate{
 				Agent:  app.AgentID(row.agent.Get()),
 				Model:  modelValue(row.model.Get()),
-				Effort: effortValue(row.effort.Get()),
+				Effort: effortOrder[row.effort.Get()],
 			})
 		}
 		out.Levels[level.name] = candidates
@@ -245,24 +241,27 @@ func modelValue(display string) string {
 	return strings.TrimSpace(display)
 }
 
-var effortLabels = map[string]string{
-	"low": "低", "medium": "中", "high": "高", "none": "无",
-}
+// effortOrder is the order of the segmented control and the values it
+// writes back to the configuration.
+var effortOrder = []string{"none", "low", "medium", "high"}
 
-func effortLabel(effort string) string {
-	if label, ok := effortLabels[effort]; ok {
-		return label
-	}
-	return effort
-}
-
-func effortValue(label string) string {
-	for id, l := range effortLabels {
-		if l == label {
-			return id
+func effortIndex(effort string) int {
+	for i, value := range effortOrder {
+		if value == effort {
+			return i
 		}
 	}
-	return label
+	return 0
+}
+
+// levelTabIndex finds a level's position in the tabs.
+func levelTabIndex(name string) int {
+	for i, level := range app.LevelNames {
+		if level == name {
+			return i
+		}
+	}
+	return 0
 }
 
 // pageTitle is the toolbar's title.
@@ -318,6 +317,10 @@ func (a *App) save() {
 		ui.Current().Toast("没有需要保存的更改")
 		return
 	}
+	if a.cfgErr.Peek() != "" {
+		ui.Current().Toast("配置读取失败，未保存；请修复配置文件后重新打开 App")
+		return
+	}
 	problems := a.problems()
 	if len(problems) > 0 {
 		ui.Current().Toast(fmt.Sprintf("还有 %d 处问题需要修正", len(problems)))
@@ -337,94 +340,10 @@ func (a *App) discard() {
 	ui.Current().Toast("已放弃未保存的更改")
 }
 
-func (a *App) reloadConfig() {
-	if err := a.reloadConfigQuiet(); err != nil {
-		ui.Current().Toast("重新加载失败：" + err.Error())
-		return
-	}
-	ui.Current().Toast("已重新加载配置")
-}
-
-// reloadConfigQuiet reloads the global configuration, without a toast, so
-// migration can report its own outcome.
-func (a *App) reloadConfigQuiet() error {
-	cfg, path, err := a.svc.Config.Load()
-	if err != nil {
-		return err
-	}
-	a.cfgPath.Set(path)
-	a.cfgErr.Set("")
-	cfg = fillLevels(cfg.Normalize())
-	a.setSaved(cfg)
-	a.setDraft(cfg)
-	return nil
-}
-
-// importProjectConfig opens a system dialog for a legacy project directory or
-// its .weeco/config.json. The dialog blocks on its own goroutine, so the
-// window keeps drawing behind it.
-func (a *App) importProjectConfig(directory bool) {
-	c := ui.Current()
-	go func() {
-		opts := mygo.OpenDialogOptions{
-			Title:       "选择旧项目配置",
-			ButtonLabel: "导入",
-			Message:     "选择项目目录，或直接选择 .weeco/config.json。",
-			Directory:   directory,
-		}
-		if !directory {
-			opts.Filters = []mygo.FileFilter{{Name: "配置", Extensions: []string{"json"}}}
-		}
-		paths, err := mygo.Dialog.Open(opts)
-		c.Post(func() {
-			if err != nil {
-				c.Toast("打开文件对话框失败：" + err.Error())
-				return
-			}
-			if len(paths) == 0 {
-				return
-			}
-			a.migrateProject(paths[0])
-		})
-	}()
-}
-
-// MigrateProject copies a legacy project configuration into the global file
-// and reloads the draft. It is also the testable core of the menu action.
-func (a *App) MigrateProject(path string) error {
-	if err := a.svc.Config.MigrateProject(path); err != nil {
-		return err
-	}
-	return a.reloadConfigQuiet()
-}
-
-// migrateProject is MigrateProject with the user-facing outcome.
-func (a *App) migrateProject(path string) {
-	if err := a.MigrateProject(path); err != nil {
-		ui.Current().Toast("导入失败：" + err.Error())
-		return
-	}
-	ui.Current().Toast("已导入旧项目配置")
-}
-
-func (a *App) restoreDefaults() {
-	a.setDraft(a.svc.Config.Defaults())
-	ui.Current().Toast("已恢复默认值，保存后生效")
-}
-
-func (a *App) openConfigDir() {
-	if err := a.svc.Config.OpenConfigDir(); err != nil {
-		ui.Current().Toast("无法打开配置目录：" + err.Error())
-		return
-	}
-	ui.Current().Toast("已打开 " + a.cfgPath.Peek())
-}
-
 func (a *App) addCandidate(level *levelState) {
 	c := app.Candidate{Agent: "claude", Model: "", Effort: app.DefaultEfforts[level.name]}
 	rows := append(append([]*candidateState(nil), level.rows.Peek()...), a.newCandidate(level.name, c))
 	level.rows.Set(rows)
-	level.open.Set(true)
 }
 
 func (a *App) removeCandidate(level *levelState, id int) {
@@ -765,15 +684,7 @@ func (a *App) toolbar() {
 		ui.DynamicOn(a.page.Get, func(page string) {
 			switch page {
 			case PageMembers:
-				ui.MenuButton("更多", func(m *ui.Menu) {
-					m.Item("恢复默认").OnClick(a.restoreDefaults)
-					m.Item("重新加载").OnClick(a.reloadConfig)
-					m.Separator()
-					m.Item("导入旧项目配置…").OnClick(func() { a.importProjectConfig(true) })
-					m.Item("导入 .weeco/config.json…").OnClick(func() { a.importProjectConfig(false) })
-					m.Separator()
-					m.Item("打开配置目录").OnClick(a.openConfigDir)
-				}).Style(buttonStyle)
+				// Editing is in place; the page has no toolbar actions.
 			case PageAbout:
 				ui.Button("重新检测").Style(buttonStyle).Disabled(a.busy).OnClick(a.recheck)
 			default:

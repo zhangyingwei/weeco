@@ -619,18 +619,6 @@ func (realConfig) Defaults() Config { return fromRootConfig(config.Builtin()) }
 
 func (realConfig) Validate(cfg Config) []Problem { return Validate(cfg) }
 
-func (realConfig) MigrateProject(path string) error {
-	return config.MigrateProject(path)
-}
-
-func (realConfig) OpenConfigDir() error {
-	dir := filepath.Dir(config.GlobalPath())
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return revealPath(dir)
-}
-
 func fromRootConfig(cfg *config.Config) Config {
 	out := Config{Levels: make(map[string][]Candidate, len(config.LevelNames))}
 	if cfg == nil {

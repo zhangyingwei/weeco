@@ -33,10 +33,6 @@ type ConfigStore interface {
 	Save(Config) error
 	Defaults() Config
 	Validate(Config) []Problem
-	OpenConfigDir() error
-	// MigrateProject copies a legacy project configuration into the global
-	// file. It accepts a project directory or its .weeco/config.json.
-	MigrateProject(path string) error
 }
 
 // Updater checks for a newer App version.
@@ -79,13 +75,10 @@ type Mock struct {
 	unlinks      int
 	replacements int
 	reveals      int
-	openDirs     int
 	updates      int
 	updateResult UpdateResult
 	detectErr    error
 	detectGate   <-chan struct{}
-	migrated     []string
-	migrateErr   error
 	diffErr      error
 
 	// now is the mock's clock.
@@ -354,43 +347,6 @@ func (m *Mock) Defaults() Config { return DefaultConfig() }
 // Validate checks a draft.
 func (m *Mock) Validate(c Config) []Problem { return Validate(c) }
 
-// MigrateProject records a migration request and succeeds unless
-// SetMigrateError made it fail.
-func (m *Mock) MigrateProject(path string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.migrateErr != nil {
-		return m.migrateErr
-	}
-	m.migrated = append(m.migrated, path)
-	return nil
-}
-
-// MigratedTo is the last migration path, or "".
-func (m *Mock) MigratedTo() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.migrated) == 0 {
-		return ""
-	}
-	return m.migrated[len(m.migrated)-1]
-}
-
-// SetMigrateError makes MigrateProject fail.
-func (m *Mock) SetMigrateError(err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.migrateErr = err
-}
-
-// OpenConfigDir records that the config directory would open.
-func (m *Mock) OpenConfigDir() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.openDirs++
-	return nil
-}
-
 // Check answers a version check.
 func (m *Mock) Check(ctx context.Context, current string) (UpdateResult, error) {
 	m.mu.Lock()
@@ -417,9 +373,6 @@ func (m *Mock) ReplacementCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return
 
 // RevealCalls counts reveals.
 func (m *Mock) RevealCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.reveals }
-
-// OpenDirCalls counts requests to open the config directory.
-func (m *Mock) OpenDirCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.openDirs }
 
 // UpdateCalls counts version checks.
 func (m *Mock) UpdateCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.updates }
