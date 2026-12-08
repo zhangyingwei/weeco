@@ -182,8 +182,8 @@ func TestSidebarNavigationKeepsDraft(t *testing.T) {
 
 	// Change the mid level's effort, then leave and come back: the dirty
 	// bar follows the draft, not the page.
-	click(t, tt, "中")
-	click(t, tt, "高")
+	click(t, tt, "思考强度，中")
+	click(t, tt, "思考强度，高")
 	if !a.isDirty() {
 		t.Fatalf("draft not dirty after changing effort")
 	}
@@ -203,8 +203,8 @@ func TestMembersSaveAndDiscard(t *testing.T) {
 	a, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	click(t, tt, "中")
-	click(t, tt, "高")
+	click(t, tt, "思考强度，中")
+	click(t, tt, "思考强度，高")
 	if !a.isDirty() {
 		t.Fatal("not dirty")
 	}
@@ -224,8 +224,8 @@ func TestMembersSaveAndDiscard(t *testing.T) {
 	}
 
 	// Change again and discard through the confirmation.
-	click(t, tt, "高")
-	click(t, tt, "低")
+	click(t, tt, "思考强度，高")
+	click(t, tt, "思考强度，低")
 	if !a.isDirty() {
 		t.Fatal("not dirty after second edit")
 	}
@@ -249,9 +249,12 @@ func TestMembersValidationBlocksSave(t *testing.T) {
 
 	click(t, tt, "成员配置")
 	// Two Claude candidates with the CLI default model in mid are a
-	// duplicate: failure transfer would repeat the same attempt.
+	// duplicate: failure transfer would repeat the same attempt. The cards
+	// push the row below the first screen, so follow it as it moves.
 	click(t, tt, "添加候选")
+	scroll(t, tt, 220)
 	click(t, tt, "添加候选")
+	scroll(t, tt, 260)
 	if len(a.problems()) == 0 {
 		t.Fatalf("duplicate candidates were not rejected")
 	}
@@ -278,7 +281,7 @@ func TestMembersValidationBlocksSave(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestMembersTabsSwitchLevels(t *testing.T) {
+func TestMembersCardsSwitchLevels(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
 
@@ -287,7 +290,7 @@ func TestMembersTabsSwitchLevels(t *testing.T) {
 		t.Fatalf("removed members controls still show; texts %q", tt.Texts())
 	}
 	if !tt.HasText("高级") || !tt.HasText("常规") || !tt.HasText("轻量") || !tt.HasText("临时") {
-		t.Fatalf("level tabs missing; texts %q", tt.Texts())
+		t.Fatalf("level cards missing; texts %q", tt.Texts())
 	}
 	// Members are grouped by complexity (等级成员) and by work type
 	// (技能成员), where the fixed artist lives.
@@ -297,21 +300,21 @@ func TestMembersTabsSwitchLevels(t *testing.T) {
 	if tt.HasText("内置员工") {
 		t.Errorf("artist is not an employee category; texts %q", tt.Texts())
 	}
-	// Every tab summarizes its level, whether or not it is the one shown.
+	// Every card summarizes its level, whether or not it is the one shown.
 	if !tt.HasText("高级，2 个候选") || !tt.HasText("常规，1 个候选") {
-		t.Fatalf("level tab counts missing; texts %q", tt.Texts())
+		t.Fatalf("level card counts missing; texts %q", tt.Texts())
 	}
-	// Mid is the default tab, so its level header shows and Senior's does not.
+	// Mid is the default level, so its header shows and Senior's does not.
 	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
-		t.Fatalf("default tab content wrong; texts %q", tt.Texts())
+		t.Fatalf("default level content wrong; texts %q", tt.Texts())
 	}
 	click(t, tt, "高级")
 	if !tt.HasText("高级成员") || tt.HasText("常规成员") {
-		t.Errorf("senior tab content wrong; texts %q", tt.Texts())
+		t.Errorf("senior card content wrong; texts %q", tt.Texts())
 	}
 	click(t, tt, "常规")
 	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
-		t.Errorf("mid tab did not come back; texts %q", tt.Texts())
+		t.Errorf("mid card did not come back; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
@@ -479,6 +482,7 @@ func TestMembersReorderAndDelete(t *testing.T) {
 	if got := len(a.draft().Levels["senior"]); got != 3 {
 		t.Fatalf("senior candidates = %d after add", got)
 	}
+	scroll(t, tt, 260)
 	click(t, tt, "候选 3 操作")
 	click(t, tt, "删除")
 	if got := len(a.draft().Levels["senior"]); got != 2 {
@@ -511,14 +515,16 @@ func TestMembersArtistIsConfigurable(t *testing.T) {
 	if tt.HasText("只读") {
 		t.Fatalf("artist is still shown as read-only; texts %q", tt.Texts())
 	}
-	// The artist has the same Agent menu as a level candidate.
+	// The artist has the same Agent menu as a level candidate. Its rows
+	// sit below the cards, so bring them up first.
+	scroll(t, tt, 300)
 	click(t, tt, "Agent，Codex")
 	click(t, tt, "Claude")
 	if got := a.draft().Artist.Agent; got != "claude" {
 		t.Errorf("artist agent = %q, want claude", got)
 	}
-	click(t, tt, "思考强度，无")
-	click(t, tt, "高")
+	scroll(t, tt, 180)
+	click(t, tt, "画师思考强度，高")
 	if got := a.draft().Artist.Effort; got != "high" {
 		t.Errorf("artist effort = %q, want high", got)
 	}
@@ -535,14 +541,13 @@ func TestMembersArtistIsConfigurable(t *testing.T) {
 
 	// Discard must restore the saved values into the mounted editor, not
 	// just the draft.
-	click(t, tt, "思考强度，高")
-	click(t, tt, "低")
+	click(t, tt, "画师思考强度，低")
 	click(t, tt, "放弃")
 	click(t, tt, "放弃更改")
 	if got := a.draft().Artist.Effort; got != "high" {
 		t.Errorf("artist effort = %q after discard, want high", got)
 	}
-	if !tt.HasText("思考强度，高") {
+	if !tt.HasText("画师思考强度，高") {
 		t.Errorf("artist row did not follow the discard; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
@@ -580,18 +585,19 @@ func TestMembersDragReordersAndReachesTheEnd(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestMembersTabsSummarizeProblems(t *testing.T) {
+func TestMembersCardsSummarizeProblems(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
 
 	click(t, tt, "成员配置")
 	click(t, tt, "添加候选")
+	scroll(t, tt, 220)
 	click(t, tt, "添加候选")
 	// Both new candidates are Claude with the CLI default model, so the
-	// third repeats the second: the mid tab and the panel both say one
+	// third repeats the second: the mid card and the panel both say one
 	// problem.
 	if !tt.HasText("常规，3 个候选，1 个问题") {
-		t.Fatalf("mid tab summary missing; texts %q", tt.Texts())
+		t.Fatalf("mid card summary missing; texts %q", tt.Texts())
 	}
 	if !tt.HasText("1 处问题") {
 		t.Errorf("panel problem badge missing; texts %q", tt.Texts())
@@ -783,6 +789,40 @@ func TestRecheckReinstallsMissingSource(t *testing.T) {
 		if row.report.Peek().Skill.State == app.SkillSourceMissing {
 			t.Errorf("%s still source_missing", row.id)
 		}
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersModelAcceptsCustomValue(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "模型")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("my-custom-model")
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyTab)
+	if got := a.draft().Levels["mid"][0].Model; got != "my-custom-model" {
+		t.Fatalf("model = %q after typing a custom value, want my-custom-model", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersModelPullDownChooses(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "选择模型")
+	click(t, tt, "claude-opus-4-5")
+	if got := a.draft().Levels["mid"][0].Model; got != "claude-opus-4-5" {
+		t.Fatalf("model = %q after choosing from the pull-down, want claude-opus-4-5", got)
+	}
+	click(t, tt, "选择模型")
+	click(t, tt, "默认")
+	if got := a.draft().Levels["mid"][0].Model; got != "" {
+		t.Fatalf("model = %q after choosing the default, want empty", got)
 	}
 	noUntracked(t, tt)
 }

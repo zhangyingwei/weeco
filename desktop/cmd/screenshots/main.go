@@ -62,14 +62,18 @@ func main() {
 			if err := tt.Click("添加候选"); err != nil {
 				log.Fatal(err)
 			}
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 220)
 			if err := tt.Click("添加候选"); err != nil {
 				log.Fatal(err)
 			}
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, -2000)
+			tt.MoveTo(ui.Point{X: 10, Y: 10})
 		}},
 		{"members-problem-row", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
 			if err := tt.Click("添加候选"); err != nil {
 				log.Fatal(err)
 			}
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 220)
 			if err := tt.Click("添加候选"); err != nil {
 				log.Fatal(err)
 			}
@@ -91,9 +95,15 @@ func main() {
 			tt.MoveTo(ui.Point{X: dst.X + dst.W/2, Y: dst.Y + dst.H*0.7})
 		}},
 		{"members-menu", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
-			if err := tt.Click("思考强度"); err != nil {
+			if err := tt.Click("Agent，Claude"); err != nil {
 				log.Fatal(err)
 			}
+		}},
+		{"members-model", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("模型"); err != nil {
+				log.Fatal(err)
+			}
+			tt.Key(0, ui.KeyDown)
 		}},
 		{"members-actions", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
 			if err := tt.Click("高级"); err != nil {
@@ -109,17 +119,16 @@ func main() {
 		{"about-dark", appui.PageAbout, true, 1024, 720, nil},
 		{"overview-narrow", appui.PageOverview, false, 820, 560, nil},
 		{"members-dirty", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
-			if err := tt.Click("中"); err != nil {
+			if err := tt.Click("思考强度，中"); err != nil {
 				log.Fatal(err)
 			}
-			if err := tt.Click("高"); err != nil {
+			if err := tt.Click("思考强度，高"); err != nil {
 				log.Fatal(err)
 			}
 		}},
 		{"members-artist", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
-			if err := tt.Click("思考强度，无"); err != nil {
-				log.Fatal(err)
-			}
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 320)
+			tt.MoveTo(ui.Point{X: 10, Y: 10})
 		}},
 		{"agents-conflict", appui.PageAgents, false, 1024, 720, func(tt *ui.Tester) {
 			if err := tt.Click("为 Codex 应用 weeco 技能"); err != nil {

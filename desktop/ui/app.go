@@ -191,7 +191,7 @@ func (a *App) setDraft(cfg app.Config) {
 		a.artist = a.newCandidate(app.ArtistMember, cfg.Artist)
 	} else {
 		a.artist.agent.Set(app.AgentLabel(cfg.Artist.Agent))
-		a.artist.model.Set(displayModel(cfg.Artist.Model))
+		a.artist.model.Set(strings.TrimSpace(cfg.Artist.Model))
 		a.artist.effort.Set(effortIndex(cfg.Artist.Effort))
 	}
 }
@@ -202,7 +202,7 @@ func (a *App) newCandidate(level string, c app.Candidate) *candidateState {
 		id:     a.nextID,
 		level:  level,
 		agent:  ui.NewSignal(app.AgentLabel(c.Agent)),
-		model:  ui.NewSignal(displayModel(c.Model)),
+		model:  ui.NewSignal(strings.TrimSpace(c.Model)),
 		effort: ui.NewSignal(effortIndex(c.Effort)),
 	}
 }
@@ -238,7 +238,7 @@ func (a *App) draft() app.Config {
 func candidateValue(row *candidateState) app.Candidate {
 	return app.Candidate{
 		Agent:  app.AgentID(row.agent.Get()),
-		Model:  modelValue(row.model.Get()),
+		Model:  strings.TrimSpace(row.model.Get()),
 		Effort: effortOrder[row.effort.Get()],
 	}
 }
@@ -248,20 +248,6 @@ func (a *App) isDirty() bool {
 }
 
 func (a *App) problems() []app.Problem { return a.svc.Config.Validate(a.draft()) }
-
-func displayModel(model string) string {
-	if strings.TrimSpace(model) == "" {
-		return "默认"
-	}
-	return model
-}
-
-func modelValue(display string) string {
-	if display == "默认" || display == "CLI 默认模型" || display == "<CLI default>" {
-		return ""
-	}
-	return strings.TrimSpace(display)
-}
 
 // effortOrder is the order of the segmented control and the values it
 // writes back to the configuration.
