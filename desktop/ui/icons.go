@@ -24,6 +24,8 @@ var (
 	iconCheckmark     = icon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`)
 	iconReorder       = icon(iconHead + `<path d="M6 8h12M6 12h12M6 16h12"/></svg>`)
 	iconPlus          = icon(iconHead + `<path d="M12 5v14M5 12h14"/></svg>`)
+	iconPerson        = icon(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="4.6" r="2.6" fill="currentColor"/><path d="M2.8 14a5.2 5.2 0 0 1 10.4 0z" fill="currentColor"/></svg>`)
+	iconGauge         = icon(iconHead + `<path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 17 4.2-4.2"/><circle cx="12" cy="17" r="1.3" fill="currentColor"/></svg>`)
 	iconFolder        = icon(iconHead + `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`)
 	iconCopy          = icon(iconHead + `<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></svg>`)
 	iconPalette       = icon(iconHead + `<path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h4a5 5 0 0 0 0-10z"/><circle cx="7.5" cy="10" r="0.8" fill="currentColor"/><circle cx="9.5" cy="6.5" r="0.8" fill="currentColor"/><circle cx="14" cy="6.5" r="0.8" fill="currentColor"/></svg>`)

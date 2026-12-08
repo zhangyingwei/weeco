@@ -145,22 +145,22 @@ var segmentOn = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#3A3A3C"))
 // page. The avatar and its letter carry the same color.
 var levelCardGradients = map[string]ui.LinearGradient{
 	"senior": {
-		From:  s.LightDark(s.Hex("#FFF6E5"), s.Hex("#3A2D18")),
+		From:  s.LightDark(s.Hex("#FBEDD4"), s.Hex("#3A2D18")),
 		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
 		Angle: 135, Oklab: true,
 	},
 	"mid": {
-		From:  s.LightDark(s.Hex("#EDF4FF"), s.Hex("#1C2C44")),
+		From:  s.LightDark(s.Hex("#E5EFFF"), s.Hex("#1C2C44")),
 		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
 		Angle: 135, Oklab: true,
 	},
 	"junior": {
-		From:  s.LightDark(s.Hex("#EDF8EF"), s.Hex("#1B3021")),
+		From:  s.LightDark(s.Hex("#E5F5E9"), s.Hex("#1B3021")),
 		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
 		Angle: 135, Oklab: true,
 	},
 	"temp": {
-		From:  s.LightDark(s.Hex("#F3EFFB"), s.Hex("#2A2340")),
+		From:  s.LightDark(s.Hex("#EFE9FA"), s.Hex("#2A2340")),
 		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
 		Angle: 135, Oklab: true,
 	},
@@ -184,10 +184,90 @@ var levelCardAvatars = map[string]s.Color{
 // a raised surface.
 var levelCardSheen = s.LightDark(s.RGBA(255, 255, 255, 0.85), s.RGBA(255, 255, 255, 0.07))
 
+// levelCardGlow is the light falling across the laminate from the card's
+// top-left corner.
+var levelCardGlow = ui.RadialGradient{
+	Center: ui.Point{X: 0.16, Y: -0.08}, Radius: 190,
+	Stops: []ui.GradientStop{
+		{At: 0, Color: s.LightDark(s.RGBA(255, 255, 255, 0.52), s.RGBA(255, 255, 255, 0.10))},
+		{At: 0.5, Color: s.LightDark(s.RGBA(255, 255, 255, 0.14), s.RGBA(255, 255, 255, 0.03))},
+		{At: 1, Color: s.Transparent},
+	},
+}
+
+// levelCardGloss is the diagonal band a bank card's laminate catches,
+// running from its top-left to its bottom-right.
+var levelCardGloss = ui.LinearGradient{
+	Angle: 118,
+	Stops: []ui.GradientStop{
+		{At: 0, Color: s.Transparent},
+		{At: 0.38, Color: s.Transparent},
+		{At: 0.455, Color: s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(255, 255, 255, 0.03))},
+		{At: 0.50, Color: s.LightDark(s.RGBA(255, 255, 255, 0.34), s.RGBA(255, 255, 255, 0.09))},
+		{At: 0.545, Color: s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(255, 255, 255, 0.03))},
+		{At: 0.64, Color: s.Transparent},
+		{At: 1, Color: s.Transparent},
+	},
+}
+
+// levelCardLines are the fine security-print lines across the surface:
+// close enough to read as texture, light enough not to fight the copy.
+var levelCardLines = ui.Stripes{
+	Color: s.LightDark(s.RGBA(255, 255, 255, 0.32), s.RGBA(255, 255, 255, 0.055)),
+	Width: 0.5, Gap: 4, Angle: 62,
+}
+
+// levelCardAvatarGlow makes the monogram a small minted coin rather than
+// a flat dot.
+var levelCardAvatarGlow = ui.RadialGradient{
+	Center: ui.Point{X: 0.3, Y: 0.2}, Radius: 24,
+	Stops: []ui.GradientStop{
+		{At: 0, Color: s.LightDark(s.RGBA(255, 255, 255, 0.60), s.RGBA(255, 255, 255, 0.16))},
+		{At: 1, Color: s.Transparent},
+	},
+}
+
 var (
-	levelCardRow = s.Of(
-		s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(10),
+	// levelCardOverlay fills the card, for the surface's layers.
+	levelCardOverlay = s.Of(
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
 	)
+	levelCardEdge = s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(0, 0, 0, 0.30))
+	levelCardSeal = s.LightDark(s.RGBA(255, 255, 255, 0.80), s.RGBA(255, 255, 255, 0.16))
+)
+
+// The level deck is a hand of bank-card-shaped members: the selected card
+// stands full at the front-right, the others fan out behind it with their
+// name strips showing.
+const (
+	levelSlots    = 4
+	levelCardW    = 228
+	levelCardH    = 144
+	levelCardStep = 88
+	levelDeckW    = levelCardW + (levelSlots-1)*levelCardStep
+	levelDeckH    = 182
+)
+
+// levelCardArcs is the little arch the cards wait in: its two middle
+// slots sit a touch higher, and the two outer cards lean out.
+var levelCardArcs = [levelSlots]struct{ y, angle float32 }{
+	{10, -3}, {2, 0}, {2, 0}, {10, 3},
+}
+
+var (
+	levelDeck = s.Of(
+		s.Width(levelDeckW), s.Height(levelDeckH),
+		s.Position(s.Relative),
+	)
+	levelDeckRow = s.Of(
+		s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.Center),
+	)
+	// levelCardMotion carries a card to its new slot with a light spring;
+	// the selected card also grows and comes forward.
+	levelCardMotion = ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 360_000_000, Bounce: 0.12}},
+		Pose:      true, Colors: true, Shadow: true, Opacity: true,
+	})
 	// effortTrack and effortSegment are the compact segmented control of a
 	// row: four short labels, all visible, sized to sit beside the label.
 	effortTrack = s.Of(
@@ -208,23 +288,26 @@ var (
 	effortText = s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
 )
 
-// levelCardStyle is one member's ID-like card: a tinted surface, a border
-// that lights at the edges on hover and turns accent when chosen, and a
-// shadow that lifts it from the page.
+// levelCardStyle is one member's card: a laminate of layered light, fine
+// security lines and a corner watermark, with a border that lights at the
+// edges on hover and turns accent when chosen, and a shadow that lifts it
+// from the page.
 func levelCardStyle(name string) s.Attr {
 	return s.Of(
-		s.Width(s.Fill), s.Height(116), s.Grow(1), s.Basis(0), s.MinWidth(118),
+		s.Position(s.Absolute), s.Left(0), s.Top(0),
+		s.Width(levelCardW), s.Height(levelCardH),
 		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start),
 		s.Padding(12), s.Gap(6), s.Radius(12), s.Overflow(s.Clip),
 		s.Background(groupBG),
 		ui.GradientFill(levelCardGradients[name]),
 		s.BorderWidth(1), s.BorderColor(separator),
-		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.05)}),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 6, Spread: -1, Color: s.RGBA(0, 0, 0, 0.10)}),
+		levelCardMotion,
 		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
 		s.Pressed(s.BorderColor(s.Palette.Accent)),
 		s.Checked(
 			s.BorderColor(s.Palette.Accent),
-			s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: s.RGBA(0, 0, 0, 0.14)}),
+			s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Spread: -1, Color: s.RGBA(0, 0, 0, 0.20)}),
 		),
 	)
 }
@@ -278,22 +361,65 @@ func (a *App) configNotices() {
 	})
 }
 
-// levelCards picks the level being edited from four member cards. Each card
-// is a real summary of its level: the candidates it will try and the
-// problems they have.
+// levelCards picks the level being edited from a hand of member cards:
+// the chosen card stands full at the front, the others fan out behind it.
 func (a *App) levelCards() {
-	parts := ui.SegmentedBase(a.levelTab)
-	parts.Group.Label("等级成员").Style(levelCardRow)
-	parts.Group.Children(func() {
-		for index, name := range app.LevelNames {
-			a.levelCard(parts.Segment(), index, name)
-		}
+	ui.Row().Style(levelDeckRow).Children(func() {
+		parts := ui.SegmentedBase(a.levelTab)
+		parts.Group.Label("等级成员").Style(levelDeck)
+		parts.Group.Children(func() {
+			for index, name := range app.LevelNames {
+				a.levelCard(parts.Segment(), index, name)
+			}
+		})
 	})
+}
+
+// levelCardPose places one card: the selected level takes the last slot
+// at the front-right; the rest keep their level order in the slots behind
+// it. The y and angle of each slot make a small arch, higher in the middle
+// and leaning out at the two ends.
+func (a *App) levelCardPose(index int) (x, y, angle, scale, opacity float32, z int) {
+	selected := a.levelTab.Get()
+	slot := 0
+	if index == selected {
+		slot = levelSlots - 1
+	} else {
+		for i := range app.LevelNames {
+			if i == selected {
+				continue
+			}
+			if i == index {
+				break
+			}
+			slot++
+		}
+	}
+	arc := levelCardArcs[slot]
+	x = float32(slot) * levelCardStep
+	y, angle = arc.y, arc.angle
+	scale = 0.985
+	opacity = 0.94
+	z = slot + 1
+	if index == selected {
+		// It keeps its place at the right end of the arch and comes
+		// forward: larger, fully opaque, and above the rest.
+		scale = 1.03
+		opacity = 1
+		z = 10
+	}
+	return
 }
 
 func (a *App) levelCard(seg ui.Element, index int, name string) {
 	level := a.level(name)
-	seg.Style(levelCardStyle(name))
+	seg.Style(levelCardStyle(name), s.Dynamic(func() s.Attr {
+		x, y, angle, scale, opacity, z := a.levelCardPose(index)
+		return s.Of(
+			s.X(x), s.Y(y), s.Rotate(angle), s.Scale(scale),
+			s.Opacity(opacity), s.ZIndex(z),
+		)
+	}))
 	seg.Label(func() string {
 		text := fmt.Sprintf("%s，%d 个候选", levelShort[name], len(level.rows.Get()))
 		if n := a.levelProblemCount(name); n > 0 {
@@ -302,14 +428,31 @@ func (a *App) levelCard(seg ui.Element, index int, name string) {
 		return text
 	})
 	seg.Children(func() {
+		// The laminate: a light falling from the top-left, fine security
+		// lines, and a diagonal gloss band across it.
+		ui.Box().Style(s.Of(levelCardOverlay, ui.GradientFill(levelCardGlow)))
+		ui.Box().Style(s.Of(levelCardOverlay, ui.GradientFill(levelCardLines)))
+		ui.Box().Style(s.Of(levelCardOverlay, ui.GradientFill(levelCardGloss)))
 		ui.Box().Style(
 			s.Position(s.Absolute), s.Left(12), s.Right(12), s.Top(0), s.Height(1),
 			s.Background(levelCardSheen),
+		)
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(0), s.Height(1),
+			s.Background(levelCardEdge),
+		)
+		// A ghosted level mark, as a watermark in the card's corner.
+		ui.Text(levelInitial(name)).Style(
+			s.Position(s.Absolute), s.Right(-4), s.Bottom(-16),
+			s.FontSize(46), s.FontWeight(s.Bold), s.NoWrap(true),
+			s.TextColor(levelCardAccents[name]), s.Opacity(0.045),
 		)
 		ui.Show(func() bool { return a.levelTab.Get() == index }, func() {
 			ui.Box().Style(
 				s.Position(s.Absolute), s.Right(10), s.Top(10), s.Width(16), s.Height(16),
 				s.Radius(8), s.Background(s.Palette.Accent),
+				s.BorderWidth(1), s.BorderColor(levelCardSeal),
+				s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.18)}),
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
 				ui.Icon(iconCheckmark).Style(
@@ -320,7 +463,12 @@ func (a *App) levelCard(seg ui.Element, index int, name string) {
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Box().Style(
-				s.Width(28), s.Height(28), s.Radius(14), s.Background(levelCardAvatars[name]),
+				s.Width(28), s.Height(28), s.Radius(14),
+				s.Background(levelCardAvatars[name]),
+				ui.GradientFill(levelCardAvatarGlow),
+				s.BorderWidth(1),
+				s.BorderColor(s.LightDark(s.RGBA(255, 255, 255, 0.65), s.RGBA(255, 255, 255, 0.12))),
+				s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.10)}),
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			).Children(func() {
 				ui.Text(levelInitial(name)).Style(
@@ -340,8 +488,13 @@ func (a *App) levelCard(seg ui.Element, index int, name string) {
 		ui.Spacer()
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text(func() string { return fmt.Sprintf("%d 个候选", len(level.rows.Get())) }).
-				Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconPerson).Style(
+					s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted),
+				)
+				ui.Text(func() string { return fmt.Sprintf("%d 个候选", len(level.rows.Get())) }).
+					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+			})
 			ui.Spacer()
 			ui.Show(func() bool { return a.levelProblemCount(name) > 0 }, func() {
 				ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
@@ -364,7 +517,7 @@ func (a *App) levelEditor() {
 }
 
 func (a *App) levelPanel(level *levelState) {
-	ui.Column().Style(pageEnter, s.Gap(10)).Children(func() {
+	ui.Column().Style(levelPanelMotion, s.Gap(10)).Children(func() {
 		row(func() {
 			ui.Text(levelNames[level.name]).Style(s.FontSize(15), s.FontWeight(s.Semibold))
 			if level.name == app.DefaultLevel {
@@ -521,11 +674,19 @@ func (a *App) candidateGroup(level *levelState, c *candidateState) {
 	})
 }
 
+// leadingBadge is the agent or model mark at the start of a configuration
+// row. It follows the value, cross-fading as the choice changes.
+func leadingBadge(src func() ui.ImageSource) ui.Element {
+	return ui.Image(src).Style(
+		s.Width(20), s.Height(20), s.NoShrink(true),
+	).ContentTransition(ui.ContentTransition{})
+}
+
 func (a *App) agentSettingRow(c *candidateState) {
-	a.menuRow("Agent", func() string { return c.agent.Get() }, func(m *ui.Menu) {
+	a.menuRow("Agent", func() ui.ImageSource { return agentBadge(c.agent.Get()) }, func() string { return c.agent.Get() }, func(m *ui.Menu) {
 		for _, name := range agentOptions {
 			n := name
-			m.Item(n).Checked(c.agent.Peek() == n).OnClick(func() { c.agent.Set(n) })
+			m.Item(n).Icon(menuIconFor(agentBadge(n))).Checked(c.agent.Peek() == n).OnClick(func() { c.agent.Set(n) })
 		}
 	})
 }
@@ -545,6 +706,14 @@ func (a *App) artistEffortRow(c *candidateState) {
 // control: the current one is visible at a glance and changes in one click.
 func (a *App) effortSegments(c *candidateState, label string) {
 	ui.Row().Style(controlRowStyle).Children(func() {
+		ui.Box().Style(
+			s.Width(20), s.Height(20), s.Radius(5), s.Background(insetBG),
+			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		).Children(func() {
+			ui.Icon(iconGauge).Style(
+				s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted),
+			)
+		})
 		ui.Text("思考强度").Style(rowLabel)
 		ui.Spacer()
 		parts := ui.SegmentedBase(c.effort)
@@ -567,6 +736,7 @@ func (a *App) effortSegments(c *candidateState, label string) {
 // the chosen Agent. What is typed is the value, not only what is chosen.
 func (a *App) modelRow(c *candidateState) {
 	ui.Row().Style(controlRowStyle).Children(func() {
+		leadingBadge(func() ui.ImageSource { return modelBadge(c.model.Get()) })
 		label := ui.Text("模型").Style(rowLabel, s.Cursor(s.CursorText))
 
 		cb := ui.ComboboxBase(c.model)
@@ -604,9 +774,16 @@ func (a *App) modelRow(c *candidateState) {
 			}, func(key modelMenuKey) {
 				for _, choice := range modelChoices(key.agent, key.filter) {
 					item := cb.Item(choice.value).Style(comboItem).Children(func() {
-						ui.Show(func() bool { return c.model.Get() == choice.value }, func() {
-							ui.Icon(iconCheckmark).Style(s.Width(12), s.Height(12))
+						// The check keeps a column of its own, as a Mac
+						// menu's does, so every label starts at the same x.
+						ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true)).Children(func() {
+							ui.Show(func() bool { return c.model.Get() == choice.value }, func() {
+								ui.Icon(iconCheckmark).Style(s.Width(12), s.Height(12))
+							})
 						})
+						ui.Image(modelBadge(choice.value)).Style(
+							s.Width(16), s.Height(16), s.NoShrink(true),
+						)
 						ui.Text(choice.label).Style(s.FontSize(13), s.NoWrap(true), s.MaxLines(1))
 					})
 					item.OnClick(func() { c.model.Set(choice.value) })
@@ -620,7 +797,7 @@ func (a *App) modelRow(c *candidateState) {
 // showing the current value and the up/down chevrons. Tapping the row opens
 // a menu of choices with a check mark on the current one; the row stays lit
 // while the menu is open.
-func (a *App) menuRow(label string, value func() string, build func(*ui.Menu)) {
+func (a *App) menuRow(label string, leading func() ui.ImageSource, value func() string, build func(*ui.Menu)) {
 	open := ui.NewSignal(false)
 	row := ui.Row().Style(settingsRow, s.Dynamic(func() s.Attr {
 		if open.Get() {
@@ -630,6 +807,7 @@ func (a *App) menuRow(label string, value func() string, build func(*ui.Menu)) {
 	}))
 	row.Label(func() string { return label + "，" + value() })
 	row.Children(func() {
+		leadingBadge(leading)
 		ui.Text(label).Style(rowLabel)
 		ui.Spacer()
 		popup := ui.Row().Style(popupButton)
@@ -694,10 +872,12 @@ func (a *App) artistSection() {
 		ui.Column().Style(settingsGroup).Children(func() {
 			ui.Row().Style(artistRow).Children(func() {
 				ui.Box().Style(
-					s.Width(32), s.Height(32), s.Radius(8), s.Background(insetBG),
+					s.Width(32), s.Height(32), s.Radius(8), s.Background(s.Hex("#6D5BD0")),
+					s.BorderWidth(1), s.BorderColor(s.LightDark(s.RGBA(255, 255, 255, 0.50), s.RGBA(255, 255, 255, 0.10))),
+					s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.12)}),
 					s.Align(s.Center), s.Justify(s.Center),
 				).Children(func() {
-					ui.Icon(iconPalette).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+					ui.Icon(iconPalette).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.AccentText))
 				})
 				ui.Text("画师").Style(s.FontSize(15), s.FontWeight(s.Semibold))
 			})

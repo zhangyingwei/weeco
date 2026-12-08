@@ -163,4 +163,12 @@ var (
 		Animation: ui.Animation{Duration: 160_000_000, Ease: ui.EaseOut},
 		Opacity:   true, Pose: true,
 	}), s.Enter(s.Opacity(0), s.X(10)))
+	// levelPanelMotion swaps the editor under the level deck: the old
+	// content leaves upward as the new one rises into its place.
+	levelPanelMotion = s.Of(ui.Animate(&ui.Transition{
+		Animation:    ui.Animation{Duration: 180_000_000, Ease: ui.EaseOut},
+		Opacity:      true,
+		Pose:         true,
+		ExitDuration: 120_000_000,
+	}), s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0), s.Y(-6)))
 )

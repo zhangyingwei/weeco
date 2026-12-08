@@ -145,7 +145,9 @@ func main() {
 		tt.Advance(300 * time.Millisecond)
 		if s.setup != nil {
 			s.setup(tt)
-			tt.Advance(200 * time.Millisecond)
+			// Long enough for the deck's spring and the editor's enter and
+			// exit to come to rest.
+			tt.Advance(600 * time.Millisecond)
 		}
 		path := filepath.Join(*out, s.name+".png")
 		f, err := os.Create(path)

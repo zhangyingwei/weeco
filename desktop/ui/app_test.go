@@ -69,6 +69,15 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
+// clickSettled clicks a level card and lets the deck and the editor under
+// it finish their springs before the next interaction.
+func clickSettled(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	click(t, tt, label)
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+}
+
 func TestOverviewFindingsAndNormalItems(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
@@ -281,6 +290,40 @@ func TestMembersValidationBlocksSave(t *testing.T) {
 	noUntracked(t, tt)
 }
 
+// TestMembersDeckBringsSelectionToFront checks the hand of cards: the
+// selected level stands at the front-right, and choosing another level
+// moves that card there.
+func TestMembersDeckBringsSelectionToFront(t *testing.T) {
+	m := app.NewMock()
+	_, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	mid, ok := tt.Find("常规")
+	if !ok {
+		t.Fatalf("mid card missing; texts %q", tt.Texts())
+	}
+	senior, ok := tt.Find("高级")
+	if !ok {
+		t.Fatalf("senior card missing; texts %q", tt.Texts())
+	}
+	if mid.X <= senior.X {
+		t.Errorf("default mid card is not at the front-right: mid.X=%v senior.X=%v", mid.X, senior.X)
+	}
+	clickSettled(t, tt, "高级")
+	mid, ok = tt.Find("常规")
+	if !ok {
+		t.Fatalf("mid card missing after switching; texts %q", tt.Texts())
+	}
+	senior, ok = tt.Find("高级")
+	if !ok {
+		t.Fatalf("senior card missing after switching; texts %q", tt.Texts())
+	}
+	if senior.X <= mid.X {
+		t.Errorf("senior card did not come to the front-right: senior.X=%v mid.X=%v", senior.X, mid.X)
+	}
+	noUntracked(t, tt)
+}
+
 func TestMembersCardsSwitchLevels(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
@@ -308,11 +351,11 @@ func TestMembersCardsSwitchLevels(t *testing.T) {
 	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
 		t.Fatalf("default level content wrong; texts %q", tt.Texts())
 	}
-	click(t, tt, "高级")
+	clickSettled(t, tt, "高级")
 	if !tt.HasText("高级成员") || tt.HasText("常规成员") {
 		t.Errorf("senior card content wrong; texts %q", tt.Texts())
 	}
-	click(t, tt, "常规")
+	clickSettled(t, tt, "常规")
 	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
 		t.Errorf("mid card did not come back; texts %q", tt.Texts())
 	}
@@ -464,7 +507,7 @@ func TestMembersReorderAndDelete(t *testing.T) {
 	a, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	click(t, tt, "高级")
+	clickSettled(t, tt, "高级")
 	if got := a.draft().Levels["senior"][0].Agent; got != "claude" {
 		t.Fatalf("first senior agent = %q", got)
 	}
@@ -478,6 +521,7 @@ func TestMembersReorderAndDelete(t *testing.T) {
 	if got := a.draft().Levels["senior"][0].Agent; got != "claude" {
 		t.Errorf("after moving back, first senior agent = %q", got)
 	}
+	scroll(t, tt, 340)
 	click(t, tt, "添加候选")
 	if got := len(a.draft().Levels["senior"]); got != 3 {
 		t.Fatalf("senior candidates = %d after add", got)
@@ -558,7 +602,8 @@ func TestMembersDragReordersAndReachesTheEnd(t *testing.T) {
 	a, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	click(t, tt, "高级")
+	clickSettled(t, tt, "高级")
+	scroll(t, tt, 260)
 	src, ok := tt.Find("拖动候选 1")
 	if !ok {
 		t.Fatalf("drag handle missing; texts %q", tt.Texts())
