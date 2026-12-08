@@ -19,6 +19,7 @@ commands:
   report   submit this member's result or blocker
   accept   record that the lead accepted a submitted turn
   close    close this run's member panes
+  prune    delete local records of closed runs
   config   write or check the model configuration
   install  install the binary and the weeco Skill
   version  print the version
@@ -51,6 +52,8 @@ func Run(args []string) int {
 		return cmdAccept(args[1:])
 	case "close":
 		return cmdClose(args[1:])
+	case "prune":
+		return cmdPrune(args[1:])
 	case "config":
 		return cmdConfig(args[1:])
 	case "install":

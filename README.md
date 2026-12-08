@@ -70,6 +70,7 @@ make install
 | `report --turn N --file FILE [--blocked]` | 成员提交指定轮次的成果或阻塞 |
 | `accept [ALIAS] --turn N --result pass\|fail --file NOTE` | 负责人记录验收结论和依据；`pass` 后才允许正常 `close` |
 | `close [ALIAS] [--cancel --reason TEXT]` | 关闭指定成员或当前团队；取消需说明原因；不删除 worktree |
+| `prune [--dry-run]` | 删除已关闭 run 的本地记录；未关闭 run 保留，不触碰 pane 和 worktree |
 | `config init [--project] [--force]` / `config check` | 生成最小模型配置 / 查看实际生效的等级与候选 |
 
 以上命令均以 `weeco` 为前缀，支持 `--run ID` 显式定位。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
@@ -78,7 +79,7 @@ make install
 
 ## 运行记录与边界
 
-最小运行记录保存在 `~/.weeco/runs/<id>/run.json`，并保留任务、报告快照。CLI 管理成员与通信，成果仍由团队按实际任务交付；负责人核对当前版本、原始来源和实际观察，说明未验证项与剩余问题。
+最小运行记录保存在 `~/.weeco/runs/<id>/run.json`，并保留任务、报告快照。CLI 管理成员与通信，成果仍由团队按实际任务交付；负责人核对当前版本、原始来源和实际观察，说明未验证项与剩余问题。已关闭 run 的本地记录用 `weeco prune` 删除（`--dry-run` 先预览）；未关闭的 run 一律保留，`prune` 不关闭成员、不删除 worktree。
 
 v0.12.2 沿用 v0.11.0 的扁平命令接口，增加等级、画师和验收记录，不提供旧流程兼容层。安装器自动归档并移除旧 manifest 拥有的技能、模板和同名 slash 命令，保留用户自定义内容。升级不会回滚历史信任设置；归档位置与处理结果见安装输出。
 

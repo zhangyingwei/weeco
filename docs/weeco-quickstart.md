@@ -116,6 +116,7 @@ git branch --show-current
   ```
   有未提交内容时不得自动使用 `--force`；只有用户明确接受丢失未提交改动时才允许。
 - `weeco close` 只关闭成员 tab 和 run，不删除 worktree。
+- 清理已完成 run 的本地记录用 `weeco prune`，先看用 `weeco prune --dry-run`；只删除 `closed` 的 run，未关闭的保留，不影响 pane 和 worktree。
 - 不要用 `workspace close` 代替清理：关闭 workspace 后 checkout 仍然存在，但 Herdr 不再把它当作打开的 worktree。
 
 ## 计划分级先确认执行上限

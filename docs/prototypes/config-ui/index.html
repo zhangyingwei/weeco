@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>weeco 配置</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23247455'/%3E%3Cpath d='m7 10 4 12 5-9 5 9 4-12' stroke='white' stroke-width='2.5' fill='none' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./rules.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <defs>
+    <symbol id="i-people" viewBox="0 0 16 16"><circle cx="6" cy="5" r="2.4"/><path d="M1.5 14v-1.5A3.5 3.5 0 0 1 5 9h2a3.5 3.5 0 0 1 3.5 3.5V14M11 3.2a2.2 2.2 0 0 1 0 4.3M12 10a3 3 0 0 1 2.5 3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.5 13.5 4v4c0 3.3-5.5 6.5-5.5 6.5S2.5 11.3 2.5 8V4zM5.5 8l1.7 1.7L10.5 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3M6 8h4M6 11h4"/></symbol>
+    <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3" cy="8" r=".7"/><circle cx="8" cy="8" r=".7"/><circle cx="13" cy="8" r=".7"/></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+    <symbol id="i-right" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="m3 8 3 3 7-7"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 16 16"><path d="M10 2h4v4M14 2l-4 4M6 14H2v-4M2 14l4-4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8M8 11h.01"/></symbol>
+  </defs>
+</svg>
+<a class="skip-link" href="#main">跳到配置</a>
+<header class="topbar">
+  <div class="shell topbar-inner">
+    <a class="brand" href="#main" aria-label="weeco 配置首页"><span class="brand-mark" aria-hidden="true">w</span>weeco</a>
+    <div class="top-actions">
+      <button id="save-status" class="save-status" disabled aria-live="polite">示例配置</button>
+      <button id="discard-btn" class="btn" hidden>放弃</button>
+      <button id="save-btn" class="btn btn-primary" disabled aria-keyshortcuts="Meta+S Control+S">保存 <span class="shortcut" aria-hidden="true">⌘S</span></button>
+      <button id="global-more" class="icon-btn" aria-label="更多设置" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-more"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="shell layout">
+  <aside class="rail" aria-label="配置导航">
+    <div>
+      <p class="rail-label">配置</p>
+      <nav class="nav">
+        <a href="#staff" data-section="staff" aria-current="location"><svg aria-hidden="true"><use href="#i-people"/></svg><span class="long">员工配置</span><span class="short">员工</span><span class="nav-dot" hidden></span></a>
+        <a href="#timeouts" data-section="timeouts"><svg aria-hidden="true"><use href="#i-clock"/></svg><span class="long">超时</span><span class="short">超时</span><span class="nav-dot" hidden></span></a>
+        <a href="#rules" data-section="rules"><svg aria-hidden="true"><use href="#i-file"/></svg><span class="long">协作规则</span><span class="short">规则</span><span class="nav-dot" hidden></span></a>
+      </nav>
+    </div>
+    <div class="rail-bottom">
+      <button id="prototype-btn" class="prototype-link" data-prototype>交互原型 <svg aria-hidden="true"><use href="#i-down"/></svg></button>
+      <small>示例数据 · 保存仅在本页有效</small>
+    </div>
+  </aside>
+  <main id="main" tabindex="-1">
+    <div class="page-head">
+      <div class="page-heading"><h1>配置</h1></div>
+      <span class="scope">全局配置</span>
+    </div>
+    <div id="scenario-banner" hidden></div>
+    <fieldset id="settings-content" class="settings-content" aria-label="全局配置">
+      <section id="staff" aria-labelledby="staff-title">
+        <div class="section-head">
+          <div class="section-heading"><h2 id="staff-title">员工配置</h2></div>
+          <button id="staff-more" class="icon-btn" data-staff-menu aria-label="员工配置选项" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="subsection">
+          <div class="subsection-head">
+            <div class="subsection-heading"><h3>通用员工</h3><p>按等级启动；失败时依次尝试候选。</p></div>
+            <div class="section-actions">
+              <label class="inline-label" for="default-level">默认 <select id="default-level" class="compact-select" data-path="default_level"><option value="senior">资深</option><option value="mid">中级</option><option value="junior">初级</option><option value="temp">临时</option></select></label>
+            </div>
+          </div>
+          <div class="column-hint">思考强度</div>
+          <div class="sheet" id="levels-list"></div>
+        </div>
+        <div class="subsection">
+          <div class="subsection-head">
+            <div class="subsection-heading"><h3>专业员工</h3><p>独立于等级，可单独增删改。</p></div>
+            <div class="section-actions">
+              <button id="add-employee" class="text-btn"><svg aria-hidden="true"><use href="#i-plus"/></svg>添加专业员工</button>
+            </div>
+          </div>
+          <div class="sheet" id="employees-list"></div>
+        </div>
+      </section>
+      <section id="timeouts" aria-labelledby="timeouts-title">
+        <div class="section-head">
+          <div class="section-heading"><h2 id="timeouts-title">超时</h2><p>各阶段的最长等待时间。</p></div>
+          <button id="timeouts-more" class="icon-btn" data-reset-menu="timeouts" aria-label="超时选项" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="sheet" id="timeouts-list"></div>
+      </section>
+      <section id="rules" aria-labelledby="rules-title">
+        <div class="section-head">
+          <div class="section-heading"><h2 id="rules-title">协作规则</h2><p>编辑负责人和成员各自遵循的规则。</p></div>
+        </div>
+        <div id="editor-home">
+          <div class="sheet editor" id="rules-editor">
+            <div class="editor-toolbar">
+              <div class="file-tabs" role="tablist" aria-label="规则文件">
+                <button id="tab-skill" class="file-tab" role="tab" aria-selected="true" aria-controls="rule-editor" data-rule="skill">负责人规则<span class="file-dot" hidden></span></button>
+                <button id="tab-member" class="file-tab" role="tab" aria-selected="false" aria-controls="rule-editor" tabindex="-1" data-rule="member">成员规则<span class="file-dot" hidden></span></button>
+              </div>
+              <div class="editor-actions">
+                <div class="view-switch" aria-label="编辑器视图"><button id="view-edit" data-view="edit" aria-pressed="true">编辑</button><button id="view-preview" data-view="preview" aria-pressed="false">预览</button></div>
+                <button id="expand-editor" class="icon-btn" aria-label="展开规则编辑器"><svg aria-hidden="true"><use href="#i-expand"/></svg></button>
+                <button id="rules-more" class="icon-btn" aria-label="规则文件选项" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-more"/></svg></button>
+              </div>
+            </div>
+            <textarea id="rule-editor" class="editor-textarea" aria-label="负责人规则内容" spellcheck="false" wrap="soft"></textarea>
+            <div id="rule-preview" class="md-preview" tabindex="0" aria-label="规则预览" hidden></div>
+            <div class="editor-footer"><span id="rule-filename" class="mono">SKILL.md</span><span class="source-note">仓库内置文件快照</span><span id="rule-stats"></span></div>
+          </div>
+        </div>
+      </section>
+    </fieldset>
+    <footer class="page-footer">
+      <span>交互原型 · 示例数据 · 保存仅在本页有效</span>
+      <div class="mobile-tools"><button id="mobile-prototype" data-prototype>原型设置</button></div>
+    </footer>
+  </main>
+</div>
+<dialog id="menu-dialog" class="floating-dialog menu-dialog" aria-label="操作选项"><div id="menu-items" role="menu"></div></dialog>
+<dialog id="model-dialog" class="floating-dialog model-dialog" aria-labelledby="model-title">
+  <div class="dialog-head"><h3 id="model-title">选择模型</h3><button class="icon-btn" data-close="model-dialog" aria-label="关闭模型选择"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <div id="agent-tabs" class="agent-tabs" role="tablist" aria-label="Agent"></div>
+  <label class="search-wrap" for="model-search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="model-search" type="text" placeholder="搜索或输入模型 ID" autocomplete="off" role="combobox" aria-label="搜索或输入模型 ID" aria-controls="model-options" aria-expanded="true" aria-autocomplete="list"></label>
+  <div id="model-options" class="model-options" role="listbox" aria-label="模型"></div>
+  <p id="model-hint" class="model-hint">示例模型清单 · 未连接本机</p>
+</dialog>
+<dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+  <div class="dialog-head"><h3 id="confirm-title"></h3><button class="icon-btn" data-close="confirm-dialog" aria-label="关闭确认"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <p id="confirm-body" class="confirm-body"></p>
+  <div class="dialog-foot"><button id="confirm-cancel" class="btn btn-outline" data-close="confirm-dialog" autofocus>继续编辑</button><button id="confirm-apply" class="btn btn-primary">确定</button></div>
+</dialog>
+<dialog id="prototype-dialog" class="prototype-dialog" aria-labelledby="prototype-title">
+  <div class="dialog-head"><div class="dialog-heading"><h3 id="prototype-title">原型设置</h3><p>不影响真实配置或技能文件。</p></div><button class="icon-btn" data-close="prototype-dialog" aria-label="关闭原型设置"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <div class="prototype-fields">
+    <div class="field"><label for="theme-select">外观</label><select id="theme-select"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
+    <div class="field"><label for="scenario-select">演示场景</label><select id="scenario-select"><option value="normal">正常配置</option><option value="legacy">发现旧项目配置</option><option value="broken">配置文件损坏</option><option value="unavailable">模型清单不可用</option></select></div>
+    <p class="prototype-note">切换场景会保留草稿。保存仅在本页模拟，刷新页面后还原为示例配置。</p>
+  </div>
+</dialog>
+<dialog id="editor-dialog" class="editor-dialog" aria-labelledby="expanded-title">
+  <div class="dialog-head"><h3 id="expanded-title">协作规则</h3><button class="icon-btn" data-close="editor-dialog" aria-label="收起规则编辑器"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <div id="expanded-editor-host"></div>
+</dialog>
+<div id="toast" class="toast" popover="manual" role="status" aria-live="polite"><span id="toast-message" class="toast-message"></span><button id="toast-undo" class="toast-undo" hidden>撤销</button><button id="toast-close" class="icon-btn" aria-label="关闭提示"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
+</body>
+</html>
