@@ -15,12 +15,11 @@ func TestWindowsJunctionAndUnlink(t *testing.T) {
 	if status.State != StateLinked || !status.Managed {
 		t.Fatalf("junction status = %+v", status)
 	}
-	info, err := os.Lstat(status.Path)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Readlink(status.Path); err != nil {
+		t.Fatalf("junction is not readable as a link: %v", err)
 	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("junction not reported as a link: %v", info.Mode())
+	if detected, err := Detect(AgentClaude); err != nil || detected.State != StateLinked {
+		t.Fatalf("fresh detection after junction = %+v, %v", detected, err)
 	}
 	assertContent(t, filepath.Join(status.Path, "SKILL.md"), "# weeco skill 1.0.0\n")
 	if _, err := Unlink(AgentClaude); err != nil {

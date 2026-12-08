@@ -44,7 +44,10 @@ func detectWith(agent AgentID, src sourceStatus) (Status, error) {
 		return status, err
 	}
 
-	if info.Mode()&os.ModeSymlink != 0 {
+	// On Windows, Go 1.23+ reports junctions as ModeIrregular rather than
+	// ModeSymlink; detect them through Readlink as well. This matters because
+	// weeco creates directory junctions on Windows.
+	if info.Mode()&os.ModeSymlink != 0 || isReparseLink(status.Path) {
 		status.Target = linkTarget(status.Path)
 		if sameDir(status.Target, canonical) {
 			status.Managed = true

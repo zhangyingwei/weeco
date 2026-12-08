@@ -46,7 +46,7 @@ make install
 
 ## 桌面 App（v1）
 
-`desktop/` 是 MyGo 原生桌面 App：用户只安装/升级一个 App，它内置唯一一份 weeco CLI、技能源和 Agent 技能链接管理。macOS 已实机验证；Windows/Linux 已交叉编译并打包，运行时验证仍待目标机器。构建需要 Go 1.27.3：
+`desktop/` 是 MyGo 原生桌面 App：用户只安装/升级一个 App，它内置唯一一份 weeco CLI、技能源和 Agent 技能链接管理。macOS 已实机验证；Windows 11 已实机验证安装、junction 链接、配置保存与更新错误路径；Linux 已通过 CLI 端到端、Xvfb GUI 与 deb 安装验证。Wayland、真实 Linux 桌面、Windows 深色模式、更新下载/安装与 RPM 实装仍未验证。构建需要 Go 1.27.3：
 
 ```bash
 make desktop-check     # 版本/资源/私钥检查（需先 stage）

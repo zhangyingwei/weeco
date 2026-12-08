@@ -2,7 +2,7 @@
 
 - 日期：2026-12-08
 - 范围：v1「配置与诊断中心」
-- 状态：v1 实现完成；macOS 实机验证，Windows/Linux 运行时待目标机验证
+- 状态：v1 实现完成；macOS 实机验证；Windows 11 实机验证安装、junction 链接与配置保存；Linux CLI 端到端、Xvfb GUI 与 deb 安装验证通过
 
 ## 1. 产品边界
 
@@ -271,7 +271,7 @@ App 不执行以上命令。
 - App 首次运行从 `PathResources` 安装到 `~/.weeco/bin`、`~/.weeco/skills/weeco`，然后创建 PATH shim 和 Agent 链接。
 - Windows PATH：App 检测 `%LOCALAPPDATA%\Weeco\bin` 是否在 PATH；不在时给复制说明和诊断 warning。v1 不自动写注册表，避免未经确认修改用户环境。
 - MyGo updater：签名更新；标签前缀 `desktop-v`，避免与 CLI release 冲突。私钥不入库；未配置公钥/发布源时更新入口保持禁用。
-- 验证：macOS 本机；Windows/Linux 交叉编译与产物校验；Windows 运行时需可用的 10.222.0.11 访问方式，Linux 运行时需可联网的容器/真实桌面。未完成的运行时验证必须记录，不得写成通过。
+- 验证：macOS 本机；Windows 11（10.222.1.86，Windows 10.0.26200）实机完成安装/升级、首次安装布局、Claude/Pi/OMP 探测、junction 链接/取消/重检、配置保存与重启持久化、CLI status/config、更新检查错误对话框；PATH 未自动写入（L1，界面提示正确）。Linux 在 Ubuntu 24.04 容器完成 CLI 端到端 60 项检查；Xvfb 下完成首屏与四页渲染、假 Agent/Herdr 探测、Claude 链接与重检；`dpkg -i` 安装路径与二进制哈希校验通过。Wayland、真实 Linux 桌面、Windows 深色模式、更新下载/安装与 RPM 实装未验证。
 
 ## 9. 测试与验收
 
@@ -292,6 +292,6 @@ App 不执行以上命令。
 
 - MyGo beta.6 很新；接口可能变。固定版本，UI 层薄，发现问题可降级到 Wails。
 - Go 1.27.3 与根模块 1.24 并存；CI 要分别跑。
-- Windows junction/PATH 需要真实机器验证。
+- Windows junction 已在 10.222.1.86 验证。Go 1.23+ 的 `os.Lstat` 把 junction 报告为 `ModeIrregular`，检测已改为同时用 `os.Readlink` 识别（2026-12-08）。PATH 仍按 L1 只提示不写入。
 - Linux GTK4/OpenGL 环境差异；至少记录目标发行版与依赖。
 - OMP 技能发现路径需在真实 OMP 上验证；未验证前 UI 标「实验性」而不是假装可用。
