@@ -16,7 +16,7 @@ Windows PowerShell：
 irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 | iex
 ```
 
-脚本会校验 `SHA256SUMS`，安装二进制并执行 `weeco install` 安装技能；`herdr`、`claude` 只检测并提示，不会自动安装或登录。
+脚本会校验 `SHA256SUMS`，下载二进制并执行 `weeco install`：安装唯一二进制 `~/.weeco/bin/weeco`、释放唯一技能源 `~/.weeco/skills/weeco` 并创建 PATH shim；`herdr`、`claude` 只检测并提示，不会自动安装或登录。
 
 从源码安装需要 Go 1.24+：
 
@@ -24,11 +24,11 @@ irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 
 make install
 ```
 
-已有二进制可执行 `weeco install` 安装技能。默认二进制为 `~/.local/bin/weeco`，技能和成员提示为 `~/.claude/skills/weeco/{SKILL.md,member-prompt.md}`。确认 `weeco`、`herdr` 和 `claude` 在 PATH 中，Claude 已能正常登录和工作；使用 `--agent codex`、`--agent pi` 或 `--agent omp` 时，还需要对应 CLI 已安装并登录。
+已有二进制可执行 `weeco install` 安装唯一二进制 `~/.weeco/bin/weeco`、技能源 `~/.weeco/skills/weeco/{SKILL.md,member-prompt.md}`、元数据 `~/.weeco/install.json` 和 PATH shim；安装不写 Agent 技能目录。用 App 或 `weeco skill link --agent claude|codex|pi|omp` 建立链接，然后重启对应 Agent。确认 `weeco`、`herdr` 和 `claude` 在 PATH 中，Claude 已能正常登录和工作；使用 `--agent codex`、`--agent pi` 或 `--agent omp` 时，还需要对应 CLI 已安装并登录。
 
 运行时进入 Herdr 的 pane，在要工作的目录中使用 Claude。无需项目初始化，不需要写项目 CLAUDE.md 或变更全局权限；由 weeco 启动的成员默认获得最大授权：Claude 使用 bypassPermissions，PI 以最大工具权限运行并加载 guard 扩展，Codex 使用不弹审批的 workspace-write 沙箱（开启 network_access 以访问 Herdr socket）。启动 Claude 成员前，weeco 会把成员工作目录（含 worktree 的主检出根）写入 `~/.claude.json` 的 `projects[].hasTrustDialogAccepted`，不再弹目录信任提示。当前 pane 是唯一负责人；成员在团队 workspace 中各自使用一个 tab。团队结束后 weeco 关闭自己创建的 workspace，使用 worktree 时只关闭成员 tab 并保留 worktree workspace。
 
-升级时，安装器自动归档并移除旧 manifest 拥有的技能、模板和同名 slash 命令，保留用户自定义内容；不会回滚历史信任设置。归档位置和处理结果以安装输出为准。
+升级时，安装器在内容变化时把旧二进制、技能源和 PATH shim 重命名到 `~/.weeco/backups/` 后再写入新内容；缺失的已知技能文件会原地补齐；未知用户文件会报告冲突，需 `--force` 才备份并替换。安装不再写 Agent 技能目录或旧 slash 命令；不会回滚历史信任设置。归档位置和处理结果以安装输出为准。
 
 ## 配置等级模型
 
@@ -39,7 +39,7 @@ weeco config init
 weeco config check
 ```
 
-`config init` 写入 `~/.weeco/config.json`，`--project` 写入当前目录的 `.weeco/config.json`。文件里只需要 `levels`：
+`config init` 写入唯一的全局配置 `~/.weeco/config.json`。项目级 `.weeco/config.json` 不再读取；`config init --project` 会明确报错。若旧项目里有配置，用 `weeco config migrate --project <项目目录>` 复制到全局，再按需删除旧文件。文件里只需要 `levels`：
 
 ```json
 {

@@ -4,7 +4,7 @@
 
 v0.12.2 在 v0.12.1 的 Windows 构建基础上，增加一键安装脚本。当前 Herdr 会话是唯一负责人；成员在团队 workspace 中各自使用一个 tab，负责人保留原 pane。团队结束后关闭 weeco 创建的 workspace；使用 worktree 时只关闭成员 tab，保留 worktree workspace。人数包含负责人，简单任务由负责人加 1 名成员完成，复杂任务根据交付物、依赖和所需能力增加成员。负责人也可以执行具体工作。
 
-成员分为 `senior`、`mid`、`junior`、`temp` 四个等级，默认 `mid`。每个等级的模型候选写在 `~/.weeco/config.json` 或项目 `.weeco/config.json`，用 `weeco config check` 查看实际生效的候选；`model` 省略时使用对应 CLI 的默认模型。需要生成图片时使用画师：`--role artist`，固定用 Codex，不单独配置图像模型。
+成员分为 `senior`、`mid`、`junior`、`temp` 四个等级，默认 `mid`。每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。需要生成图片时使用画师：`--role artist`，固定用 Codex，不单独配置图像模型。
 
 ## 安装与使用
 
@@ -22,7 +22,9 @@ Windows PowerShell：
 irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 | iex
 ```
 
-脚本会校验 `SHA256SUMS`，安装到 `~/.local/bin`（`WEECO_BIN_DIR` 可覆盖），然后执行 `weeco install` 安装技能；`herdr` 和 `claude` 只检测，不自动安装或登录。
+脚本会校验 `SHA256SUMS`，把二进制下载到 PATH shim 目录（`WEECO_BIN_DIR` 可覆盖），随后执行 `weeco install`：安装唯一二进制 `~/.weeco/bin/weeco`（Windows 为 `~/.weeco\bin\weeco.exe`）、释放唯一技能源 `~/.weeco/skills/weeco`，并在 PATH shim 目录创建入口；`herdr` 和 `claude` 只检测，不自动安装或登录。
+
+PATH shim 目录：macOS/Linux 为 `~/.local/bin`，Windows 为 `%LOCALAPPDATA%\Weeco\bin`（与 App 相同）。Windows 需要把这个目录加入**用户 PATH** 后再开新终端；weeco 不自动修改注册表或系统 PATH（L1 边界），安装脚本只输出提示。可在“系统属性 → 环境变量 → 用户变量 Path”中添加，或用 `setx PATH "%PATH%;%LOCALAPPDATA%\Weeco\bin"`（注意 `setx` 有长度限制，优先用图形界面）。
 
 从源码安装：
 
@@ -30,7 +32,7 @@ irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 
 make install
 ```
 
-已有二进制可运行 `weeco install` 安装技能。默认二进制位于 `~/.local/bin/weeco`，唯一技能位于 `~/.claude/skills/weeco/`，成员提示随技能安装。
+已有二进制可运行 `weeco install` 安装或升级唯一二进制与技能源：`~/.weeco/bin/weeco`、`~/.weeco/skills/weeco/`、元数据 `~/.weeco/install.json` 和 PATH shim。安装不再直接写 Agent 技能目录；用 App 或 `weeco skill link --agent claude|codex|pi|omp` 建立链接，重启对应 Agent 后生效。
 
 在 Herdr 中打开工作的目录，进入当前 Claude 会话并输入目标，例如：
 
@@ -41,6 +43,18 @@ make install
 启动 Claude 成员前，weeco 会把成员工作目录（含 worktree 的主检出根）写入 `~/.claude.json` 的 `projects[].hasTrustDialogAccepted`，因此不会再弹目录信任提示；只写成员实际使用的路径，不改其他项目。首次在全新目录启动时的 bypass 责任确认也已在成员设置中跳过。
 
 无需项目初始化。安装不写项目 CLAUDE.md，也不修改全局权限；启动 Claude 成员时只为其工作目录写入信任记录。由 weeco 启动的成员默认获得最大授权：Claude 使用 bypassPermissions，PI 以最大工具权限运行并加载 guard 扩展，Codex 使用不弹审批的 workspace-write 沙箱（开启网络以访问 Herdr socket）。测试目录之外的破坏性命令会被拦截。技能只在显式调用 `/weeco` 时启用，普通对话按原有方式进行。
+
+## 桌面 App（v1）
+
+`desktop/` 是 MyGo 原生桌面 App：用户只安装/升级一个 App，它内置唯一一份 weeco CLI、技能源和 Agent 技能链接管理。macOS 已实机验证；Windows/Linux 已交叉编译并打包，运行时验证仍待目标机器。构建需要 Go 1.27.3：
+
+```bash
+make desktop-check     # 版本/资源/私钥检查（需先 stage）
+make desktop-build     # 本机平台构建
+make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
+```
+
+构建脚本会把对应平台的 `weeco` CLI 与技能注入 `desktop/resources/`，App 再从 `PathResources` 安装到 `~/.weeco/`。平台矩阵、资源契约、签名与 updater 配置见 [构建与打包](docs/desktop-app/packaging.md)。
 
 ## 如何协作
 
@@ -71,7 +85,14 @@ make install
 | `accept [ALIAS] --turn N --result pass\|fail --file NOTE` | 负责人记录验收结论和依据；`pass` 后才允许正常 `close` |
 | `close [ALIAS] [--cancel --reason TEXT]` | 关闭指定成员或当前团队；取消需说明原因；不删除 worktree |
 | `prune [--dry-run]` | 删除已关闭 run 的本地记录；未关闭 run 保留，不触碰 pane 和 worktree |
-| `config init [--project] [--force]` / `config check` | 生成最小模型配置 / 查看实际生效的等级与候选 |
+| `config init [--force]` / `config check` / `config show [--json]` | 生成、查看全局模型配置；`config init --project` 会明确报错 |
+| `config migrate --project PATH` | 把旧项目 `.weeco/config.json` 的等级复制到全局配置；不删除旧文件 |
+| `install [--bin-dir PATH] [--force] [--dry-run]` | 安装唯一二进制、技能源、安装元数据和 PATH shim；不写 Agent 技能目录 |
+| `skill status [--agent ID] [--json]` / `skill link --agent ID [--backup] [--json]` / `skill unlink --agent ID [--json]` | 查看、创建或移除四个 Agent 的 weeco 技能链接；冲突目录需 `--backup` |
+| `doctor [--json]` | 汇总 Herdr、Agent、技能链接与全局配置的诊断报告 |
+| `agents [--json]` | 输出四个 Agent 的安装、版本与 weeco 技能链接状态 |
+
+`weeco doctor` 通过交互登录 shell（读取 `.zshrc`/`.bashrc` 等）解析 Herdr 与 Agent 的绝对路径，避免从 GUI 启动时 PATH 缺项导致误报；`weeco doctor` 以 Herdr `0.9.3` 为已验证的最低版本；更低版本报告为 blocker，无法解析的版本报告为 warning。`config check` 和 `start` 会警告被忽略的项目配置；`config show`、`doctor` 与桌面 APP 只读全局文件，不扫描当前目录。`doctor`、`agents` 和 `config show` 的 JSON 输出带 `schema_version`；出错时同样返回 JSON 和非零退出码。Herdr 与 Agent 的修复只给命令和文档（L1），weeco 不代为安装或修改 Agent 配置。
 
 以上命令均以 `weeco` 为前缀，支持 `--run ID` 显式定位。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
 
@@ -81,7 +102,7 @@ make install
 
 最小运行记录保存在 `~/.weeco/runs/<id>/run.json`，并保留任务、报告快照。CLI 管理成员与通信，成果仍由团队按实际任务交付；负责人核对当前版本、原始来源和实际观察，说明未验证项与剩余问题。已关闭 run 的本地记录用 `weeco prune` 删除（`--dry-run` 先预览）；未关闭的 run 一律保留，`prune` 不关闭成员、不删除 worktree。
 
-v0.12.2 沿用 v0.11.0 的扁平命令接口，增加等级、画师和验收记录，不提供旧流程兼容层。安装器自动归档并移除旧 manifest 拥有的技能、模板和同名 slash 命令，保留用户自定义内容。升级不会回滚历史信任设置；归档位置与处理结果见安装输出。
+v0.12.2 沿用 v0.11.0 的扁平命令接口，增加等级、画师和验收记录，不提供旧流程兼容层。安装器把旧二进制、技能源和 PATH shim 重命名到 `~/.weeco/backups/` 后再写入新内容；未知用户文件会报告冲突，需 `--force` 才备份并替换。安装不再写 Agent 技能目录或旧 slash 命令。升级不会回滚历史信任设置；归档位置与处理结果见安装输出。
 
 ## 开发与验证
 

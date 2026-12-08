@@ -1,0 +1,6 @@
+claude: current (v10) (/Users/me/.claude/hooks/herdr-agent-state.sh)
+codex: outdated (v7) (/Users/me/.codex/herdr-agent-state.sh)
+pi: not installed (/Users/me/.pi/agent/extensions/herdr-agent-state.ts)
+omp: mystery (/Users/me/.omp/agent/extensions/herdr-omp-agent-state.ts)
+copilot: not installed (/Users/me/.copilot/hooks/herdr-agent-state.sh)
+letta (experimental): current (v1) (/Users/me/.letta/hooks/herdr-agent-session.sh)

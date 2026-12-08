@@ -1,0 +1,62 @@
+name: desktop
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - "scripts/**"
+      - "internal/**"
+      - "cmd/**"
+      - "Makefile"
+      - "VERSION"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "scripts/**"
+      - "internal/**"
+      - "cmd/**"
+      - "Makefile"
+      - "VERSION"
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            mode: unix
+          - os: ubuntu-24.04
+            mode: unix
+          - os: windows-latest
+            mode: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: desktop/go.sum
+
+      # MyGo's native UI uses purego, so building needs no GTK headers.
+      # build stages the host CLI and skill first, then checks versions.
+      - name: Build host app
+        if: matrix.mode == 'unix'
+        run: make desktop-build
+
+      - name: Build host app (Windows)
+        if: matrix.mode == 'windows'
+        shell: pwsh
+        run: ./scripts/desktop-build.ps1 build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: desktop/build/
+          if-no-files-found: warn
+
+  # A release job is deliberately not enabled: publishing is a manual step
+  # with the updater private key, see docs/desktop-app/packaging.md.

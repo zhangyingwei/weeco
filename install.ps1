@@ -3,7 +3,12 @@ $ErrorActionPreference = "Stop"
 $Repo = if ($env:WEECO_REPO) { $env:WEECO_REPO } else { "zhangyingwei/weeco" }
 $Version = if ($env:WEECO_VERSION) { $env:WEECO_VERSION } else { "0.12.2" }
 $Version = $Version -replace '^v', ''
-$BinDir = if ($env:WEECO_BIN_DIR) { $env:WEECO_BIN_DIR } else { Join-Path $HOME ".local\bin" }
+$BinDir = if ($env:WEECO_BIN_DIR) { $env:WEECO_BIN_DIR } else {
+    # The same shim directory the App installs to: %LOCALAPPDATA%\Weeco\bin.
+    $local = [Environment]::GetFolderPath("LocalApplicationData")
+    if (-not $local) { $local = Join-Path $HOME "AppData\Local" }
+    Join-Path $local "Weeco\bin"
+}
 $BaseUrl = if ($env:WEECO_BASE_URL) { $env:WEECO_BASE_URL.TrimEnd("/") } else { "https://github.com/$Repo/releases/download" }
 
 function Fail([string]$Message) {
@@ -68,9 +73,9 @@ try {
     $target = Join-Path $BinDir "weeco.exe"
     Copy-Item -Force $source $target
 
-    & $target install --bin-dir $BinDir
+    & $target install
     if ($LASTEXITCODE -ne 0) {
-        Fail "weeco install --bin-dir failed"
+        Fail "weeco install failed"
     }
 
     Write-Host "weeco install: binary $target"
@@ -89,7 +94,7 @@ try {
 
     $pathParts = $env:Path -split ';'
     if ($pathParts -notcontains $BinDir) {
-        Write-Host "weeco install: add $BinDir to PATH before invoking weeco"
+        Write-Host "weeco install: add $BinDir to your user PATH (System > Environment Variables), then open a new terminal; weeco does not change PATH by itself"
     }
 
     if ($missing) {

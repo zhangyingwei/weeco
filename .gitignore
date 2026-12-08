@@ -3,3 +3,26 @@
 *.test
 /.ovis/
 /.herdr-attachments/
+
+# Desktop app: generated resources and build output (see docs/desktop-app/packaging.md)
+/desktop/build/
+/desktop/.mygo/
+/desktop/.pack/
+/desktop/resources/version.json
+/desktop/resources/weeco/
+/desktop/resources/darwin-*/
+/desktop/resources/windows-*/
+/desktop/resources/linux-*/
+/desktop/resources/skills/weeco/
+mygo-update.key
+*.pfx
+*.p12
+
+# Local check/report outputs
+/.checker/
+/.packtmp/
+/weeco
+/weeco.exe
+
+# Generated mock screenshots (real screenshots are kept)
+/desktop/screenshots/mock/

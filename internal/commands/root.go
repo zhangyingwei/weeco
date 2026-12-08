@@ -20,7 +20,10 @@ commands:
   accept   record that the lead accepted a submitted turn
   close    close this run's member panes
   prune    delete local records of closed runs
-  config   write or check the model configuration
+  config   write, show or migrate the global model configuration
+  doctor   report the Herdr, Agent, skill and config environment
+  agents   report installed Agents and weeco skill links
+  skill    inspect or repair Agent skill links
   install  install the binary and the weeco Skill
   version  print the version
 
@@ -56,6 +59,12 @@ func Run(args []string) int {
 		return cmdPrune(args[1:])
 	case "config":
 		return cmdConfig(args[1:])
+	case "doctor":
+		return cmdDoctor(args[1:])
+	case "agents":
+		return cmdAgents(args[1:])
+	case "skill":
+		return cmdSkill(args[1:])
 	case "install":
 		return cmdInstall(args[1:])
 	case "guard":

@@ -2,7 +2,7 @@
 
 - 日期：2026-12-08
 - 范围：v1「配置与诊断中心」
-- 状态：实现中
+- 状态：v1 实现完成；macOS 实机验证，Windows/Linux 运行时待目标机验证
 
 ## 1. 产品边界
 
@@ -15,7 +15,7 @@ v1 做：
 - weeco 技能链接管理：唯一技能源，各 Agent 目录只放链接。
 - 全局唯一配置 `~/.weeco/config.json` 的读取、编辑、校验、备份。
 - 内置 weeco CLI 的唯一安装、PATH 入口、技能源释放、旧副本迁移。
-- App 自身更新（MyGo updater）。
+- App 自身更新：MyGo updater 代码路径与配置契约；签名密钥和发布由发布流程提供。未配置更新源时，About 明确显示“未配置”，不伪造检查成功。
 - macOS、Windows、Linux 构建；UI 统一使用 Mac App 设计语言。
 
 v1 不做：
@@ -200,7 +200,7 @@ func DetectDuplicates() ([]Duplicate, error)
 ```
 weeco doctor --json          # Herdr + Agent + 技能 + 配置报告
 weeco agents --json          # Agent 与技能链接状态
-weeco config show --json     # 全局配置、忽略的项目配置
+weeco config show --json     # 只读全局配置；不扫描 cwd 的项目配置
 weeco config migrate --project PATH
 weeco skill status --json
 weeco skill link --agent claude|codex|pi|omp --json
@@ -266,12 +266,12 @@ App 不执行以上命令。
 
 - 桌面模块使用 Go 1.27.3+；本机路径 `~/sdk/go1.27.3/bin/go`。
 - MyGo 固定 `v1.0.0-beta.6`。
-- `desktop/resources/weeco/` 放当前平台 CLI 二进制；`desktop/resources/skills/weeco/` 放技能文件；构建脚本在 `mygo build` 前注入目标平台文件。
+- `desktop/resources/cli/weeco/` 放当前平台 CLI 二进制（放在 `cli/` 下，避免与 Linux 的可执行文件名 `weeco` 冲突）；`desktop/resources/skills/weeco/` 放技能文件；构建脚本在 `mygo build` 前注入目标平台文件。见 `docs/desktop-app/packaging.md`。
 - 构建目标：macOS universal、Windows amd64/arm64、Linux amd64/arm64。
 - App 首次运行从 `PathResources` 安装到 `~/.weeco/bin`、`~/.weeco/skills/weeco`，然后创建 PATH shim 和 Agent 链接。
-- Windows PATH：优先用户 PATH 注册（需用户确认、可撤销）；失败时给出复制命令和诊断 warning。
-- MyGo updater：签名更新；标签前缀 `desktop-v`，避免与 CLI release 冲突。
-- 验证：macOS 本机；Windows 通过 `10.222.0.11`；Linux 至少交叉编译，尽量在 CI/容器做启动冒烟。
+- Windows PATH：App 检测 `%LOCALAPPDATA%\Weeco\bin` 是否在 PATH；不在时给复制说明和诊断 warning。v1 不自动写注册表，避免未经确认修改用户环境。
+- MyGo updater：签名更新；标签前缀 `desktop-v`，避免与 CLI release 冲突。私钥不入库；未配置公钥/发布源时更新入口保持禁用。
+- 验证：macOS 本机；Windows/Linux 交叉编译与产物校验；Windows 运行时需可用的 10.222.0.11 访问方式，Linux 运行时需可联网的容器/真实桌面。未完成的运行时验证必须记录，不得写成通过。
 
 ## 9. 测试与验收
 

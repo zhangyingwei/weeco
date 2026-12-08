@@ -1,0 +1,27 @@
+{
+  "name": "Weeco",
+  "slug": "weeco",
+  "identifier": "dev.weeco.app",
+  "version": "1.0.0",
+  "out": "build",
+  "macos": {
+    "minimumSystemVersion": "13.0"
+  },
+  "linux": {
+    "webview": false,
+    "command": [
+      "weeco-app"
+    ],
+    "categories": [
+      "Utility"
+    ],
+    "comment": "Weeco configuration and diagnostics"
+  },
+  "icon": "resources/icon.png",
+  "updates": {
+    "publicKey": "HOljf9gWWXf2KpmsJTptTKBpjWGlmBRI+nUpve/lDoQ=",
+    "github": "zhangyingwei/weeco",
+    "tagPrefix": "desktop-v",
+    "deltas": 3
+  }
+}

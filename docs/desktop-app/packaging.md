@@ -1,0 +1,272 @@
+# Weeco App 构建与打包
+
+本文说明 `desktop/` 的 MyGo App 如何构建、注入资源、签名和发布。App 的实现与 UI 见 [architecture.md](architecture.md)。
+
+## 1. 工具链
+
+| 用途 | 版本 | 说明 |
+|---|---|---|
+| 根模块 `weeco` CLI | Go 1.24+ | `go.mod` 保持 `go 1.24` |
+| `desktop/` App | Go 1.27.3+ | 本机 `~/sdk/go1.27.3/bin/go`；CI 用 1.27.3 |
+| MyGo | `v1.0.0-beta.6` | `desktop/go.mod` 的 tool 依赖：`go tool mygo` |
+| NSIS（可选） | 3.x | 只在 Windows 上自动下载；macOS/Linux 交叉编译 Windows 安装包时需 `makensis` |
+
+根模块和桌面模块是不同 Go 版本，不要用根模块的 `go` 覆盖桌面模块的 `go tool mygo`。`scripts/desktop-build.sh` 默认用 `~/sdk/go1.27.3/bin/go`（存在时），可用 `DESKTOP_GO` 覆盖；根 CLI 用 `GO`（默认 `go`）。
+
+## 2. 命令
+
+```bash
+make desktop-check     # 版本一致性、资源完整性、私钥扫描；不构建（新检出先跑 stage/build）
+make desktop-stage     # 只构建并放置本机平台的 CLI、技能与版本元数据
+make desktop-dev       # stage + go tool mygo dev
+make desktop-build     # stage + 本机平台 go tool mygo build + 产物核验
+make desktop-dist      # 全平台矩阵构建 + 产物核验
+make desktop-verify    # 核验 desktop/build 里的已有产物
+make desktop-clean     # 删除构建产物与生成的资源
+```
+
+等价的直接入口：
+
+```bash
+scripts/desktop-build.sh stage|check|dev|build|dist|verify [platform]
+scripts/desktop-build.ps1 stage|check|dev|build|dist|verify   # PowerShell（Windows）
+```
+
+环境变量：
+
+- `GO`：根模块与打包工具的 `go` 命令。
+- `DESKTOP_GO`：桌面模块的 `go`（1.27.3+）。
+- `MYGO_BUILD_FLAGS`：追加给 `mygo build` 的参数，例如没有 NSIS 时的 `-skip-installer`。
+- `DESKTOPPACK_GOOS` / `DESKTOPPACK_GOARCH`：覆盖“本机平台”，用于在 CI 里模拟目标。
+
+## 3. 资源布局与平台隔离
+
+`desktop/resources/` 是 MyGo 的 `PathResources`。打包脚本只放生成物：
+
+```text
+desktop/resources/
+  version.json                    # App/CLI/技能版本与技能哈希
+  skills/weeco/SKILL.md           # 与 internal/assets/files/skills/weeco 逐字节一致
+  skills/weeco/member-prompt.md
+  darwin-arm64/cli/weeco/weeco
+  darwin-amd64/cli/weeco/weeco
+  windows-amd64/cli/weeco/weeco.exe
+  windows-arm64/cli/weeco/weeco.exe
+  linux-amd64/cli/weeco/weeco
+  linux-arm64/cli/weeco/weeco
+```
+
+MyGo 的规则：`resources/<goos>-<goarch>/` 只进入该平台的 App，其中的内容被提升到资源根目录。因此运行时 App 只看到：
+
+```text
+<PathResources>/version.json
+<PathResources>/skills/weeco/{SKILL.md,member-prompt.md}
+<PathResources>/cli/weeco/weeco    # Windows 为 weeco.exe
+```
+
+`darwin/universal` 由 `darwin-arm64` 与 `darwin-amd64` 合并，MyGo 会把两个 CLI 用 lipo 合并成一个 universal 二进制。CLI 放在 `cli/weeco/` 而不是 `weeco/`：Linux 的 App 可执行文件本身叫 `weeco`，资源顶层的 `weeco/` 会与它冲突（`mygo build` 报 resource would replace the app's own weeco）。**不要**在 `resources/` 根目录放 `weeco/`：那会进入所有平台；`check` 会直接失败。平台目录必须用 `goos-goarch`，`macos-*`、`win-*`、`x64` 之类的别名会让 MyGo 报错或发到所有平台，`check` 也会拒绝。
+
+技能目录是各平台共享的；它没有平台相关内容，所以 universal 合并不会冲突。
+
+### 运行时契约
+
+App 侧读取顺序固定：
+
+1. `version.json`：`schema`、`appVersion`、`cliVersion`、`skillsVersion`、`skillsHash`。
+2. `cli/weeco/weeco[.exe]`：安装到 `~/.weeco/bin` 的唯一 CLI。
+3. `skills/weeco/*`：安装到 `~/.weeco/skills/weeco` 的唯一技能源。
+
+`version.json` 示例：
+
+```json
+{
+  "schema": 1,
+  "appVersion": "1.0.0",
+  "cliVersion": "0.12.2",
+  "skillsVersion": "0.12.2",
+  "skillsHash": "1830ade02449..."
+}
+```
+
+## 4. 版本模型与一致性检查
+
+三个版本来源不同，**不要求数值相同**：
+
+| 名称 | 来源 | 当前值 |
+|---|---|---|
+| App 版本 | `desktop/mygo.json` 的 `version` | `1.0.0`（App v1） |
+| CLI 版本 | 仓库根 `VERSION` 文件；同时必须等于 `internal/commands/root.go` 的默认 `Version` | `0.12.2` |
+| 技能版本 | 随 CLI 同一次提交发布，取 CLI 版本 | `0.12.2` |
+| 技能哈希 | `SKILL.md` + `member-prompt.md` 的确定性 SHA-256 | 构建时计算 |
+
+`desktoppack check` 在以下任一情况失败：
+
+- `VERSION` 与 `internal/commands/root.go` 的默认 `Version` 不一致（避免桌面端直接 import 时显示旧版本）。
+- `version.json` 的 `appVersion` 与 `mygo.json` 不一致，或 `cliVersion`/`skillsVersion` 与 `VERSION` 不一致。
+- 暂存技能与 `internal/assets/files/skills/weeco/` 不是逐字节相同，或技能哈希不符。
+- 平台目录里的 CLI 与其 `.pack` 侧车记录的哈希/大小/平台不一致。
+- 平台目录里的 CLI 的 Go build info 不是该 `GOOS/GOARCH`（防止串台）。
+- `resourcesExclude` 会排除 `weeco` 或 `skills`。
+- 仓库内出现私钥文件或私钥内容（`*.key`、`*.pfx`、`*.p12`、`*.pem`、`id_rsa` 等）。
+
+技能哈希算法（便于其他工具复现）：按 `SKILL.md`、`member-prompt.md` 排序，对每个文件写入一行 `<name> <size>\n`，再写入文件字节，全部送入 SHA-256。实现见 `scripts/desktoppack/main.go` 的 `hashSkills`。
+
+`VERSION` 是 CLI 发布的唯一来源：`Makefile`、`desktoppack` 和 CI 都读它；修改版本时同时改 `internal/commands/root.go` 的默认值。App 版本升级只改 `desktop/mygo.json`。
+
+## 5. 平台矩阵与产物
+
+`make desktop-dist` 一条命令完成暂存与构建：
+
+```text
+go tool mygo build -platform darwin/universal,windows/amd64,windows/arm64,linux/amd64,linux/arm64
+```
+
+| 平台 | 产物（`desktop/build/<target>/`） | 说明 |
+|---|---|---|
+| `darwin/universal` | `Weeco.app`、`weeco-1.0.0.dmg` | 需要 macOS 做签名与 DMG；未配置签名时 ad hoc |
+| `windows/amd64` | `Weeco.exe` + 资源、`weeco-setup-1.0.0-amd64.exe` | 安装包需要 NSIS；macOS 上无 NSIS 时只出绿色版 |
+| `windows/arm64` | 同上 | 同上 |
+| `linux/amd64` | `weeco` + 资源、`.tar.gz`（含 install.sh）、`.deb`、`.rpm`、PKGBUILD | `linux.webview=false`，只依赖 GTK4 |
+| `linux/arm64` | 同上 | 交叉编译；未做真机启动 |
+
+`verify` 会逐个检查：App 里的 `version.json` 与暂存一致、技能逐字节一致、CLI 哈希等于暂存产物、Go build info 的 `GOOS/GOARCH` 与目录一致；`darwin/universal` 额外要求 arm64 与 amd64 两个 slice。Windows installer 与 Linux 包的内容来自同一具名暂存目录，不由本工具解包核验。
+
+## 6. 签名与公证
+
+macOS：
+
+- 本机开发/验证默认 ad hoc 签名（`macos.signingIdentity` 留空，MyGo 用 `-`）。Gatekeeper 在其他机器上会拦截。
+- 发布时在 `mygo.json` 设置 `macos.signingIdentity`（Developer ID Application）与 `macos.notarize`，或 CI 用 `-sign`/`macos.signCommand`（非 macOS 上可用 `rcodesign`）。
+- 资源里的 CLI 由 MyGo 随 App 一起签名；universal CLI 先 lipo 再签名。
+
+Windows：
+
+- 未配置 `windows.certificate`/`windows.signCommand` 时产物未签名，SmartScreen 会警告。
+- 证书口令只从环境变量 `MYGO_WINDOWS_CERTIFICATE_PASSWORD` 读取；`.pfx` 不入库。
+- 在 macOS/Linux 交叉签名需要 `osslsigncode`。
+
+Linux：包不做代码签名；如需仓库签名，由发布流程在包生成后处理。
+
+### Windows PATH
+
+- shim 固定在 `%LOCALAPPDATA%\Weeco\bin`，与 App 的安装目录一致；App 和 `install.ps1` 都安装到此处。
+- `install.ps1` 不再传 `--bin-dir`，默认目录就是上者；`WEECO_BIN_DIR` 只作为显式覆盖。
+- weeco 不写注册表、不自动改用户 PATH（L1 边界）：需要用户自己把该目录加入用户 PATH，然后开新终端。安装脚本输出这条提示。
+
+## 7. MyGo updater
+
+更新密钥已生成（2026-12-08，仓库外）：
+
+| 项 | 位置 |
+|---|---|
+| 公钥 | `/Users/zhangyw/.config/mygo/update-keys/weeco/mygo-update.pub`，内容已写入 `desktop/mygo.json` 的 `updates.publicKey` |
+| 私钥 | `/Users/zhangyw/.config/mygo/update-keys/weeco/mygo-update.key`（0600，**仓库外**；不提交、不打印） |
+
+`desktop/mygo.json` 的更新配置：
+
+```json
+{
+  "updates": {
+    "publicKey": "<32 字节 Ed25519 公钥的 base64，44 字符>",
+    "github": "zhangyingwei/weeco",
+    "tagPrefix": "desktop-v",
+    "deltas": 3
+  }
+}
+```
+
+- `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.0.0`，不与 CLI 的 `v0.12.2` 冲突；MyGo 通过 prefix 找最新的桌面 release。
+- **普通构建不需要私钥**：没有 `MYGO_UPDATER_PRIVATE_KEY`（或仓库外的 `updates.privateKey`）时，`mygo build` 输出 `Not signing an update: set MYGO_UPDATER_PRIVATE_KEY or updates.privateKey`，仍正常产出 App、DMG、Windows 安装包、Linux 包；只是不产签名更新归档。`make desktop-build` / `make desktop-dist` 因此可离线复现。
+- 发布构建：设置 `MYGO_UPDATER_PRIVATE_KEY`（CI secret）后执行 `go tool mygo build -platform ... -upload`，生成签名归档、`update-<target>.json`、delta，并上传到该版本 GitHub release（草稿）或 `updates.s3` 桶。
+- 首次发布前：仓库没有任何 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“未找到 release / 无更新”；这是预期状态，不是 App 故障。发布 `desktop-v<app version>` 后才生效。
+- 当前真实检查（2026-12-08）：App 调用 GitHub release API 返回 **403**（仓库 release 权限/Token/尚未发布），更新窗口显示这个真实错误，未验证下载与安装。给 CI/发布环境配置公开仓库或 GitHub Token 后应变为正常的“无更新/有新版本”。
+- 顺序：先跑 `make desktop-check`/`make desktop-dist`，再改 `mygo.json` 的 app 版本并打 `desktop-v<app version>` 标签；App 与 CLI 的版本各自独立。
+- `check` 会拒绝：缺少/非法 `publicKey`、`tagPrefix` 不是 `desktop-v`、`github` 不是 `owner/name`、`privateKey` 在仓库内，以及仓库中出现私钥文件。
+- 私钥丢失会使已安装 App 无法再接受新更新；妥善保管（密码管理器/CI secret）。
+
+## 8. CI 草案
+
+`.github/workflows/desktop.yml` 在 macOS、Windows、Linux 上跑 `check` + 本机 `build`，并上传 `desktop/build/`。正式发布 job 未启用自动上传；需要时手动执行上面的 `-upload` 命令，密钥用仓库 secret 注入。
+
+CI 注意：
+
+- Linux 构建机不需要编译期 GTK 头文件（MyGo 用 purego，无 cgo）；运行冒烟需要 GTK4。
+- Windows 上 `mygo build` 会自动下载 NSIS；`go.mod` 的 tool 依赖需要 Go 1.27.3+。
+- macOS universal 构建需要两个架构的 CLI 都已暂存；`desktop-dist` 会先 stage `darwin/arm64,darwin/amd64`。
+
+## 9. Linux 运行依赖与冒烟
+
+v1 原生 UI 走 MyGo 的 GTK4 后端，`linux.webview=false`，因此包不需要 WebKitGTK。运行依赖：
+
+- GTK4（`libgtk-4-1`/`gtk4`）、GLib/GObject、Graphene、Pango/Cairo、GDK Pixbuf（由 GTK4 带入）。
+- X11 或 Wayland；无头环境需要 Xvfb/Weston 才能启动窗口。
+
+冒烟方式（有图形会话时）：
+
+```bash
+./desktop/build/linux-amd64/weeco          # 需要 GTK4 可加载
+xvfb-run -a ./desktop/build/linux-amd64/weeco
+```
+
+### 字体
+
+- `desktop/resources/fonts/` 随 App 打包 Inter 的 Regular(400)/Medium(500)/SemiBold(600) 三个 TTF，以及 OFL 许可证。
+- App 启动时 `desktop/internal/appfont.Register` 调用 `ui.RegisterFont(data, "Inter")` 把三个字重注册到同一 family；MyGo 1.0.0-beta.6 支持这种方式，测试 `go test ./internal/appfont` 验证 family 已注册。
+- 字体来自 `inter-ui` npm 包 3.19.3（Inter 3.19）的完整 web 字体，用 fontTools 从 WOFF2 转成 TTF；每个字重 2,505 字形。Inter 不含 CJK 与部分符号（如箭头、中文标点），这些字符由系统字体回退，Windows/Linux 上需要系统有中文/符号字体。
+- macOS 仍用系统 SF（设计规则），注册 Inter 不影响 mac；Windows/Linux 的 `theme.fontFamily` 使用 `Inter`。
+- 未满足：没有做字体渲染的截图/像素对比，也没有验证 Windows/Linux 实机上的字重观感。
+
+已做冒烟：Ubuntu 24.04（linux/amd64 容器，Rosetta 模拟）+ GTK 4.14.5 + Xvfb，挂载 `desktop/build/linux-amd64` 后运行 App，10 秒未退出（timeout 124），只有缺少 dbus session 的 Gtk-WARNING，没有致命错误。该次冒烟使用 16:5x 的 App 构建；最终构建复跑容器时，`apt-get update` 阶段被 SIGKILL（exit 137，宿主 Docker 2 核/7.8 GB），未触及 App 二进制，不能算作最终二进制的 Linux 冒烟。未验证：Wayland、真实桌面环境、linux/arm64 运行。
+
+## 10. Windows 验证状态
+
+目标机 `10.222.0.11` 是 Windows，但本机 SSH 公钥被拒绝（`Permission denied (publickey,password,keyboard-interactive)`），历史审计也记录该机没有可用 SSH。因此：
+
+- 已完成：`windows/amd64`、`windows/arm64` 交叉编译，资源与版本检查，产物结构核验；本机安装 NSIS 3.13 后生成了 `weeco-setup-1.0.0-amd64.exe`（4.9 MB）与 `weeco-setup-1.0.0-arm64.exe`（4.2 MB）。
+- 探测结果：`ssh`（22 端口开放）返回 `Permission denied (publickey,password,keyboard-interactive)`；445 开放但 `smbutil view -N` 返回 authentication error；5985/3389 关闭或过滤。
+- 未完成：在 Windows 上启动 App、首次安装到 `%LOCALAPPDATA%\Weeco\bin`、junction 链接、PATH 可见性。
+- 需要：可用的 SSH 账户/密钥（或远程桌面手工执行），以及 NSIS（或接受无安装包的绿色版验证）。
+
+拿到访问方式后执行：
+
+```powershell
+# 在 10.222.0.11 上
+git clone <repo>; cd <repo>
+go build -o weeco.exe ./cmd/weeco
+.\weeco.exe version
+# 或运行构建好的 Weeco.exe / weeco-setup-1.0.0-amd64.exe
+# 验证：
+Test-Path "$env:LOCALAPPDATA\Weeco\bin\weeco.exe"
+Get-Command weeco
+Get-Item "$env:USERPROFILE\.claude\skills\weeco" | Select-Object LinkType,Target
+```
+
+## 11. 已知限制
+
+- MyGo 仍是 beta.6，构建/资源/更新接口可能变化；升级版本需要重跑本文件的命令与 `check`。
+- 技能哈希算法由本仓库定义；`internal/skills` 的 `install.json` 若用不同算法，需要在 App/Install 合并时统一。
+- `verify` 不打开 DMG/安装包/`.deb` 逐个解包，只核对构建目录中的实际 App 资源。
+- Windows 无真机验证；Linux 只在 Xvfb/amd64 容器里做过启动冒烟，未在真实桌面与 arm64 上运行。见第 9、10 节。
+
+## 12. 本机实测（2026-12-08，macOS 26.2 arm64，Go 1.27.3）
+
+```bash
+make desktop-dist
+```
+
+`desktoppack check` 通过：app=1.0.0，cli=0.12.2，skill=0.12.2（sha256 1830ade0…）；6 个平台目录的 build info 与侧车哈希一致；宿主 CLI 输出 `weeco 0.12.2`。`desktoppack verify` 通过 5 个构建目标（darwin/universal 的两个 slice 均在）。
+
+| 产物 | 字节 |
+|---|---|
+| `darwin-universal/Weeco.app`（主程序） | 35,749,008 |
+| `darwin-universal/weeco-1.0.0.dmg` | 13,634,048 |
+| `windows-amd64/Weeco.exe` | 19,011,584 |
+| `windows-amd64/weeco-setup-1.0.0-amd64.exe` | 7,246,997 |
+| `windows-arm64/weeco-setup-1.0.0-arm64.exe` | 6,127,353 |
+| `linux-amd64/weeco` | 18,055,431 |
+| `linux-amd64/weeco_1.0.0_amd64.deb` | 9,308,072 |
+| `linux-amd64/weeco-1.0.0-linux-amd64.tar.gz` | 9,313,615 |
+
+App 启动冒烟：本机已有同 identifier 的实例时，直接运行会让单实例逻辑激活旧窗口并退出 0（不是崩溃）。用 `open -n Weeco.app` 强开新实例，universal App 4 秒后仍在运行，随后手动结束。App 首次运行把内置 CLI 安装到 `~/.weeco/bin/weeco`，其 sha256 为 `384a8331eaa4…`，与 universal 资源里的 CLI 完全一致；`~/.weeco/skills/weeco/` 也得到 12,051 与 2,649 字节的技能文件。ad hoc 签名 `codesign --verify --deep --strict` 通过；Gatekeeper 仍会拦截其他机器上的拷贝。
+
+重复执行 `stage` 两次，CLI 哈希相同（`-trimpath`，同一提交）。

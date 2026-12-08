@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -41,7 +42,7 @@ func TestLoadMissingFilesUsesDefaults(t *testing.T) {
 	}
 }
 
-func TestProjectOverridesOnlyNamedLevels(t *testing.T) {
+func TestProjectConfigIsIgnored(t *testing.T) {
 	dir := t.TempDir()
 	global := filepath.Join(dir, "global.json")
 	project := filepath.Join(dir, "project.json")
@@ -53,13 +54,36 @@ func TestProjectOverridesOnlyNamedLevels(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := cfg.Levels["senior"]; len(got) != 1 || got[0].Model != "g-senior" {
-		t.Fatalf("senior inherited = %+v", got)
+		t.Fatalf("senior = %+v", got)
 	}
-	if got := cfg.Levels["mid"]; len(got) != 1 || got[0].Model != "p-mid" || got[0].Agent != "codex" || got[0].Effort != "none" {
-		t.Fatalf("mid override = %+v", got)
+	if got := cfg.Levels["mid"]; len(got) != 1 || got[0].Model != "g-mid" || got[0].Agent != "claude" {
+		t.Fatalf("mid must come from global only, got %+v", got)
 	}
-	if len(cfg.Sources) != 2 {
+	if len(cfg.Sources) != 1 || cfg.Sources[0] != global {
 		t.Fatalf("sources = %v", cfg.Sources)
+	}
+	if len(cfg.IgnoredProjectConfig) != 1 || cfg.IgnoredProjectConfig[0] != project {
+		t.Fatalf("ignored = %v", cfg.IgnoredProjectConfig)
+	}
+	if !strings.Contains(cfg.Describe(), "ignored:") {
+		t.Fatalf("describe missing ignored warning: %s", cfg.Describe())
+	}
+}
+
+func TestBrokenProjectConfigDoesNotBlockLoad(t *testing.T) {
+	dir := t.TempDir()
+	project := filepath.Join(dir, ".weeco", "config.json")
+	writeConfig(t, project, `{not json`)
+
+	cfg, err := LoadFiles(filepath.Join(dir, "missing.json"), project)
+	if err != nil {
+		t.Fatalf("ignored project config made Load fail: %v", err)
+	}
+	if len(cfg.IgnoredProjectConfig) != 1 {
+		t.Fatalf("ignored = %v", cfg.IgnoredProjectConfig)
+	}
+	if got := cfg.Levels["mid"]; len(got) != 1 || got[0].Model != "" {
+		t.Fatalf("mid should stay built-in, got %+v", got)
 	}
 }
 
@@ -203,5 +227,128 @@ func TestTemplateIsValid(t *testing.T) {
 	}
 	if len(cfg.Sources) != 1 {
 		t.Fatalf("sources = %v", cfg.Sources)
+	}
+}
+
+func useHome(t *testing.T) string {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), ".weeco")
+	t.Setenv("WEECO_HOME", home)
+	return home
+}
+
+func TestSaveGlobalWritesAndKeepsBackup(t *testing.T) {
+	home := useHome(t)
+	path := GlobalPath()
+	if path != filepath.Join(home, "config.json") {
+		t.Fatalf("global path = %s", path)
+	}
+	writeConfig(t, path, `{"levels":{"mid":[{"model":"old-model"}]}}`)
+
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Levels["mid"] = []Candidate{{Agent: "omp", Model: "new-model", Effort: "low"}}
+	if err := SaveGlobal(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Levels["mid"]; len(got) != 1 || got[0].Model != "new-model" || got[0].Agent != "omp" {
+		t.Fatalf("saved mid = %+v", got)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("backup missing: %v", err)
+	}
+	if !strings.Contains(string(backup), "old-model") {
+		t.Fatalf("backup does not hold the previous content: %s", backup)
+	}
+}
+
+func TestSaveGlobalRejectsInvalidConfig(t *testing.T) {
+	useHome(t)
+	cfg := Builtin()
+	cfg.Levels["huge"] = []Candidate{{Model: "x"}}
+	if err := SaveGlobal(cfg); err == nil || !strings.Contains(err.Error(), "unknown level") {
+		t.Fatalf("invalid level error = %v", err)
+	}
+	cfg = Builtin()
+	cfg.Levels["mid"] = []Candidate{{Agent: "gemini", Model: "x"}}
+	if err := SaveGlobal(cfg); err == nil || !strings.Contains(err.Error(), "agent must be") {
+		t.Fatalf("invalid agent error = %v", err)
+	}
+}
+
+func TestSaveGlobalFailureKeepsOriginal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions do not block writes the same way on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	useHome(t)
+	path := GlobalPath()
+	writeConfig(t, path, `{"levels":{"mid":[{"model":"original"}]}}`)
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Levels["mid"] = []Candidate{{Model: "replacement"}}
+	if err := SaveGlobal(cfg); err == nil {
+		t.Fatal("save succeeded in a read-only directory")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "original") || strings.Contains(string(data), "replacement") {
+		t.Fatalf("original config was damaged: %s", data)
+	}
+}
+
+func TestMigrateProjectCopiesLevelsAndKeepsFile(t *testing.T) {
+	home := useHome(t)
+	globalPath := filepath.Join(home, "config.json")
+	writeConfig(t, globalPath, `{"levels":{"senior":[{"model":"keep"}],"mid":[{"model":"global-mid"}]}}`)
+	projectDir := t.TempDir()
+	projectPath := ProjectPath(projectDir)
+	writeConfig(t, projectPath, `{"levels":{"mid":[{"agent":"codex","model":"project-mid"}],"junior":[{"model":"project-junior"}]}}`)
+
+	if err := MigrateProject(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFiles(globalPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Levels["senior"]; len(got) != 1 || got[0].Model != "keep" {
+		t.Fatalf("senior changed: %+v", got)
+	}
+	if got := cfg.Levels["mid"]; len(got) != 1 || got[0].Model != "project-mid" || got[0].Agent != "codex" {
+		t.Fatalf("mid not migrated: %+v", got)
+	}
+	if got := cfg.Levels["junior"]; len(got) != 1 || got[0].Model != "project-junior" {
+		t.Fatalf("junior not migrated: %+v", got)
+	}
+	if _, err := os.Stat(projectPath); err != nil {
+		t.Fatalf("project config was deleted or moved: %v", err)
+	}
+}
+
+func TestMigrateProjectMissingFile(t *testing.T) {
+	useHome(t)
+	if err := MigrateProject(t.TempDir()); err == nil || !strings.Contains(err.Error(), "no project configuration") {
+		t.Fatalf("missing project error = %v", err)
 	}
 }

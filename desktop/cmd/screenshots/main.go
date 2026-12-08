@@ -1,0 +1,100 @@
+// Command screenshots renders the App's pages and key states to PNG files,
+// without a window, for design review and acceptance.
+//
+//	go run ./cmd/screenshots
+package main
+
+import (
+	"flag"
+	"fmt"
+	"image/png"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"weeco/desktop/internal/app"
+	appui "weeco/desktop/ui"
+)
+
+type shot struct {
+	name   string
+	page   string
+	dark   bool
+	width  int
+	height int
+	setup  func(*ui.Tester)
+}
+
+// waitReport frames until the async mock detection lands.
+func waitReport(a *appui.App, tt *ui.Tester) {
+	deadline := time.Now().Add(3 * time.Second)
+	for a.ReportTime().IsZero() {
+		if time.Now().After(deadline) {
+			log.Fatal("detection did not land")
+		}
+		tt.Frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func main() {
+	out := flag.String("out", "screenshots/mock", "directory for the PNGs")
+	flag.Parse()
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		log.Fatal(err)
+	}
+	mock := app.NewMock()
+	shots := []shot{
+		{"overview-light", appui.PageOverview, false, 1024, 720, nil},
+		{"overview-dark", appui.PageOverview, true, 1024, 720, nil},
+		{"members-light", appui.PageMembers, false, 1024, 720, nil},
+		{"members-dark", appui.PageMembers, true, 1024, 720, nil},
+		{"agents-light", appui.PageAgents, false, 1024, 720, nil},
+		{"agents-dark", appui.PageAgents, true, 1024, 720, nil},
+		{"about-light", appui.PageAbout, false, 1024, 720, nil},
+		{"about-dark", appui.PageAbout, true, 1024, 720, nil},
+		{"overview-narrow", appui.PageOverview, false, 820, 560, nil},
+		{"members-dirty", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("中"); err != nil {
+				log.Fatal(err)
+			}
+			if err := tt.Click("高"); err != nil {
+				log.Fatal(err)
+			}
+		}},
+		{"agents-conflict", appui.PageAgents, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("为 Codex 应用 weeco 技能"); err != nil {
+				log.Fatal(err)
+			}
+		}},
+	}
+	for _, s := range shots {
+		a := appui.New(mock.Services())
+		a.SetPage(s.page)
+		tt := ui.NewTesterWith(a.View, float32(s.width), float32(s.height), ui.TesterOptions{Dark: s.dark})
+		tt.SetScale(2)
+		waitReport(a, tt)
+		tt.Advance(300 * time.Millisecond)
+		if s.setup != nil {
+			s.setup(tt)
+			tt.Advance(200 * time.Millisecond)
+		}
+		path := filepath.Join(*out, s.name+".png")
+		f, err := os.Create(path)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			log.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(path)
+		tt.Close()
+	}
+}

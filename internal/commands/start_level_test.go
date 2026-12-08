@@ -19,6 +19,21 @@ func writeProjectConfig(t *testing.T, root, body string) {
 	}
 }
 
+func writeGlobalConfig(t *testing.T, body string) {
+	t.Helper()
+	home := os.Getenv("WEECO_HOME")
+	if home == "" {
+		t.Fatal("WEECO_HOME is not set")
+	}
+	path := filepath.Join(home, "config.json")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func agentNativeArgs(t *testing.T, f runtimeFixture, agentName string) string {
 	t.Helper()
 	data, err := os.ReadFile(f.state)
@@ -38,7 +53,7 @@ func agentNativeArgs(t *testing.T, f runtimeFixture, agentName string) string {
 
 func TestRuntimeStartLevelPassesModelArgs(t *testing.T) {
 	f := setupRuntime(t)
-	writeProjectConfig(t, f.root, `{"levels":{"senior":[{"model":"model-a","effort":"high"}]}}`)
+	writeGlobalConfig(t, `{"levels":{"senior":[{"model":"model-a","effort":"high"}]}}`)
 	if code := Run([]string{"start", "--name", "writer", "--role", "写作", "--level", "senior", "--task", f.task}); code != 0 {
 		t.Fatal("start with level failed")
 	}
@@ -57,7 +72,7 @@ func TestRuntimeStartLevelPassesModelArgs(t *testing.T) {
 
 func TestRuntimeStartUsesAgentDefaultModel(t *testing.T) {
 	f := setupRuntime(t)
-	writeProjectConfig(t, f.root, `{"levels":{"mid":[{"agent":"omp","effort":"high"}]}}`)
+	writeGlobalConfig(t, `{"levels":{"mid":[{"agent":"omp","effort":"high"}]}}`)
 	if code := Run([]string{"start", "--name", "writer", "--role", "写作", "--task", f.task}); code != 0 {
 		t.Fatal("start with the agent default model failed")
 	}
@@ -73,7 +88,7 @@ func TestRuntimeStartUsesAgentDefaultModel(t *testing.T) {
 
 func TestRuntimeStartDefaultLevelUsesConfig(t *testing.T) {
 	f := setupRuntime(t)
-	writeProjectConfig(t, f.root, `{"levels":{"mid":[{"model":"default-mid"}]}}`)
+	writeGlobalConfig(t, `{"levels":{"mid":[{"model":"default-mid"}]}}`)
 	if code := Run([]string{"start", "--name", "writer", "--role", "写作", "--task", f.task}); code != 0 {
 		t.Fatal("start failed")
 	}
@@ -85,7 +100,7 @@ func TestRuntimeStartDefaultLevelUsesConfig(t *testing.T) {
 
 func TestRuntimeStartModelAndAgentFilters(t *testing.T) {
 	f := setupRuntime(t)
-	writeProjectConfig(t, f.root, `{"levels":{"mid":[
+	writeGlobalConfig(t, `{"levels":{"mid":[
 		{"model":"claude-model"},
 		{"agent":"codex","model":"codex-model","effort":"none"}
 	]}}`)
@@ -102,7 +117,7 @@ func TestRuntimeStartModelAndAgentFilters(t *testing.T) {
 	}
 
 	f2 := setupRuntime(t)
-	writeProjectConfig(t, f2.root, `{"levels":{"mid":[{"model":"claude-model"}]}}`)
+	writeGlobalConfig(t, `{"levels":{"mid":[{"model":"claude-model"}]}}`)
 	if code := Run([]string{"start", "--name", "writer", "--role", "写作", "--level", "mid", "--agent", "codex", "--task", f2.task}); code == 0 {
 		t.Fatal("agent filter with no match succeeded")
 	}
@@ -110,7 +125,7 @@ func TestRuntimeStartModelAndAgentFilters(t *testing.T) {
 
 func TestRuntimeStartFailsOverToNextCandidate(t *testing.T) {
 	f := setupRuntime(t)
-	writeProjectConfig(t, f.root, `{"levels":{"mid":[
+	writeGlobalConfig(t, `{"levels":{"mid":[
 		{"model":"bad-model"},
 		{"model":"good-model"}
 	]}}`)
@@ -139,7 +154,7 @@ func TestRuntimeStartFailsOverToNextCandidate(t *testing.T) {
 
 func TestRuntimeStartAllCandidatesFail(t *testing.T) {
 	f := setupRuntime(t)
-	writeProjectConfig(t, f.root, `{"levels":{"mid":[{"model":"a"},{"model":"b"}]}}`)
+	writeGlobalConfig(t, `{"levels":{"mid":[{"model":"a"},{"model":"b"}]}}`)
 	t.Setenv("FAKE_HERDR_START_ERROR", "injected startup failure")
 	if code := Run([]string{"start", "--name", "writer", "--role", "写作", "--level", "mid", "--task", f.task}); code == 0 {
 		t.Fatal("all candidates failed but start succeeded")
@@ -155,7 +170,7 @@ func TestRuntimeStartAllCandidatesFail(t *testing.T) {
 
 func TestRuntimeStartStopOnTrustPrompt(t *testing.T) {
 	f := setupRuntime(t)
-	writeProjectConfig(t, f.root, `{"levels":{"mid":[{"model":"a"},{"model":"b"}]}}`)
+	writeGlobalConfig(t, `{"levels":{"mid":[{"model":"a"},{"model":"b"}]}}`)
 	t.Setenv("FAKE_HERDR_START_ERROR", `{"error":{"code":"agent_not_ready","message":"agent is blocked during startup and is not ready for prompts"}}`)
 	if code := Run([]string{"start", "--name", "writer", "--role", "写作", "--level", "mid", "--task", f.task}); code == 0 {
 		t.Fatal("blocked startup reported success")
@@ -347,18 +362,30 @@ func TestConfigCommands(t *testing.T) {
 	if code := Run([]string{"config", "init", "--force"}); code != 0 {
 		t.Fatal("config init --force failed")
 	}
-	if code := Run([]string{"config", "init", "--project"}); code != 0 {
-		t.Fatal("config init --project failed")
+	if code := Run([]string{"config", "init", "--project"}); code == 0 {
+		t.Fatal("config init --project must fail in v1")
 	}
-	if _, err := os.Stat(filepath.Join(f.root, ".weeco", "config.json")); err != nil {
-		t.Fatalf("project config missing: %v", err)
+	if _, err := os.Stat(filepath.Join(f.root, ".weeco", "config.json")); err == nil {
+		t.Fatal("config init --project created a project file")
 	}
 	writeProjectConfig(t, f.root, `{"levels":{"mid":[{"model":"picked"}]}}`)
+	if code, output := runtimeOutput(t, "config", "check"); code != 0 || strings.Contains(output, "picked") {
+		t.Fatalf("project config was not ignored = %d %s", code, output)
+	}
+	if code := Run([]string{"config", "migrate", "--project", f.root}); code != 0 {
+		t.Fatal("config migrate failed")
+	}
 	if code, output := runtimeOutput(t, "config", "check"); code != 0 || !strings.Contains(output, "picked") {
-		t.Fatalf("config check project = %d %s", code, output)
+		t.Fatalf("config migrate not applied = %d %s", code, output)
 	}
 	writeProjectConfig(t, f.root, `{"levels":{"mid":[{"model":"x"}]},"extra":1}`)
+	if code := Run([]string{"config", "check"}); code != 0 {
+		t.Fatal("unknown field in an ignored project config broke config check")
+	}
+	if err := os.WriteFile(path, []byte(`{"levels":{},"extra":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if code := Run([]string{"config", "check"}); code == 0 {
-		t.Fatal("unknown config field accepted")
+		t.Fatal("unknown global config field accepted")
 	}
 }

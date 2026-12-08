@@ -291,6 +291,8 @@ func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, mod
 	if err != nil {
 		return nil, "", err
 	}
+	// One load per start invocation, so this is the single warning.
+	warnIgnoredProject(cfg)
 	candidates, err := cfg.Resolve(level, agent, model)
 	if err != nil {
 		return nil, "", err

@@ -1,0 +1,23 @@
+{
+  "client": {
+    "version": "0.9.3",
+    "channel": "stable",
+    "protocol": 22,
+    "binary": "/Users/me/.local/bin/herdr",
+    "session": null
+  },
+  "server": {
+    "status": "running",
+    "running": true,
+    "version": "0.9.3",
+    "protocol": 22,
+    "capabilities": {"live_handoff": true},
+    "compatible": true,
+    "endpoint_compatible": true,
+    "socket": "/Users/me/.config/herdr/herdr.sock",
+    "session": null,
+    "restart_needed": false,
+    "server_binary_stale": false
+  },
+  "update": {"restart_needed": false, "server_binary_stale": false}
+}

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"weeco/internal/store"
+	"weeco/internal/sysutil"
 )
 
 const DefaultLevel = "mid"
@@ -44,6 +45,10 @@ type Config struct {
 	Levels  map[string][]Candidate
 	Sources []string
 	Legacy  []string
+	// IgnoredProjectConfig lists project configuration files that exist but
+	// are not read. v1 reads the global configuration only; the list exists so
+	// callers can warn once and offer `weeco config migrate`.
+	IgnoredProjectConfig []string
 }
 
 type fileConfig struct {
@@ -69,38 +74,138 @@ func Builtin() *Config {
 	return c
 }
 
-// Load reads the global and project configuration. Missing files are fine;
-// malformed files are not.
+// GlobalPath is the one configuration file v1 reads.
+func GlobalPath() string { return filepath.Join(store.Home(), "config.json") }
+
+// ProjectPath is the legacy per-project configuration file for a directory.
+func ProjectPath(dir string) string { return filepath.Join(dir, ".weeco", "config.json") }
+
+// Load reads the global configuration only. An existing project configuration
+// is recorded in IgnoredProjectConfig and never merged. Missing files are
+// fine; malformed global files are not.
 func Load(projectDir string) (*Config, error) {
-	global := filepath.Join(store.Home(), "config.json")
-	project := filepath.Join(projectDir, ".weeco", "config.json")
-	return LoadFiles(global, project)
+	projectPath := ""
+	if projectDir != "" {
+		projectPath = ProjectPath(projectDir)
+	}
+	return LoadFiles(GlobalPath(), projectPath)
 }
 
-// LoadFiles is Load with explicit paths, used by tests and config check.
+// LoadGlobal reads ~/.weeco/config.json and never looks at the current
+// directory. Use it where project configuration must not even be reported,
+// such as `weeco config show` and the desktop app.
+func LoadGlobal() (*Config, error) { return LoadGlobalAt(GlobalPath()) }
+
+// LoadGlobalAt is LoadGlobal with an explicit path, used by tests and when the
+// home directory is injected.
+func LoadGlobalAt(path string) (*Config, error) { return LoadFiles(path, "") }
+
+// LoadFiles is Load with explicit paths, used by tests and config check. The
+// project file is only checked for existence: its contents never affect the
+// result.
 func LoadFiles(globalPath, projectPath string) (*Config, error) {
 	cfg := Builtin()
-	for _, path := range []string{globalPath, projectPath} {
-		if path == "" {
-			continue
-		}
-		fc, err := readFile(path)
+	if globalPath != "" {
+		fc, err := readFile(globalPath)
 		if err != nil {
 			return nil, err
 		}
-		if fc == nil {
-			continue
+		if fc != nil {
+			if err := validateFile(globalPath, fc); err != nil {
+				return nil, err
+			}
+			cfg.Legacy = append(cfg.Legacy, legacyFields(fc)...)
+			for level, candidates := range fc.Levels {
+				cfg.Levels[level] = applyDefaults(level, candidates)
+			}
+			cfg.Sources = append(cfg.Sources, globalPath)
 		}
-		if err := validateFile(path, fc); err != nil {
-			return nil, err
+	}
+	if projectPath != "" {
+		if _, err := os.Stat(projectPath); err == nil {
+			cfg.IgnoredProjectConfig = append(cfg.IgnoredProjectConfig, projectPath)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%s: %w", projectPath, err)
 		}
-		cfg.Legacy = append(cfg.Legacy, legacyFields(fc)...)
-		for level, candidates := range fc.Levels {
-			cfg.Levels[level] = applyDefaults(level, candidates)
-		}
-		cfg.Sources = append(cfg.Sources, path)
 	}
 	return cfg, nil
+}
+
+// SaveGlobal validates cfg and writes it atomically to GlobalPath. An existing
+// file is copied to config.json.bak first; a failed write leaves it intact.
+func SaveGlobal(cfg *Config) error {
+	fc := &fileConfig{Levels: make(map[string][]Candidate, len(cfg.Levels))}
+	for level, candidates := range cfg.Levels {
+		fc.Levels[level] = candidates
+	}
+	path := GlobalPath()
+	if err := validateFile(path, fc); err != nil {
+		return err
+	}
+	return writeFileConfig(path, fc)
+}
+
+// MigrateProject copies the levels of a legacy project configuration into the
+// global file, replacing the same level names. It accepts a project directory
+// or the configuration file itself and never deletes the old file.
+func MigrateProject(projectPath string) error {
+	path := projectPath
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		path = ProjectPath(path)
+	}
+	fc, err := readFile(path)
+	if err != nil {
+		return err
+	}
+	if fc == nil {
+		return fmt.Errorf("%s: no project configuration to migrate", path)
+	}
+	if err := validateFile(path, fc); err != nil {
+		return err
+	}
+
+	global := &fileConfig{Levels: make(map[string][]Candidate)}
+	globalPath := GlobalPath()
+	if existing, err := readFile(globalPath); err != nil {
+		return err
+	} else if existing != nil {
+		if err := validateFile(globalPath, existing); err != nil {
+			return err
+		}
+		global = existing
+		if global.Levels == nil {
+			global.Levels = make(map[string][]Candidate)
+		}
+	}
+	for level, candidates := range fc.Levels {
+		global.Levels[level] = candidates
+	}
+	return writeFileConfig(globalPath, global)
+}
+
+// writeFileConfig does not validate; callers validate first. The backup is
+// written before the replacement, and sysutil.AtomicWrite keeps the original
+// file on any write failure.
+func writeFileConfig(path string, fc *fileConfig) error {
+	data, err := json.MarshalIndent(fc, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	old, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := sysutil.AtomicWrite(path+".bak", old); err != nil {
+			return fmt.Errorf("backup %s: %w", path+".bak", err)
+		}
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if err := sysutil.AtomicWrite(path, data); err != nil {
+		return err
+	}
+	return nil
 }
 
 func readFile(path string) (*fileConfig, error) {
@@ -254,6 +359,10 @@ func (c *Config) Describe() string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "source: %s\n", source)
+	if len(c.IgnoredProjectConfig) > 0 {
+		fmt.Fprintf(&b, "ignored: %s (project configuration is not read; use `weeco config migrate --project` to copy it)\n",
+			strings.Join(c.IgnoredProjectConfig, ", "))
+	}
 	if len(c.Legacy) > 0 {
 		fmt.Fprintf(&b, "legacy: ignored fields: %s\n", strings.Join(c.Legacy, ", "))
 	}

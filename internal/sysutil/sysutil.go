@@ -119,8 +119,16 @@ func ReadJSONOr(path string, out any) (bool, error) {
 	return true, nil
 }
 
-// AtomicWrite replaces a file with the supplied bytes.
+// AtomicWrite replaces a file with the supplied bytes using the private mode
+// of the previous implementation.
 func AtomicWrite(path string, data []byte) error {
+	return AtomicWriteMode(path, data, 0o600)
+}
+
+// AtomicWriteMode replaces a file with the supplied bytes and file mode. The
+// temporary file is chmod'd before the rename so the final path is never
+// observable with the wrong permissions.
+func AtomicWriteMode(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -131,6 +139,10 @@ func AtomicWrite(path string, data []byte) error {
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}
