@@ -20,7 +20,11 @@ require (
 )
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.6
+	// Beta.9 rewrites the wheel glide: a notch that lands while a frame
+	// waits no longer eases backwards, and notches continue from the eased
+	// position instead of restarting each frame. Keep at or above it; the
+	// earlier beta.6 shake showed up when scrolling fast on Windows.
+	github.com/egoist/mygo v1.0.0-beta.9
 	weeco v0.0.0
 )
 

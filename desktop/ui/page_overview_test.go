@@ -71,6 +71,29 @@ func TestOverviewFindingsExcludeFeatureProblems(t *testing.T) {
 	}
 }
 
+func TestRecentCheckRowHoldsStatusAndRecheck(t *testing.T) {
+	m := app.NewMock()
+	_, tt := open(t, m)
+
+	recent, ok := tt.Find("最近检测")
+	if !ok {
+		t.Fatalf("recent-check row missing; texts %q", tt.Texts())
+	}
+	// The status and the way to run the checks again belong to the
+	// recent-check row, not to the toolbar.
+	for _, label := range []string{"一切正常", "重新检测"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("%q missing; texts %q", label, tt.Texts())
+		}
+		if center := r.Y + r.H/2; center < recent.Y || center > recent.Y+recent.H {
+			t.Errorf("%q is not on the recent-check row: center y=%.1f, row y=%.1f..%.1f",
+				label, center, recent.Y, recent.Y+recent.H)
+		}
+	}
+	noUntracked(t, tt)
+}
+
 func TestOverviewShowsInstalledHerdr(t *testing.T) {
 	checks := overviewCheckList(app.Report{
 		Herdr: app.HerdrReport{

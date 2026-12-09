@@ -46,7 +46,7 @@ senior。涉及新框架、跨平台 UI、复杂表单、动画、无障碍和�
 
 ## 技术约束
 
-- `desktop/` 是嵌套 Go 模块：`go 1.27.3`，依赖 `github.com/egoist/mygo v1.0.0-beta.6`，`replace weeco => ..`。
+- `desktop/` 是嵌套 Go 模块：`go 1.27.3`，依赖 `github.com/egoist/mygo v1.0.0-beta.9`，`replace weeco => ..`。
 - 本机 Go 1.27.3 在 `~/sdk/go1.27.3/bin/go`；用 `go tool mygo dev/build`。
 - 原生 UI，不使用 WebView/Bun/Vite。
 - 业务逻辑通过 `desktop/internal/app` 的接口调用根模块 `internal/desktop`、`internal/skills`；在它们未就绪时使用 mock，但接口要按架构文档定义。

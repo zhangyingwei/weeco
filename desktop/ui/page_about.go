@@ -57,13 +57,16 @@ func aboutValueRow(label string, value func() string, mono bool) ui.Element {
 	})
 }
 
-// aboutActions is the toolbar-like action group: Software Update and the
-// diagnostics export. Rechecking the environment is the toolbar's action
-// on this page, so it is not repeated here.
+// aboutActions is the page's action group: the environment check, Software
+// Update and the diagnostics export. Each row states its last result and
+// carries the control that runs it again, so no action floats in the
+// toolbar away from the page it belongs to.
 func (a *App) aboutActions() {
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		settingsSectionTitle("操作", "")
 		ui.Column().Style(settingsGroup).Children(func() {
+			a.detectionRow("环境检测", a.aboutDetection)
+			settingsSeparator()
 			a.aboutUpdateRow()
 			settingsSeparator()
 			aboutActionRow("诊断信息", func() string {
@@ -74,6 +77,21 @@ func (a *App) aboutActions() {
 		})
 		a.aboutUpdateNotes()
 	})
+}
+
+// aboutDetection is the environment-check row's subtitle: when the probe
+// last ran and the basic environment's one-word result, the same summary
+// the overview shows. Agent and integration findings belong to the Agents
+// page and are not counted here.
+func (a *App) aboutDetection() string {
+	if a.checking() {
+		return "检查中…"
+	}
+	summary := "一切正常"
+	if n := len(overviewFindings(a.reportValue())); n > 0 {
+		summary = fmt.Sprintf("%d 项需要处理", n)
+	}
+	return formatTime(a.reportValue().GeneratedAt) + " · " + summary
 }
 
 // aboutUpdateRow is Software Update: the row's subtitle is the result of the

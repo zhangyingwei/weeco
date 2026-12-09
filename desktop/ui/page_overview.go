@@ -86,9 +86,11 @@ func (a *App) overviewChecks() {
 	})
 }
 
-// overviewStatus is the toolbar's one status line for the checklist: the
-// page header carries the page's name, so the toolbar only gives the count.
-// While checking, the status says so; otherwise it gives the count.
+// overviewStatus is the checklist's one status line: the page header carries
+// the page's name, so the status only gives the count. It sits at the end of
+// the recent-check row, next to the action that runs the checks again, so
+// the result and the way to refresh it stay together. While checking, the
+// status says so; otherwise it gives the count.
 func (a *App) overviewStatus() {
 	ui.Badge(func() string {
 		if a.checking() {
@@ -98,7 +100,7 @@ func (a *App) overviewStatus() {
 			return fmt.Sprintf("%d 项需要处理", n)
 		}
 		return "一切正常"
-	}).Style(badgeStyle, s.Dynamic(func() s.Attr {
+	}).Style(badgeStyle, s.NoShrink(true), s.Dynamic(func() s.Attr {
 		if a.checking() {
 			return s.Background(infoBG)
 		}
@@ -423,15 +425,19 @@ func passingCheckRow(check overviewCheck) {
 	})
 }
 
-// recentCheckRow ends the list with when the checks last ran. It is not a
-// check, so it carries no pass mark.
+// recentCheckRow ends the list with when the checks last ran, the result's
+// one-word status and the action that runs them again. It is not a check, so
+// it carries no pass mark; the result and the recheck live here rather than
+// in the toolbar, so the row says everything about the last run in one place.
 func (a *App) recentCheckRow() {
 	ui.Row().Style(checkRowStyle).Children(func() {
-		ui.Text("最近检测").Style(bodyStyle)
-		ui.Spacer()
+		ui.Text("最近检测").Style(bodyStyle, s.NoShrink(true))
 		ui.Text(func() string {
 			return formatTime(a.reportValue().GeneratedAt)
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		ui.Spacer()
+		a.overviewStatus()
+		a.recheckButton()
 	})
 }
 

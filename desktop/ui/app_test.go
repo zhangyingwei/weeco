@@ -1145,9 +1145,17 @@ func TestAboutVersionsDiagnosticsAndUpdate(t *testing.T) {
 	if !tt.HasText("1.0.0") || !tt.HasText("0.12.2") {
 		t.Errorf("versions missing; texts %q", tt.Texts())
 	}
+	// The environment row carries the same basic-environment result the
+	// overview shows.
+	if !tt.HasText("一切正常") {
+		t.Errorf("environment status missing on About; texts %q", tt.Texts())
+	}
 	if !tt.HasText("~/.weeco/bin/weeco") {
 		t.Errorf("CLI path missing")
 	}
+	// The action group sits below the informational groups; scroll it into
+	// view before pressing its rows.
+	scroll(t, tt, 200)
 	click(t, tt, "复制诊断信息")
 	if got := tt.Clipboard(); !strings.Contains(got, "Weeco") || !strings.Contains(got, "Codex") {
 		t.Errorf("diagnostics = %q", got)
@@ -1183,6 +1191,46 @@ func TestAboutUsesUpdaterPluginWhenWired(t *testing.T) {
 	}
 	if tt.HasText("未配置更新源") {
 		t.Errorf("unconfigured message shown in plugin mode")
+	}
+	noUntracked(t, tt)
+}
+
+func TestAboutRecheckRunsFromTheActionsGroup(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+	click(t, tt, "关于")
+	scroll(t, tt, 200)
+
+	before := a.report.Peek().GeneratedAt
+	click(t, tt, "重新检测")
+	waitFor(t, tt, "the recheck", func() bool {
+		return !a.busy.Peek() && !a.report.Peek().GeneratedAt.Equal(before)
+	})
+	if !tt.HasText("检测完成") {
+		t.Errorf("recheck toast missing; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentsRecentCheckStaysInThePage(t *testing.T) {
+	m := app.NewMock()
+	_, tt := open(t, m)
+	click(t, tt, "Agent 集成")
+
+	recent, ok := tt.Find("最近检测")
+	if !ok {
+		t.Fatalf("recent-check row missing; texts %q", tt.Texts())
+	}
+	if !tt.HasText("3 / 4 已安装 · 1 已启用") {
+		t.Errorf("installed and enabled counts missing; texts %q", tt.Texts())
+	}
+	recheck, ok := tt.Find("重新检测")
+	if !ok {
+		t.Fatalf("recheck action missing; texts %q", tt.Texts())
+	}
+	if center := recheck.Y + recheck.H/2; center < recent.Y || center > recent.Y+recent.H {
+		t.Errorf("recheck is not on the recent-check row: center y=%.1f, row y=%.1f..%.1f",
+			center, recent.Y, recent.Y+recent.H)
 	}
 	noUntracked(t, tt)
 }

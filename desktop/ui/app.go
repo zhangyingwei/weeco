@@ -970,48 +970,41 @@ func (a *App) toolbar() {
 		// of a hidden-title-bar window does; controls keep their clicks.
 		ui.Row().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
 		ui.DynamicOn(a.page.Get, func(page string) {
-			switch page {
-			case PageMembers:
-				// Editing is in place; the page has no toolbar action except
-				// the model catalog's loading or failure status.
-				ui.Show(func() bool { return a.modelsStatusNotice() != "" }, func() {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-						ui.Show(func() bool { return a.modelsLoading() }, func() {
-							ui.Spinner().Style(s.Width(13), s.Height(13))
-						})
-						ui.Show(func() bool { return !a.modelsLoading() }, func() {
-							ui.Icon(iconWarning).Style(
-								s.Width(13), s.Height(13), s.TextColor(warningFg),
-							)
-						})
-						ui.Text(func() string { return a.modelsStatusNotice() }).Style(
-							captionStyle, s.TextColor(s.Palette.TextMuted),
-							s.MaxWidth(420), s.SingleLine(true),
-							s.Grow(1), s.MinWidth(0),
-						).TooltipTruncated()
-						ui.Show(func() bool { return a.modelsCanRefresh() }, func() {
-							ui.Button("重新读取").Style(catalogRefreshButton, s.NoShrink(true)).OnClick(a.refreshModels)
-						})
+			// Page actions live in the pages themselves, in a row next to
+			// the state they act on. The toolbar carries only the model
+			// catalog's transient loading or failure, which belongs to the
+			// window rather than to one group on the Members page.
+			if page != PageMembers {
+				return
+			}
+			ui.Show(func() bool { return a.modelsStatusNotice() != "" }, func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+					ui.Show(func() bool { return a.modelsLoading() }, func() {
+						ui.Spinner().Style(s.Width(13), s.Height(13))
+					})
+					ui.Show(func() bool { return !a.modelsLoading() }, func() {
+						ui.Icon(iconWarning).Style(
+							s.Width(13), s.Height(13), s.TextColor(warningFg),
+						)
+					})
+					ui.Text(func() string { return a.modelsStatusNotice() }).Style(
+						captionStyle, s.TextColor(s.Palette.TextMuted),
+						s.MaxWidth(420), s.SingleLine(true),
+						s.Grow(1), s.MinWidth(0),
+					).TooltipTruncated()
+					ui.Show(func() bool { return a.modelsCanRefresh() }, func() {
+						ui.Button("重新读取").Style(catalogRefreshButton, s.NoShrink(true)).OnClick(a.refreshModels)
 					})
 				})
-			case PageAbout:
-				ui.Button("重新检测").Style(buttonStyle).Disabled(a.busy).OnClick(a.recheck)
-			case PageAgents:
-				a.agentsStatus()
-				a.recheckButton()
-			case PageOverview:
-				a.overviewStatus()
-				a.recheckButton()
-			default:
-				a.recheckButton()
-			}
+			})
 		})
 	})
 }
 
-// recheckButton is the toolbar's one action: run the same probe again.
+// recheckButton runs the same probe again. It sits at the trailing edge of
+// each page's detection row, next to the result it refreshes.
 func (a *App) recheckButton() {
-	b := ui.Button("").Label("重新检测").Style(buttonStyle).Disabled(a.busy).OnClick(a.recheck)
+	b := ui.Button("").Label("重新检测").Style(buttonStyle, s.NoShrink(true)).Disabled(a.busy).OnClick(a.recheck)
 	b.Children(func() {
 		ui.Icon(iconRefresh).Style(s.Width(13), s.Height(13))
 		ui.Text(func() string {

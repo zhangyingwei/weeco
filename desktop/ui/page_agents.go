@@ -15,6 +15,14 @@ func (a *App) agentsPage() {
 		ui.Column().Style(contentColumn).Children(func() {
 			ui.Column().Style(contentInner).Children(func() {
 				settingsPageHeader(iconAgents, "Agent 集成", "打开开关即可为 Agent 启用 weeco 技能与 Herdr integration。")
+				// The last check's time and counts sit above the lists they
+				// describe, so the recheck stays in place while a recheck
+				// runs and stays visible without scrolling at small heights.
+				ui.Show(func() bool { return !a.reportValue().GeneratedAt.IsZero() }, func() {
+					ui.Column().Style(settingsGroup).Children(func() {
+						a.detectionRow("最近检测", a.agentsDetection, s.Padding(12, 16))
+					})
+				})
 				ui.Show(func() bool { return a.checking() }, func() {
 					a.agentsLoadingRows()
 				})
@@ -26,25 +34,25 @@ func (a *App) agentsPage() {
 	})
 }
 
-// agentsStatus is the toolbar's one summary: installed and enabled counts.
-// The page itself starts straight with the agent groups.
-func (a *App) agentsStatus() {
-	ui.Text(func() string {
-		if a.checking() {
-			return "检查中"
+// agentsDetection is the recent-check row's subtitle: when the probe last
+// ran and how many agents it found installed and enabled. The toolbar used
+// to carry the counts; they belong with the action that refreshes them.
+func (a *App) agentsDetection() string {
+	if a.busy.Get() {
+		return "检查中…"
+	}
+	installed, enabled := 0, 0
+	for _, st := range a.agents {
+		rep := st.report.Get()
+		if rep.Installed {
+			installed++
 		}
-		installed, enabled := 0, 0
-		for _, st := range a.agents {
-			rep := st.report.Get()
-			if rep.Installed {
-				installed++
-			}
-			if agentReady(rep) {
-				enabled++
-			}
+		if agentReady(rep) {
+			enabled++
 		}
-		return fmt.Sprintf("%d / %d 已安装 · %d 已启用", installed, len(a.agents), enabled)
-	}).Style(captionStyle, s.TextColor(s.Palette.TextMuted))
+	}
+	return fmt.Sprintf("%s · %d / %d 已安装 · %d 已启用",
+		formatTime(a.reportValue().GeneratedAt), installed, len(a.agents), enabled)
 }
 
 // agentViewKey is the comparable slice of an AgentReport the page shows.
@@ -116,6 +124,9 @@ func (a *App) agentsList() {
 // repeats it.
 func (a *App) agentSwitchRow(st *agentState, rep app.AgentReport) {
 	problem, color := agentProblem(rep)
+	// One spring drives the knob and the busy spinner that takes its
+	// place, so the spinner rides the knob instead of jumping to its end.
+	pos := switchKnobPosition(st.enabled)
 	ui.Row().Style(listRowStyle, s.Padding(12, 16)).Children(func() {
 		leadingBadge(func() ui.ImageSource { return agentBadge(rep.Name) })
 		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
@@ -137,17 +148,17 @@ func (a *App) agentSwitchRow(st *agentState, rep app.AgentReport) {
 			// switch that vanishes reads as a layout jump and hides its
 			// state; the conventional loading look disables it and puts the
 			// progress indicator in the thumb.
-			ui.Switch(st.enabled, "").
-				Label("为 " + app.AgentLabel(st.id) + " 启用 weeco 技能与 Herdr integration").
+			switchControl(st.enabled, pos,
+				"为 "+app.AgentLabel(st.id)+" 启用 weeco 技能与 Herdr integration").
 				Disabled(func() bool { return st.busy.Get() }).
 				OnChange(func() { a.toggleAgent(st) })
 			ui.Show(func() bool { return st.busy.Get() }, func() {
 				ui.Spinner().Label("正在为 " + app.AgentLabel(st.id) + " 切换").
 					Style(s.Dynamic(func() s.Attr {
-						left := float32(4)
-						if st.enabled.Get() {
-							left = 20
-						}
+						// A 12 DIP spinner centered in the 16 DIP thumb at
+						// 2 DIPs from the track's start, riding the same
+						// spring as the knob instead of jumping to its end.
+						left := float32(4) + clampUnit(pos.Get())*16
 						return s.Of(
 							s.Position(s.Absolute), s.Left(left), s.Top(4),
 							s.Width(12), s.Height(12), s.NoShrink(true),

@@ -10,8 +10,8 @@ import (
 
 // TestWindowsTitleBandClearsToolbar is the Windows/Linux layout: the
 // native minimize, maximize and close buttons sit in the top-right
-// 138x32 band. The page must reserve that band before the toolbar, so the
-// toolbar's actions are never under the buttons.
+// 138x32 band. The page must reserve that band before the toolbar, so
+// the page's actions are never under the buttons.
 func TestWindowsTitleBandClearsToolbar(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
@@ -29,13 +29,13 @@ func TestWindowsTitleBandClearsToolbar(t *testing.T) {
 	}
 	action, ok := tt.Find("重新检测")
 	if !ok {
-		t.Fatalf("toolbar action missing; texts %q", tt.Texts())
+		t.Fatalf("page action missing; texts %q", tt.Texts())
 	}
 	if action.Y < 32 {
-		t.Fatalf("toolbar action under the caption buttons: y=%.1f..%.1f", action.Y, action.Y+action.H)
+		t.Fatalf("page action under the caption buttons: y=%.1f..%.1f", action.Y, action.Y+action.H)
 	}
 	if action.Y+action.H > 560 {
-		t.Errorf("toolbar action outside the window: y=%.1f..%.1f", action.Y, action.Y+action.H)
+		t.Errorf("page action outside the window: y=%.1f..%.1f", action.Y, action.Y+action.H)
 	}
 	// The band covers the content only; the sidebar runs to the window top,
 	// so its first item is not pushed down by the band or a toolbar spacer.

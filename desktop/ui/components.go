@@ -105,6 +105,22 @@ func copyText(text, message string) {
 	}
 }
 
+// detectionRow is the one row that states the last environment check and
+// runs it again: a title, a subtitle with the time and the page's summary,
+// and the recheck button at the trailing edge. Pages other than the overview
+// use it so the action sits with the state it refreshes instead of floating
+// in the toolbar away from it.
+func (a *App) detectionRow(title string, subtitle func() string, attrs ...s.Attr) ui.Element {
+	row := append([]s.Attr{settingsRow}, attrs...)
+	return ui.Row().Style(row...).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
+			ui.Text(title).Style(bodyStyle, s.FontWeight(s.Medium))
+			ui.Text(subtitle).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+		})
+		a.recheckButton()
+	})
+}
+
 // keyTextStyle is the face for a row value: monospace for paths, body otherwise.
 func keyTextStyle(mono bool) s.Attr {
 	if mono {

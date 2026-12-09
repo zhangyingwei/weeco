@@ -8,7 +8,7 @@
 |---|---|---|
 | 根模块 `weeco` CLI | Go 1.24+ | `go.mod` 保持 `go 1.24` |
 | `desktop/` App | Go 1.27.3+ | 本机 `~/sdk/go1.27.3/bin/go`；CI 用 1.27.3 |
-| MyGo | `v1.0.0-beta.6` | `desktop/go.mod` 的 tool 依赖：`go tool mygo` |
+| MyGo | `v1.0.0-beta.9` | `desktop/go.mod` 的 tool 依赖：`go tool mygo` |
 | NSIS（可选） | 3.x | 只在 Windows 上自动下载；macOS/Linux 交叉编译 Windows 安装包时需 `makensis` |
 
 根模块和桌面模块是不同 Go 版本，不要用根模块的 `go` 覆盖桌面模块的 `go tool mygo`。`scripts/desktop-build.sh` 默认用 `~/sdk/go1.27.3/bin/go`（存在时），可用 `DESKTOP_GO` 覆盖；根 CLI 用 `GO`（默认 `go`）。
@@ -246,7 +246,7 @@ Get-Item "$env:USERPROFILE\.claude\skills\weeco" | Select-Object LinkType,Target
 
 ## 11. 已知限制
 
-- MyGo 仍是 beta.6，构建/资源/更新接口可能变化；升级版本需要重跑本文件的命令与 `check`。
+- MyGo 仍是 beta.9，构建/资源/更新接口可能变化；升级版本需要重跑本文件的命令与 `check`。
 - 技能哈希算法由本仓库定义；`internal/skills` 的 `install.json` 若用不同算法，需要在 App/Install 合并时统一。
 - `verify` 不打开 DMG/安装包/`.deb` 逐个解包，只核对构建目录中的实际 App 资源。
 - Windows 无真机验证；Linux 只在 Xvfb/amd64 容器里做过启动冒烟，未在真实桌面与 arm64 上运行。见第 9、10 节。
