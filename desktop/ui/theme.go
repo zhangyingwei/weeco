@@ -1,6 +1,8 @@
 package appui
 
 import (
+	"runtime"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -35,7 +37,18 @@ var (
 // fontFamily is the bundled UI face on every platform. The App never asks
 // the OS for a text face: an installed copy must look the same on any
 // machine and across OS updates.
-func fontFamily() string { return appfont.SansFamily }
+func fontFamily() string { return fontFamilyFor(runtime.GOOS) }
+
+// fontFamilyFor picks the UI face list. DirectWrite's custom CJK fallback for
+// a comma list did not resolve the registered Noto Sans SC on Windows, so
+// there Noto is primary; macOS and Linux keep Inter primary and reach Noto
+// through the family cascade.
+func fontFamilyFor(goos string) string {
+	if goos == "windows" {
+		return appfont.CJKFamily + ", " + appfont.LatinFamily
+	}
+	return appfont.SansFamily
+}
 
 func monoFamily() string { return appfont.MonoFamily }
 

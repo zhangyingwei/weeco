@@ -448,7 +448,13 @@ func (a *App) confirmClose() {
 func (a *App) cancelClose() { a.closeProceed = nil }
 
 func (a *App) addCandidate(level *levelState) {
-	c := app.Candidate{Agent: "claude", Model: "", Effort: app.DefaultEfforts[level.name]}
+	// Start with an Agent this machine can actually run. Before detection
+	// lands the full list is available, so the first entry stays Claude.
+	agent := "claude"
+	if options := a.availableAgentOptions(); len(options) > 0 {
+		agent = app.AgentID(options[0])
+	}
+	c := app.Candidate{Agent: agent, Model: "", Effort: app.DefaultEfforts[level.name]}
 	rows := append(append([]*candidateState(nil), level.rows.Peek()...), a.newCandidate(level.name, c))
 	level.rows.Set(rows)
 }
@@ -840,10 +846,12 @@ func (a *App) View() {
 
 	bar := c.TitleBar()
 	ui.Column().Style(appColumnStyle).Label("Weeco").Children(func() {
-		a.titleBand(bar)
 		ui.Row().Style(appStyle).Children(func() {
 			a.sidebar(bar)
 			ui.Column().Style(mainStyle).Children(func() {
+				// Only the content needs to clear the native caption
+				// buttons; the sidebar runs to the top of the window.
+				a.titleBand(bar)
 				a.toolbar()
 				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 					ui.Errored(func(err error, reset func()) {
@@ -1016,19 +1024,16 @@ func (a *App) recheckButton() {
 }
 
 // titleBand reserves the native window controls on platforms that put them
-// at the top right (Windows and most Linux desktops). The band sits above
-// the sidebar and content, so the toolbar never runs under the buttons;
-// macOS has no right-side controls, keeps its traffic lights over the
-// sidebar, and gets no band.
+// at the top right (Windows and most Linux desktops). It covers the content
+// column only: the sidebar runs to the top of the window, and the toolbar
+// below the band never runs under the buttons. macOS has no right-side
+// controls, keeps its traffic lights over the sidebar, and gets no band.
 func (a *App) titleBand(bar ui.Reader[ui.TitleBar]) {
 	ui.Show(func() bool { return bar.Get().Right > 0 }, func() {
 		ui.Row().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
-			return s.Of(s.Width(s.Fill), s.Height(b.Height), s.Direction(s.Horizontal))
-		})).Label("窗口标题栏").DragWindow().Children(func() {
-			ui.Box().Style(s.Width(sidebarWidth), s.Height(s.Fill), s.Background(sidebarBG))
-			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(contentBG))
-		})
+			return s.Of(s.Width(s.Fill), s.Height(b.Height), s.Direction(s.Horizontal), s.Background(contentBG))
+		})).Label("窗口标题栏").DragWindow()
 	})
 }
 
@@ -1037,13 +1042,13 @@ func (a *App) sidebar(bar ui.Reader[ui.TitleBar]) {
 		// With a hidden title bar the traffic lights sit over the sidebar
 		// top; reserve their room and let it drag the window. When the
 		// native controls are at the top right, titleBand already reserved
-		// them, so leave the toolbar's height here to line up the nav with
-		// the first content card.
+		// them, so the nav starts right below it instead of adding a second
+		// toolbar-height gap.
 		ui.Row().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
 			h := b.Height
 			if b.Right > 0 {
-				h = toolbarHeight
+				h = 0
 			}
 			return s.Of(s.Width(s.Fill), s.Height(h))
 		})).DragWindow()
@@ -1065,7 +1070,7 @@ func (a *App) sidebar(bar ui.Reader[ui.TitleBar]) {
 			})
 			ui.SidebarItem(PageAgents, iconAgents, "集成").Label("Agent 集成")
 			ui.SidebarItem(PageAbout, iconAbout, "关于")
-		}).Label("页面").Style(s.Grow(1), s.Padding(12, 10))
+		}).Label("页面").Style(s.Grow(1), s.Padding(12, 10), s.Background(s.Transparent))
 	})
 }
 

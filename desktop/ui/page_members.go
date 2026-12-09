@@ -506,9 +506,33 @@ func leadingBadge(src func() ui.ImageSource) ui.Element {
 	).ContentTransition(ui.ContentTransition{})
 }
 
+// availableAgentOptions is the Agent menu: only Agents detection found on
+// this machine. Before the first report lands, availability is unknown, so
+// the full list stays; once a report is applied, an empty result means none
+// are installed. The current value may still be an Agent that is no longer
+// installed: it stays visible with the availability warning.
+func (a *App) availableAgentOptions() []string {
+	rep := a.report.Peek()
+	if rep.GeneratedAt.IsZero() {
+		return append([]string(nil), agentOptions...)
+	}
+	out := make([]string, 0, len(agentOptions))
+	for _, name := range agentOptions {
+		if ar, ok := rep.Agent(app.AgentID(name)); ok && ar.Installed {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (a *App) agentSettingRow(c *candidateState) {
 	a.menuRow("Agent", func() ui.ImageSource { return agentBadge(c.agent.Get()) }, func() string { return c.agent.Get() }, func(m *ui.Menu) {
-		for _, name := range agentOptions {
+		options := a.availableAgentOptions()
+		if len(options) == 0 {
+			m.Item("未检测到已安装的 Agent").Disabled(true)
+			return
+		}
+		for _, name := range options {
 			n := name
 			m.Item(n).Icon(menuIconFor(agentBadge(n))).Checked(c.agent.Peek() == n).OnClick(func() {
 				c.agent.Set(n)

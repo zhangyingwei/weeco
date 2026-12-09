@@ -37,14 +37,20 @@ func TestWindowsTitleBandClearsToolbar(t *testing.T) {
 	if action.Y+action.H > 560 {
 		t.Errorf("toolbar action outside the window: y=%.1f..%.1f", action.Y, action.Y+action.H)
 	}
-	// The nav starts below the band and the toolbar-height spacer, so it
-	// lines up with the first content card instead of floating above it.
+	// The band covers the content only; the sidebar runs to the window top,
+	// so its first item is not pushed down by the band or a toolbar spacer.
+	if band.X < sidebarWidth {
+		t.Errorf("title band covers the sidebar: x=%.1f", band.X)
+	}
 	nav, ok := tt.Find("成员配置")
 	if !ok {
 		t.Fatalf("members nav missing; texts %q", tt.Texts())
 	}
-	if nav.Y < 32+toolbarHeight {
-		t.Errorf("nav starts at %.1f, want at least %.1f", nav.Y, 32+toolbarHeight)
+	if nav.X >= sidebarWidth {
+		t.Errorf("members nav is not in the sidebar: x=%.1f", nav.X)
+	}
+	if nav.Y >= 32+toolbarHeight {
+		t.Errorf("nav starts at %.1f, pushed by a toolbar-height spacer", nav.Y)
 	}
 	noUntracked(t, tt)
 }

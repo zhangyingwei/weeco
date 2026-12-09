@@ -204,6 +204,19 @@ func (m *Mock) Detect(ctx context.Context) (Report, error) {
 	return rep, nil
 }
 
+// SetAgentInstalled changes one Agent's Installed flag in the mock report,
+// for tests that exercise availability-based choices.
+func (m *Mock) SetAgentInstalled(id string, installed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.report.Agents {
+		if m.report.Agents[i].ID == id {
+			m.report.Agents[i].Installed = installed
+			return
+		}
+	}
+}
+
 // SetDetectError makes the next detections fail.
 func (m *Mock) SetDetectError(err error) {
 	m.mu.Lock()

@@ -132,14 +132,31 @@ func (a *App) agentSwitchRow(st *agentState, rep app.AgentReport) {
 					TooltipTruncated()
 			})
 		})
-		ui.Show(func() bool { return st.busy.Get() }, func() {
-			ui.Spinner().Label("正在为 "+app.AgentLabel(st.id)+" 切换").
-				Style(s.Width(16), s.Height(16), s.NoShrink(true))
-		})
-		ui.Show(func() bool { return !st.busy.Get() }, func() {
+		ui.Box().Style(s.Width(36), s.Height(20), s.NoShrink(true)).Children(func() {
+			// Keep the switch in place while the async link/install runs. A
+			// switch that vanishes reads as a layout jump and hides its
+			// state; the conventional loading look disables it and puts the
+			// progress indicator in the thumb.
 			ui.Switch(st.enabled, "").
 				Label("为 " + app.AgentLabel(st.id) + " 启用 weeco 技能与 Herdr integration").
+				Disabled(func() bool { return st.busy.Get() }).
 				OnChange(func() { a.toggleAgent(st) })
+			ui.Show(func() bool { return st.busy.Get() }, func() {
+				ui.Spinner().Label("正在为 " + app.AgentLabel(st.id) + " 切换").
+					Style(s.Dynamic(func() s.Attr {
+						left := float32(4)
+						if st.enabled.Get() {
+							left = 20
+						}
+						return s.Of(
+							s.Position(s.Absolute), s.Left(left), s.Top(4),
+							s.Width(12), s.Height(12), s.NoShrink(true),
+							// The thumb is white in both themes; a neutral gray
+							// keeps the spokes visible.
+							s.TextColor(s.Hex("#8E8E93")),
+						)
+					}))
+			})
 		})
 	})
 }

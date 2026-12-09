@@ -85,6 +85,16 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
+func countExactTexts(texts []string, want string) int {
+	n := 0
+	for _, text := range texts {
+		if text == want {
+			n++
+		}
+	}
+	return n
+}
+
 // clickSettled clicks a level segment and lets the editor under it finish
 // its transition before the next interaction.
 func clickSettled(t *testing.T, tt *ui.Tester, label string) {
@@ -533,8 +543,11 @@ func TestAgentSwitchShowsLoadingBeforeChanging(t *testing.T) {
 	if _, ok := tt.Find("正在为 Pi 切换"); !ok {
 		t.Fatalf("loading indicator missing while the toggle runs; texts %q", tt.Texts())
 	}
-	if _, ok := tt.Find(piSwitch); ok {
-		t.Errorf("switch is still shown while the toggle runs")
+	if _, ok := tt.Find(piSwitch); !ok {
+		t.Errorf("switch disappeared while the toggle runs")
+	}
+	if tt.Checked(piSwitch) {
+		t.Errorf("switch changed before the toggle finished")
 	}
 	waitAgentIdle(t, a, tt, "pi")
 	if !tt.Checked(piSwitch) {
@@ -755,6 +768,64 @@ func TestMembersAgentMenu(t *testing.T) {
 	noUntracked(t, tt)
 }
 
+// A candidate that names an Agent this machine lacks is still shown (the
+// config may come from another machine), but the menu must not offer it as a
+// new choice.
+func TestMembersAgentMenuOffersOnlyInstalledAgents(t *testing.T) {
+	m := app.NewMock()
+	m.SetAgentInstalled("codex", false)
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	before := countExactTexts(tt.Texts(), "Codex")
+	click(t, tt, "Agent，Claude")
+	if after := countExactTexts(tt.Texts(), "Codex"); after > before {
+		t.Fatalf("uninstalled Codex appears in the agent menu: %d -> %d; texts %q", before, after, tt.Texts())
+	}
+	click(t, tt, "Pi")
+	if got := a.draft().Levels["mid"][0].Agent; got != "pi" {
+		t.Errorf("mid agent = %q after choosing Pi, want pi", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestAddCandidateStartsWithInstalledAgent(t *testing.T) {
+	m := app.NewMock()
+	m.SetAgentInstalled("claude", false)
+	a := New(m.Services())
+	rep, err := m.Detect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.report.Set(rep)
+
+	a.addCandidate(a.level("mid"))
+	rows := a.level("mid").rows.Peek()
+	if len(rows) == 0 {
+		t.Fatal("mid level has no rows after add")
+	}
+	if got := rows[len(rows)-1].agent.Peek(); got != "Codex" {
+		t.Fatalf("new candidate agent = %q, want Codex (the first installed Agent)", got)
+	}
+}
+
+// With no Agent installed the menu still opens, but offers no choice; the
+// current (stale) value stays visible with the availability warning.
+func TestMembersAgentMenuWithNoInstalledAgents(t *testing.T) {
+	m := app.NewMock()
+	for _, id := range app.AgentIDs {
+		m.SetAgentInstalled(id, false)
+	}
+	_, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "Agent，Claude")
+	if !tt.HasText("未检测到已安装的 Agent") {
+		t.Fatalf("empty agent menu has no explanation; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
 func TestMembersArtistIsConfigurable(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
@@ -797,6 +868,30 @@ func TestMembersArtistIsConfigurable(t *testing.T) {
 	}
 	if !tt.HasText("画师思考强度，高") {
 		t.Errorf("artist row did not follow the discard; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+// The artist uses the same Agent row, so a missing Codex must disappear from
+// its menu too while the saved value stays visible with the warning.
+func TestMembersArtistAgentMenuOffersOnlyInstalledAgents(t *testing.T) {
+	m := app.NewMock()
+	m.SetAgentInstalled("codex", false)
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	scroll(t, tt, 300)
+	before := countExactTexts(tt.Texts(), "Codex")
+	click(t, tt, "Agent，Codex")
+	if after := countExactTexts(tt.Texts(), "Codex"); after > before {
+		t.Fatalf("uninstalled Codex appears in the artist menu: %d -> %d; texts %q", before, after, tt.Texts())
+	}
+	if err := tt.Click("OMP"); err == nil {
+		t.Fatal("uninstalled OMP is selectable in the artist menu")
+	}
+	click(t, tt, "Claude")
+	if got := a.draft().Artist.Agent; got != "claude" {
+		t.Errorf("artist agent = %q after choosing Claude, want claude", got)
 	}
 	noUntracked(t, tt)
 }
@@ -983,48 +1078,42 @@ func TestMembersLevelSegmentsFitWithAllProblemDots(t *testing.T) {
 
 func TestMembersUninstalledAgentWarnsButSaves(t *testing.T) {
 	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Levels["mid"] = []app.Candidate{{Agent: "omp", Model: "", Effort: "low"}}
+	cfg.Artist = app.Candidate{Agent: "omp", Model: "", Effort: "low"}
+	m.SetConfig(cfg)
 	a, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	click(t, tt, "Agent，Claude")
-	click(t, tt, "OMP")
-	if got := a.draft().Levels["mid"][0].Agent; got != "omp" {
-		t.Fatalf("mid agent = %q, want omp", got)
-	}
+	// The saved file may name an Agent this machine lacks. The value stays
+	// visible and warned about; it is simply no longer offered in the menu.
 	if !tt.HasText("未检测到 OMP CLI；这个候选启动时会失败。") {
 		t.Fatalf("uninstalled Agent warning missing; texts %q", tt.Texts())
 	}
-	// OMP's CLI default model does not list medium; pick a supported one so
-	// the only thing under test is the availability warning.
-	click(t, tt, "思考强度，低")
-	tt.Frame()
-	if !tt.HasText("未检测到 OMP CLI；这个候选启动时会失败。") {
-		t.Errorf("warning vanished after an unrelated edit; texts %q", tt.Texts())
-	}
 	if len(a.problems()) != 0 {
 		t.Errorf("availability warning became a validation problem: %+v", a.problems())
+	}
+	// An unrelated valid edit makes the draft dirty, then saving must not be
+	// blocked by the availability warning.
+	click(t, tt, "思考强度，高")
+	if !tt.HasText("未检测到 OMP CLI；这个候选启动时会失败。") {
+		t.Errorf("warning vanished after an unrelated edit; texts %q", tt.Texts())
 	}
 	tt.Key(ui.Cmd, ui.KeyS)
 	if m.Saves() != 1 {
 		t.Errorf("saves = %d, want 1: the warning must not block saving", m.Saves())
 	}
+	if got := m.Config().Levels["mid"][0].Agent; got != "omp" {
+		t.Errorf("saved mid agent = %q, want omp", got)
+	}
 
 	// The artist says the same thing in its own words.
 	scroll(t, tt, 400)
-	click(t, tt, "Agent，Codex")
-	click(t, tt, "OMP")
-	if got := a.draft().Artist.Agent; got != "omp" {
-		t.Fatalf("artist agent = %q, want omp", got)
-	}
 	if !tt.HasText("未检测到 OMP CLI；画师启动会失败。") {
 		t.Errorf("artist availability warning missing; texts %q", tt.Texts())
 	}
-	if len(a.problems()) != 0 {
-		t.Errorf("artist warning became a validation problem: %+v", a.problems())
-	}
-	tt.Key(ui.Cmd, ui.KeyS)
-	if m.Saves() != 2 {
-		t.Errorf("saves = %d, want 2 after the artist warning", m.Saves())
+	if got := m.Config().Artist.Agent; got != "omp" {
+		t.Errorf("saved artist agent = %q, want omp", got)
 	}
 	noUntracked(t, tt)
 }

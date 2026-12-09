@@ -27,9 +27,11 @@ var agentDefinitions = []agentDefinition{
 	{"omp", "OMP", "omp"},
 }
 
-// DetectAgents probes Claude, Codex, Pi and OMP through a login shell so the
-// GUI process sees the same PATH as a terminal. Login state is reported as
-// "unknown": none of these CLIs exposes a stable, documented login query.
+// DetectAgents probes Claude, Codex, Pi and OMP through the user's terminal
+// environment: a login shell on Unix and the process PATH (without `where`)
+// on Windows, so npm's POSIX shim is never chosen over its .cmd entry. Login
+// state is reported as "unknown": none of these CLIs exposes a stable,
+// documented login query.
 func DetectAgents(ctx context.Context, opts ...Option) []AgentReport {
 	return detectAgents(ctx, resolveOptions(opts), nil)
 }

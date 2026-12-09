@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -43,22 +44,21 @@ func containsString(values []string, want string) bool {
 }
 
 // resolveCommandPath locates an executable the way a terminal would: through
-// an interactive login shell on Unix, or `where` on Windows. GUI processes
-// routinely have a PATH without the user's shell additions, so this is the
-// only trustworthy source.
+// an interactive login shell on Unix, or a PATH search on Windows. GUI
+// processes routinely have a PATH without the user's shell additions, so this
+// is the only trustworthy source. The Windows search deliberately does not
+// run `where`: npm's extensionless shim is a POSIX script, `where` lists it
+// before its .cmd counterpart, and the console code page can mangle paths.
 //
 // An empty path with a nil error means every shell ran and none found the
 // command. A non-nil error means no shell could be executed at all.
 func resolveCommandPath(ctx context.Context, o *Options, bin string, timeout time.Duration) (path string, shell string, res Result, err error) {
 	if runtime.GOOS == "windows" {
-		which, err := o.Runner.Run(ctx, "cmd", []string{"/c", "where", bin}, timeout)
-		if err != nil {
-			return "", "", which, err
-		}
-		if which.TimedOut || which.ExitCode != 0 {
-			return "", "", which, nil
-		}
-		return firstPathLine(stripControlSequences(which.Stdout)), "", which, nil
+		// Do not parse `where` output: npm's extensionless `codex` shim is a
+		// POSIX script, `where` lists it before `codex.cmd`, and the console
+		// code page mangles non-ASCII user paths. Searching PATH here picks
+		// the runnable Windows entry and keeps Unicode intact.
+		return findWindowsExecutable(bin, os.Getenv("PATH"), os.Getenv("PATHEXT")), "", Result{}, nil
 	}
 	var last Result
 	var lastErr error
@@ -148,11 +148,82 @@ func lastPathLine(stdout string) string {
 	return ""
 }
 
-func firstPathLine(stdout string) string {
-	for _, line := range strings.Split(stdout, "\n") {
-		line = strings.TrimSpace(line)
-		if looksLikePath(line) {
-			return line
+// windowsExecutableExtensions are the Windows program extensions the App can
+// start directly or through cmd.exe.
+var windowsExecutableExtensions = []string{".exe", ".cmd", ".bat", ".com"}
+
+// findWindowsExecutable searches PATH for a program Windows can start. PATH
+// order wins, as in CreateProcess; inside one directory a Windows entry
+// (.exe/.cmd/.bat/.com) wins over an extensionless one. npm ships both:
+// `codex` is a POSIX shell script for Git Bash and `codex.cmd` is the Windows
+// shim. `where` lists the script first, and exec cannot start it.
+//
+// PATHEXT is honoured after the common entries. The bare name is the last
+// resort, since a native binary without an extension is rare.
+func findWindowsExecutable(bin, pathEnv, pathExt string) string {
+	bin = strings.TrimSpace(bin)
+	if bin == "" {
+		return ""
+	}
+	if strings.ContainsAny(bin, `\/`) || filepath.VolumeName(bin) != "" {
+		if info, err := os.Stat(bin); err == nil && !info.IsDir() {
+			return bin
+		}
+		return ""
+	}
+	var names []string
+	explicitExt := filepath.Ext(bin) != ""
+	if explicitExt {
+		names = []string{bin}
+	} else {
+		seen := map[string]bool{}
+		add := func(ext string) {
+			ext = strings.ToLower(strings.TrimSpace(ext))
+			if ext == "" {
+				return
+			}
+			if !strings.HasPrefix(ext, ".") {
+				ext = "." + ext
+			}
+			if seen[ext] {
+				return
+			}
+			seen[ext] = true
+			names = append(names, bin+ext)
+		}
+		for _, ext := range windowsExecutableExtensions {
+			add(ext)
+		}
+		for _, ext := range strings.Split(pathExt, ";") {
+			add(ext)
+		}
+	}
+	dirs := strings.Split(pathEnv, ";")
+	for _, dir := range dirs {
+		dir = strings.TrimSpace(strings.Trim(dir, `"`))
+		if dir == "" {
+			continue
+		}
+		for _, name := range names {
+			path := filepath.Join(dir, name)
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				return path
+			}
+		}
+	}
+	if explicitExt {
+		return ""
+	}
+	// Only after every directory failed to provide a Windows entry, accept a
+	// bare name. For npm that would be the POSIX script, not a runnable shim.
+	for _, dir := range dirs {
+		dir = strings.TrimSpace(strings.Trim(dir, `"`))
+		if dir == "" {
+			continue
+		}
+		path := filepath.Join(dir, bin)
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
 		}
 	}
 	return ""

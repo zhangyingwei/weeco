@@ -58,6 +58,11 @@ The real-data screenshots are `screenshots/real-*.png`.
   没有 picker 时回退到 `claude -p "/model"` 的别名，并明确警告它可能与
   TUI 选择器不同。A failed CLI shows its reason and a reload action, never
   a built-in list.
+- On Windows, an Agent command is resolved by searching `PATH` in Go, never
+  by parsing `where`. npm writes an extensionless POSIX script next to
+  `codex.cmd`/`claude.cmd`, and `where` lists the script first;
+  `.exe`/`.cmd`/`.bat`/`.com` win over the bare name. This also keeps
+  non-ASCII profile paths intact.
 - A materialised copy is not a link: it shows as 「副本（非链接）」and stays
   unchecked. Turning the Agent's switch on backs the existing content up with
   `LinkOptions{Backup:true}` and replaces it with the canonical link.
@@ -99,7 +104,10 @@ macOS Settings, on every platform:
   keep semantic red, amber, green and blue, always with words and shapes as
   well. The App's own logo stays black and white.
 - Bundled type on every platform: Inter for English and numbers, Noto Sans
-  SC for Chinese, JetBrains Mono for paths and commands.
+  SC for Chinese; Windows makes Noto Sans SC the primary face because
+  DirectWrite's CJK fallback does not resolve the bundled family, while
+  macOS and Linux use the Inter → Noto Sans SC cascade. JetBrains Mono for
+  paths and commands.
 - Member edits are a draft: the sidebar marks 未保存, ⌘S saves, and closing
   the window or quitting asks before discarding. Agent switches apply
   immediately; only member configuration has a draft.
@@ -124,8 +132,10 @@ overwrite.
   「未配置更新源」instead of pretending to be up to date. Signing keys and
   a published `desktop-v` release are required before updates work.
 - All UI text uses bundled fonts: Inter for English and numbers, Noto Sans
-  SC for Chinese through a family cascade, and JetBrains Mono for paths and
-  commands. The App stops at startup if a bundled face is missing; it never
+  SC for Chinese, and JetBrains Mono for paths and commands. Windows uses
+  Noto Sans SC as the primary face (DirectWrite's CJK fallback does not
+  resolve the bundled family); macOS and Linux use the Inter → Noto Sans SC
+  cascade. The App stops at startup if a bundled face is missing; it never
   falls back to a system font.
 - Windows and Linux were not launched here; only macOS was built and run.
 - Turning an Agent's switch on resolves a conflicting skill link by backing
