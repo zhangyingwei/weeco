@@ -1,9 +1,10 @@
 // Package config loads the small user-facing model configuration.
 //
-// Two things are configurable: the model candidates for each level and the
-// single artist candidate. Defaults, retry policy, guard files and the other
-// role presets stay in code so a mistyped user file cannot silently change
-// runtime behavior.
+// The model candidates for each level, the single artist candidate and the
+// workflow policy are configurable. The team protocol, retry policy, guard
+// files and role presets stay in code so a mistyped user file cannot silently
+// change runtime behavior; workflow values only supply defaults and gates the
+// Skill reads.
 package config
 
 import (
@@ -34,6 +35,47 @@ var defaultEffort = map[string]string{
 
 var validAgents = map[string]bool{"claude": true, "codex": true, "pi": true, "omp": true}
 
+// Workflow is the policy the Skill follows. It does not change the team
+// protocol: it supplies defaults for decisions that otherwise need a question
+// (execution ceiling, prototype, workspace) and gates the lead's judgment
+// (independent check, stop conditions, team size).
+type Workflow struct {
+	ExecutionCeiling string   `json:"execution_ceiling"`
+	Prototype        string   `json:"prototype"`
+	Workspace        string   `json:"workspace"`
+	IndependentCheck string   `json:"independent_check"`
+	DefaultLevel     string   `json:"default_level"`
+	MaxMembers       int      `json:"max_members"`
+	Language         string   `json:"language"`
+	StopBefore       []string `json:"stop_before"`
+	WaitTimeoutS     int      `json:"wait_timeout_s"`
+	ReadyTimeoutMS   int      `json:"ready_timeout_ms"`
+}
+
+// DefaultWorkflow keeps the Skill's previous behavior when no workflow block
+// is configured.
+func DefaultWorkflow() Workflow {
+	return Workflow{
+		ExecutionCeiling: "ask",
+		Prototype:        "ask",
+		Workspace:        "ask",
+		IndependentCheck: "risky",
+		DefaultLevel:     DefaultLevel,
+		MaxMembers:       0,
+		Language:         "zh-CN",
+		StopBefore:       []string{},
+		WaitTimeoutS:     120,
+		ReadyTimeoutMS:   60000,
+	}
+}
+
+var (
+	validExecutionCeilings = map[string]bool{"ask": true, "P0": true, "P1": true, "P2": true, "all": true}
+	validPrototypes        = map[string]bool{"ask": true, "always": true, "never": true}
+	validWorkspaces        = map[string]bool{"ask": true, "worktree": true, "current": true}
+	validIndependentChecks = map[string]bool{"risky": true, "always": true, "never": true}
+)
+
 // effortPattern accepts the shape of a CLI reasoning level. The set is not
 // closed: different Agent CLIs expose different levels, and a newer CLI may add
 // one. The members page validates against the live per-model catalog; this
@@ -49,14 +91,18 @@ type Candidate struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-// Config is the resolved set of level candidates and the artist candidate.
+// Config is the resolved set of level candidates, the artist candidate and the
+// workflow policy.
 type Config struct {
 	Levels map[string][]Candidate
 	// Artist is the one skill member, chosen by work type rather than level.
 	// It is a single candidate, not a fallback chain.
-	Artist  Candidate
-	Sources []string
-	Legacy  []string
+	Artist Candidate
+	// Workflow is nil only for a zero Config; use WorkflowPolicy for the
+	// resolved values. Load always fills it.
+	Workflow *Workflow
+	Sources  []string
+	Legacy   []string
 	// IgnoredProjectConfig lists project configuration files that exist but
 	// are not read. v1 reads the global configuration only; the list exists so
 	// callers can warn once and offer `weeco config migrate`.
@@ -69,9 +115,14 @@ type fileConfig struct {
 	// Codex artist, so an existing file keeps working unchanged.
 	Artist *Candidate `json:"artist,omitempty"`
 
-	// Fields written by v0.11 and earlier. They are accepted so an existing
-	// ~/.weeco/config.json does not block startup, but they are ignored: the
-	// current runtime uses its own defaults for these settings.
+	// Workflow configures the Skill's policy. Missing fields use the built-in
+	// defaults, so a partial block is valid.
+	Workflow *Workflow `json:"workflow,omitempty"`
+
+	// Fields written by v0.11 and earlier. ready_timeout_ms and wait_timeout_s
+	// are still honored as fallbacks when the workflow block omits them; the
+	// others are accepted but ignored so an existing file does not block
+	// startup.
 	WorktreeRoot           any    `json:"worktree_root,omitempty"`
 	AgentKind              string `json:"agent_kind,omitempty"`
 	ReadyTimeoutMS         int    `json:"ready_timeout_ms,omitempty"`
@@ -88,6 +139,8 @@ func Builtin() *Config {
 		c.Levels[level] = []Candidate{{Agent: "claude", Model: "", Effort: "none"}}
 	}
 	c.Artist = Candidate{Agent: "codex", Model: "", Effort: "none"}
+	workflow := DefaultWorkflow()
+	c.Workflow = &workflow
 	return c
 }
 
@@ -138,6 +191,8 @@ func LoadFiles(globalPath, projectPath string) (*Config, error) {
 			if fc.Artist != nil {
 				cfg.Artist = *fc.Artist
 			}
+			workflow := workflowFromFile(fc)
+			cfg.Workflow = &workflow
 			cfg.Sources = append(cfg.Sources, globalPath)
 		}
 	}
@@ -154,12 +209,25 @@ func LoadFiles(globalPath, projectPath string) (*Config, error) {
 // SaveGlobal validates cfg and writes it atomically to GlobalPath. An existing
 // file is copied to config.json.bak first; a failed write leaves it intact.
 func SaveGlobal(cfg *Config) error {
+	path := GlobalPath()
+	workflow := cfg.Workflow
+	if workflow == nil {
+		// The desktop App edits levels and artist only. Preserve the workflow
+		// block (and migrate legacy timeout fields) instead of dropping it.
+		existing, err := readFile(path)
+		if err != nil {
+			return err
+		}
+		if existing != nil && fileHasWorkflow(existing) {
+			resolved := workflowFromFile(existing)
+			workflow = &resolved
+		}
+	}
 	artist := cfg.Artist
-	fc := &fileConfig{Levels: make(map[string][]Candidate, len(cfg.Levels)), Artist: &artist}
+	fc := &fileConfig{Levels: make(map[string][]Candidate, len(cfg.Levels)), Artist: &artist, Workflow: workflow}
 	for level, candidates := range cfg.Levels {
 		fc.Levels[level] = candidates
 	}
-	path := GlobalPath()
 	if err := validateFile(path, fc); err != nil {
 		return err
 	}
@@ -289,6 +357,51 @@ func validateFile(path string, fc *fileConfig) error {
 		}
 		fc.Artist = &artist
 	}
+	if fc.Workflow != nil {
+		workflow := normalizeWorkflow(*fc.Workflow)
+		if workflow.ExecutionCeiling != "" && !validExecutionCeilings[workflow.ExecutionCeiling] {
+			return fmt.Errorf("%s: workflow.execution_ceiling must be ask, P0, P1, P2 or all", path)
+		}
+		if workflow.Prototype != "" && !validPrototypes[workflow.Prototype] {
+			return fmt.Errorf("%s: workflow.prototype must be ask, always or never", path)
+		}
+		if workflow.Workspace != "" && !validWorkspaces[workflow.Workspace] {
+			return fmt.Errorf("%s: workflow.workspace must be ask, worktree or current", path)
+		}
+		if workflow.IndependentCheck != "" && !validIndependentChecks[workflow.IndependentCheck] {
+			return fmt.Errorf("%s: workflow.independent_check must be risky, always or never", path)
+		}
+		if workflow.DefaultLevel != "" && !validLevel(workflow.DefaultLevel) {
+			return fmt.Errorf("%s: workflow.default_level must be %s", path, strings.Join(LevelNames, ", "))
+		}
+		if workflow.MaxMembers < 0 || workflow.MaxMembers > 64 {
+			return fmt.Errorf("%s: workflow.max_members must be between 0 and 64", path)
+		}
+		if workflow.WaitTimeoutS < 0 || workflow.WaitTimeoutS > 3600 {
+			return fmt.Errorf("%s: workflow.wait_timeout_s must be between 0 and 3600", path)
+		}
+		if workflow.ReadyTimeoutMS != 0 && (workflow.ReadyTimeoutMS < 1000 || workflow.ReadyTimeoutMS > 600000) {
+			return fmt.Errorf("%s: workflow.ready_timeout_ms must be 0 or between 1000 and 600000", path)
+		}
+		if len(workflow.Language) > 32 || strings.ContainsAny(workflow.Language, "\r\n") {
+			return fmt.Errorf("%s: workflow.language must be one line of at most 32 characters", path)
+		}
+		if len(workflow.StopBefore) > 20 {
+			return fmt.Errorf("%s: workflow.stop_before accepts at most 20 items", path)
+		}
+		for _, item := range workflow.StopBefore {
+			if len(item) > 200 {
+				return fmt.Errorf("%s: workflow.stop_before items must be at most 200 characters", path)
+			}
+		}
+		fc.Workflow = &workflow
+	}
+	if fc.ReadyTimeoutMS != 0 && (fc.ReadyTimeoutMS < 1000 || fc.ReadyTimeoutMS > 600000) {
+		return fmt.Errorf("%s: ready_timeout_ms must be 0 or between 1000 and 600000", path)
+	}
+	if fc.WaitTimeoutS < 0 || fc.WaitTimeoutS > 3600 {
+		return fmt.Errorf("%s: wait_timeout_s must be between 0 and 3600", path)
+	}
 	return nil
 }
 
@@ -306,6 +419,128 @@ func applyDefaults(level string, candidates []Candidate) []Candidate {
 	return out
 }
 
+// fileHasWorkflow reports whether the file carries policy data worth
+// preserving. A file with none keeps its minimal shape; defaults apply at load
+// time.
+func fileHasWorkflow(fc *fileConfig) bool {
+	return fc.Workflow != nil || fc.ReadyTimeoutMS != 0 || fc.WaitTimeoutS != 0
+}
+
+// workflowFromFile resolves the built-in defaults, the workflow block and the
+// v0.11 timeout fields into one policy. Call after validateFile.
+func workflowFromFile(fc *fileConfig) Workflow {
+	wf := DefaultWorkflow()
+	if fc.Workflow != nil {
+		wf = mergeWorkflow(wf, *fc.Workflow)
+	}
+	if fc.ReadyTimeoutMS > 0 && (fc.Workflow == nil || fc.Workflow.ReadyTimeoutMS == 0) {
+		wf.ReadyTimeoutMS = fc.ReadyTimeoutMS
+	}
+	if fc.WaitTimeoutS > 0 && (fc.Workflow == nil || fc.Workflow.WaitTimeoutS == 0) {
+		wf.WaitTimeoutS = fc.WaitTimeoutS
+	}
+	return wf
+}
+
+func mergeWorkflow(base, override Workflow) Workflow {
+	if override.ExecutionCeiling != "" {
+		base.ExecutionCeiling = override.ExecutionCeiling
+	}
+	if override.Prototype != "" {
+		base.Prototype = override.Prototype
+	}
+	if override.Workspace != "" {
+		base.Workspace = override.Workspace
+	}
+	if override.IndependentCheck != "" {
+		base.IndependentCheck = override.IndependentCheck
+	}
+	if override.DefaultLevel != "" {
+		base.DefaultLevel = override.DefaultLevel
+	}
+	if override.MaxMembers != 0 {
+		base.MaxMembers = override.MaxMembers
+	}
+	if override.Language != "" {
+		base.Language = override.Language
+	}
+	if override.StopBefore != nil {
+		base.StopBefore = append([]string{}, override.StopBefore...)
+	}
+	if override.WaitTimeoutS != 0 {
+		base.WaitTimeoutS = override.WaitTimeoutS
+	}
+	if override.ReadyTimeoutMS != 0 {
+		base.ReadyTimeoutMS = override.ReadyTimeoutMS
+	}
+	return base
+}
+
+func normalizeWorkflow(w Workflow) Workflow {
+	w.ExecutionCeiling = normalizeCeiling(w.ExecutionCeiling)
+	w.Prototype = strings.ToLower(strings.TrimSpace(w.Prototype))
+	w.Workspace = strings.ToLower(strings.TrimSpace(w.Workspace))
+	w.IndependentCheck = strings.ToLower(strings.TrimSpace(w.IndependentCheck))
+	w.DefaultLevel = strings.ToLower(strings.TrimSpace(w.DefaultLevel))
+	w.Language = strings.TrimSpace(w.Language)
+	w.StopBefore = normalizeStopBefore(w.StopBefore)
+	return w
+}
+
+func normalizeCeiling(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "p0":
+		return "P0"
+	case "p1":
+		return "P1"
+	case "p2":
+		return "P2"
+	case "ask":
+		return "ask"
+	case "all":
+		return "all"
+	default:
+		return strings.TrimSpace(value)
+	}
+}
+
+func normalizeStopBefore(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.Join(strings.Fields(value), " ")
+		if value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+// WorkflowPolicy returns the resolved workflow, or the built-in defaults for a
+// zero Config.
+func (c *Config) WorkflowPolicy() Workflow {
+	if c != nil && c.Workflow != nil {
+		wf := *c.Workflow
+		wf.StopBefore = append([]string{}, c.Workflow.StopBefore...)
+		return wf
+	}
+	return DefaultWorkflow()
+}
+
+// Describe is the human-readable policy printed by `weeco policy show`.
+func (w Workflow) Describe() string {
+	stop := "none"
+	if len(w.StopBefore) > 0 {
+		stop = strings.Join(w.StopBefore, "; ")
+	}
+	maxMembers := "unlimited"
+	if w.MaxMembers > 0 {
+		maxMembers = fmt.Sprintf("%d", w.MaxMembers)
+	}
+	return fmt.Sprintf("execution_ceiling: %s\nprototype: %s\nworkspace: %s\nindependent_check: %s\ndefault_level: %s\nmax_members: %s\nlanguage: %s\nwait_timeout_s: %d\nready_timeout_ms: %d\nstop_before: %s\n",
+		w.ExecutionCeiling, w.Prototype, w.Workspace, w.IndependentCheck,
+		w.DefaultLevel, maxMembers, w.Language, w.WaitTimeoutS, w.ReadyTimeoutMS, stop)
+}
+
 func legacyFields(fc *fileConfig) []string {
 	var fields []string
 	if fc.WorktreeRoot != nil {
@@ -313,12 +548,6 @@ func legacyFields(fc *fileConfig) []string {
 	}
 	if fc.AgentKind != "" {
 		fields = append(fields, "agent_kind")
-	}
-	if fc.ReadyTimeoutMS != 0 {
-		fields = append(fields, "ready_timeout_ms")
-	}
-	if fc.WaitTimeoutS != 0 {
-		fields = append(fields, "wait_timeout_s")
 	}
 	if fc.TeamLeadPermissionMode != "" {
 		fields = append(fields, "team_lead_permission_mode")
@@ -343,7 +572,10 @@ func ValidLevel(level string) bool { return validLevel(level) }
 // model when an explicit filter has no match.
 func (c *Config) Resolve(level, agent, model string) ([]Candidate, error) {
 	if level == "" {
-		level = DefaultLevel
+		level = c.WorkflowPolicy().DefaultLevel
+		if level == "" {
+			level = DefaultLevel
+		}
 	}
 	candidates, ok := c.Levels[level]
 	if !ok || len(candidates) == 0 {
@@ -403,6 +635,9 @@ func (c *Config) Describe() string {
 	if len(c.Legacy) > 0 {
 		fmt.Fprintf(&b, "legacy: ignored fields: %s\n", strings.Join(c.Legacy, ", "))
 	}
+	wf := c.WorkflowPolicy()
+	fmt.Fprintf(&b, "workflow: execution_ceiling=%s prototype=%s workspace=%s independent_check=%s default_level=%s max_members=%d language=%s\n",
+		wf.ExecutionCeiling, wf.Prototype, wf.Workspace, wf.IndependentCheck, wf.DefaultLevel, wf.MaxMembers, wf.Language)
 	for _, level := range LevelNames {
 		fmt.Fprintf(&b, "%-7s %s\n", level+":", FormatCandidates(c.Levels[level]))
 	}
@@ -414,7 +649,8 @@ func (c *Config) Describe() string {
 // levels map means "use the built-in defaults".
 func Template() []byte {
 	artist := Candidate{Agent: "codex", Effort: "none"}
-	data, _ := json.MarshalIndent(fileConfig{Levels: map[string][]Candidate{}, Artist: &artist}, "", "  ")
+	workflow := DefaultWorkflow()
+	data, _ := json.MarshalIndent(fileConfig{Levels: map[string][]Candidate{}, Artist: &artist, Workflow: &workflow}, "", "  ")
 	return append(data, '\n')
 }
 
@@ -429,5 +665,17 @@ const Example = `{
     "junior": [ { "model": "<模型名>", "effort": "low" } ],
     "temp":   [ { "agent": "omp", "model": "<模型名>" } ]
   },
-  "artist": { "agent": "codex", "model": "<模型名>", "effort": "none" }
+  "artist": { "agent": "codex", "model": "<模型名>", "effort": "none" },
+  "workflow": {
+    "execution_ceiling": "ask",
+    "prototype": "ask",
+    "workspace": "ask",
+    "independent_check": "risky",
+    "default_level": "mid",
+    "max_members": 0,
+    "language": "zh-CN",
+    "stop_before": [],
+    "wait_timeout_s": 120,
+    "ready_timeout_ms": 60000
+  }
 }`

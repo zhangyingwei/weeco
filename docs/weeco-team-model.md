@@ -186,11 +186,11 @@ worktree 必须在第一个 `weeco start` 之前创建，通过 `--dir` 和 `--t
 
 ### 计划分级与执行上限
 
-文档或计划里有 P0、P1、P2 等优先级章节时，负责人开工前问一次“执行到 P 几”并等待回答，再按该级别执行。用户明确说了级别就不再问；“全部执行”“执行完”有歧义，仍要问清；“你定”时默认做到最后一个级别。确认结果写入任务文件的执行上限和验收标准，确认的级别没有全部完成不算交付完成。
+文档或计划里有 P0、P1、P2 等优先级章节时，先读 `workflow.execution_ceiling`：`ask`（默认）时负责人开工前问一次“执行到 P 几”并等待回答；`P0`/`P1`/`P2`/`all` 时直接执行到该级别，不再询问。用户明确说了级别就不再问；“全部执行”“执行完”有歧义，仍要问清；“你定”时默认做到最后一个级别。确认结果写入任务文件的执行上限和验收标准，确认的级别没有全部完成不算交付完成。
 
 ### UI 原型
 
-涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，负责人先确认是否需要原型；这是默认直接开工的例外。
+涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，先读 `workflow.prototype`：`ask`（默认）时负责人先确认是否需要原型；`always` 直接做原型；`never` 跳过专门原型但仍写 UI 验收标准。
 
 - 需要：原型作为独立交付物，放 `docs/prototypes/<feature>/`；只写静态原型、关键状态、交互和 `notes.md`，不写生产 UI、不接真实后端。复杂流程用 `senior`，简单组件可用 `mid`。负责人检查、用户确认后，用 `accept` 记录；UI 实现任务引用原型路径。
 - 不需要：记录用户决定，任务写清布局、状态、交互、窄屏和深色模式等 UI 验收标准。
@@ -225,7 +225,7 @@ UI 范围：
 ```bash
 weeco start --name coder --role "实现后端" --level mid --task /abs/backend-task.md
 weeco status
-weeco status checker --wait --timeout 60
+weeco status checker --wait
 weeco send coder --file /abs/follow-up.md
 weeco close coder
 weeco close
@@ -239,7 +239,7 @@ weeco close
 ### 成员执行
 
 - 只改负责范围内的文件或资源，保留他人的改动。
-- 按任务写明的执行上限交付，不自行把 P0 或其他最低级别当作终点；任务未写明上限而计划有分档时，先向负责人确认。
+- 按任务文件写明的执行上限交付；任务未写明时按注入的“本次策略”；两者都没有时再向负责人确认，不自行把 P0 或其他最低级别当作终点。
 - 任务只要求方案、计划或草稿时，以该交付物为终点，不执行其中的真实操作。
 - 修改问题前说明原因和修法。
 - 只有会改变行动的缺口才向负责人提问。
@@ -336,14 +336,14 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 ### 位置与优先级
 
 ```text
-内置默认 < ~/.weeco/config.json < <项目>/.weeco/config.json < 命令行参数
+内置默认 < ~/.weeco/config.json < 命令行参数（v1 不读取项目 .weeco/config.json）
 ```
 
-没有配置文件时使用内置默认值，行为与当前版本一致（Claude 成员、不额外指定模型）。
+没有配置文件时使用内置默认值，行为与当前版本一致（Claude 候选、Codex 画师、不额外指定模型、原型/执行上限询问）。
 
 ### 用户可配的内容
 
-每个等级有一组模型候选；画师有单候选 `artist`。其余字段一律由内置默认值决定，`config check` 会显示最终生效结果。
+每个等级有一组模型候选；画师有单候选 `artist`；`workflow` 块配置执行上限、原型、工作区、独立检查、默认等级、团队人数、语言、停止条件和超时。未写的字段由内置默认值决定，`weeco policy show` 显示最终生效策略。
 
 ```json
 {
@@ -386,6 +386,7 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 ```bash
 weeco config init
 weeco config check
+weeco policy show
 weeco start --name checker --role "独立核验" --level senior --task /abs/check.md
 weeco start --name coder --role "实现后端" --level mid --model <中级模型名> --task /abs/backend.md
 weeco start --name illustrator --role artist --task /abs/poster-brief.md

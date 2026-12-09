@@ -4,11 +4,11 @@
 
 v0.12.2 在 v0.12.1 的 Windows 构建基础上，增加一键安装脚本。当前 Herdr 会话是唯一负责人；成员在团队 workspace 中各自使用一个 tab，负责人保留原 pane。团队结束后关闭 weeco 创建的 workspace；使用 worktree 时只关闭成员 tab，保留 worktree workspace。人数包含负责人，简单任务由负责人加 1 名成员完成，复杂任务根据交付物、依赖和所需能力增加成员。负责人也可以执行具体工作。
 
-成员分为 `senior`、`mid`、`junior`、`temp` 四个等级，默认 `mid`。每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。需要生成图片时使用画师：`--role artist`，固定用 Codex，不单独配置图像模型。
+成员分为 `senior`、`mid`、`junior`、`temp` 四个等级，默认取 `policy.default_level`（内置 `mid`）。每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。需要生成图片时使用画师：`--role artist`；画师读取全局 `artist` 配置（Agent/模型/强度，内置默认 Codex），不单独配置图像模型。执行上限、原型、工作区、独立检查等默认值来自同一文件的 `workflow` 块，用 `weeco policy show [--json]` 查看生效策略。
 
 ## 安装与使用
 
-从源码构建需要 Go 1.24+。运行团队需要可用的 `herdr`、已完成登录且可正常工作的 `claude`，以及 Herdr 中的负责人 pane。使用 `--agent codex`、`--agent pi` 或 `--agent omp` 时，还需要对应 CLI 已安装并登录。
+从源码构建需要 Go 1.24+。运行团队需要可用的 `herdr`、至少一个已安装并登录的 Agent CLI（`claude`/`codex`/`pi`/`omp`），以及 Herdr 中的负责人 pane；启动哪个 Agent 由等级候选或 `--agent` 决定。
 
 从 Release 一键安装二进制和技能：
 
@@ -58,11 +58,11 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 
 ## 如何协作
 
-负责人读取已有材料、明确目标和交付边界，按依赖与能力分工。动手前先用简短要点说明理解的目标、分工、执行顺序、验收方式和关键假设，让用户能尽早发现偏差；说明后直接开始，用户可随时打断。只有用户明确要求先确认、涉及 UI 原型确认，或需要确认执行上限时才暂停等待。只有会改变行动的缺口才问用户；既有授权内继续工作，不在每一轮重复问开工。项目文档、设计、计划和交付物写在项目内或任务约定位置；`/tmp` 只用于临时文件，任务引用的共享材料必须能在项目或 run 目录中保留。
+负责人读取已有材料、明确目标和交付边界，按依赖与能力分工。动手前先用简短要点说明理解的目标、分工、执行顺序、验收方式和关键假设，让用户能尽早发现偏差；说明后直接开始，用户可随时打断。只有用户明确要求先确认、`policy.prototype=ask` 且涉及 UI 原型确认、或 `policy.execution_ceiling=ask` 且需要确认执行上限时才暂停等待。只有会改变行动的缺口才问用户；既有授权内继续工作，不在每一轮重复问开工。项目文档、设计、计划和交付物写在项目内或任务约定位置；`/tmp` 只用于临时文件，任务引用的共享材料必须能在项目或 run 目录中保留。
 
 文档或计划里有 P0/P1/P2 优先级章节时，负责人必须在开工前问一次“执行到 P 几”。“全部执行”“执行完”有歧义，仍要问；用户说“你定”时默认做到最后一个级别。确认结果写入任务文件和验收标准，确认的级别没有全部完成不算交付完成。
 
-涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，负责人必须先确认是否需要原型；这是“说明后直接开始”的例外。需要原型时，先在项目 `docs/prototypes/<feature>/` 产出可查看的静态原型和关键状态，用户确认后再写生产 UI；后端等非 UI 工作可以并行，UI 实现等待原型确认。
+涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，默认（`policy.prototype=ask`）负责人必须先确认是否需要原型；`always` 直接做原型，`never` 跳过专门原型但仍写 UI 验收标准。这是“说明后直接开始”的例外。需要原型时，先在项目 `docs/prototypes/<feature>/` 产出可查看的静态原型和关键状态，用户确认后再写生产 UI；后端等非 UI 工作可以并行，UI 实现等待原型确认。
 
 开工前还要按问题规模选择工作区：小型任务直接在当前 checkout 修改；中大型任务用 Herdr worktree 隔离。worktree 必须在第一个 `weeco start` 之前创建，并通过 `--dir` 和 `--team-pane` 指定；`--dir` 是成员工作目录，`--team-pane` 是 worktree 的 root pane，成员会出现在该 worktree workspace 中，每人一个 tab，负责人仍留在原 pane/workspace。worktree 从 HEAD 创建，不会带上未提交改动，脏工作区要先和用户确认提交、stash 或直接在当前树做。交付前要在 worktree 内检查 `git status`，报告路径、分支、workspace 和未提交文件，由用户决定保留还是删除。删除使用 `herdr worktree remove --workspace <id>`；有未提交内容时不能自动 `--force`。`weeco close` 只关闭成员和 run，不删除 worktree，也不能用 `workspace close` 代替清理。
 
@@ -70,7 +70,7 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 
 成员必须是真实 Herdr Agent/pane，不能用 Agent/Task 工具或会话里的角色扮演代替；成员也不能再创建新的 Herdr 成员。subagent 可用于成员本任务内的局部工作。共享目录中的写入先明确归属，避免相互覆盖。成员提交成果和核验依据后等待，负责人检查实际产物与原始来源，发现问题后让相应成员返工。
 
-成员默认使用 Claude，也可通过 `--agent codex`、`--agent pi` 或 `--agent omp` 启动对应 Agent。Claude 以 `bypassPermissions` 启动并挂 PreToolUse guard；Codex 以 `workspace-write` 沙箱和 `--ask-for-approval never` 启动，写入限定在工作区和 `~/.weeco/runs`（运行状态，用于加锁和上报），并开启 `network_access` 以便成员通过 Herdr socket 上报；PI 以最大权限启动并挂 `tool_call` guard；OMP 以 `--approval-mode yolo` 启动，复用 PI 的 `tool_call` guard 扩展。测试目录之外的破坏性命令会被拦截；Claude/PI/OMP 的 guard 是护栏，脚本混淆仍可能绕过，且只覆盖 Bash 命令，Claude/PI/OMP 的文件写入工具不受其检查；Codex 由原生沙箱限制写入范围。该设置只作用于 weeco 启动的成员，不修改你的当前会话或全局权限配置；负责人必须在任务文件中写明可操作范围和交付边界。
+成员来自当前等级配置的候选；`--level`/`--model` 用于筛选，只传 `--agent codex|pi|omp` 时直接指定该 Agent（兼容旧用法）。Claude 以 `bypassPermissions` 启动并挂 PreToolUse guard；Codex 以 `workspace-write` 沙箱和 `--ask-for-approval never` 启动，写入限定在工作区和 `~/.weeco/runs`（运行状态，用于加锁和上报），并开启 `network_access` 以便成员通过 Herdr socket 上报；PI 以最大权限启动并挂 `tool_call` guard；OMP 以 `--approval-mode yolo` 启动，复用 PI 的 `tool_call` guard 扩展。测试目录之外的破坏性命令会被拦截；Claude/PI/OMP 的 guard 是护栏，脚本混淆仍可能绕过，且只覆盖 Bash 命令，Claude/PI/OMP 的文件写入工具不受其检查；Codex 由原生沙箱限制写入范围。该设置只作用于 weeco 启动的成员，不修改你的当前会话或全局权限配置；负责人必须在任务文件中写明可操作范围和交付边界。
 
 独立检查需要独立读取原始要求和证据、尝试反例；换角色签字不能证明正确。检查深度随错误代价调整。idle、超时和“已完成”文字都不构成验收证据。验收必须给出 `pass` 或 `fail` 结论；`pass` 才允许正常关闭成员。
 
@@ -78,7 +78,7 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 
 | 命令 | 用途 |
 |---|---|
-| `start --name ALIAS --role TEXT --task FILE [--level LEVEL] [--model MODEL] [--agent claude\|codex\|pi] [--dir PATH] [--team-pane PANE] [--replace]` | 启动成员，首名成员自动建立 run；等级默认 `mid`，画师用 `--role artist`，`--dir` 指定 worktree 或其他工作目录，`--team-pane` 指定 worktree 的 root pane，成员在该 worktree workspace 中各自使用一个 tab |
+| `start --name ALIAS --role TEXT --task FILE [--level LEVEL] [--model MODEL] [--agent claude\|codex\|pi\|omp] [--dir PATH] [--team-pane PANE] [--replace]` | 启动成员，首名成员自动建立 run；等级默认取 `policy.default_level`（内置默认 `mid`），画师用 `--role artist`，`--dir` 指定 worktree 或其他工作目录，`--team-pane` 指定 worktree 的 root pane，成员在该 worktree workspace 中各自使用一个 tab |
 | `status [ALIAS] [--wait --timeout SEC] [--json]` | 查询成员与当前工作，按需等待 |
 | `send <ALIAS\|lead> --file FILE` | 给成员开启新 turn，或向负责人通信 |
 | `report --turn N --file FILE [--blocked]` | 成员提交指定轮次的成果或阻塞 |
@@ -87,6 +87,7 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 | `prune [--dry-run]` | 删除已关闭 run 的本地记录；未关闭 run 保留，不触碰 pane 和 worktree |
 | `config init [--force]` / `config check` / `config show [--json]` | 生成、查看全局模型配置；`config init --project` 会明确报错 |
 | `config migrate --project PATH` | 把旧项目 `.weeco/config.json` 的等级复制到全局配置；不删除旧文件 |
+| `policy show [--json]` | 查看解析后的 workflow 策略：执行上限、原型、工作区、独立检查、默认等级、团队人数、语言、停止条件与超时 |
 | `install [--bin-dir PATH] [--force] [--dry-run] [--no-path]` | 安装唯一二进制、技能源、安装元数据和 PATH shim；Windows 默认把默认 shim 目录加入当前用户 Path，`--no-path` 关闭；不写 Agent 技能目录 |
 | `skill status [--agent ID] [--json]` / `skill link --agent ID [--backup] [--json]` / `skill unlink --agent ID [--json]` | 查看、创建或移除四个 Agent 的 weeco 技能链接；冲突目录需 `--backup` |
 | `doctor [--json]` | 汇总 Herdr、Agent、技能链接与全局配置的诊断报告 |
@@ -116,7 +117,7 @@ make build
 
 v0.12.2 的等级、候选失败转移、画师和 `accept` 目前只经过自动回归（fake Herdr），尚未在真实 Herdr 环境验证；画师固定使用 Codex 后能否稳定产出图片，也需要单独做真实冒烟。
 
-真实测试暴露并修复了两个审批相关问题：成员上报曾被 auto 分类器判为缺少授权；成员 pane 停在模态提示时 herdr 仍报告 prompt 成功。现在 Claude 成员以 `bypassPermissions` 启动并挂 PreToolUse guard，Codex 使用 `workspace-write` 沙箱，PI 使用 `tool_call` guard；`send` 会等待成员真正进入 `working`。Claude/PI 的 guard 是护栏，不是沙箱，脚本混淆或解释器内删除仍可能绕过；Codex 的沙箱限制写入范围。成员权限与栅栏边界必须在任务中写清；小样本也不能证明任意领域任务都可靠。
+真实测试暴露并修复了两个审批相关问题：成员上报曾被 auto 分类器判为缺少授权；成员 pane 停在模态提示时 herdr 仍报告 prompt 成功。现在 Claude 成员以 `bypassPermissions` 启动并挂 PreToolUse guard，Codex 使用 `workspace-write` 沙箱，PI/OMP 使用 `tool_call` guard；`send` 会等待成员真正进入 `working`。Claude/PI/OMP 的 guard 是护栏，不是沙箱，脚本混淆或解释器内删除仍可能绕过；Codex 的沙箱限制写入范围。成员权限与栅栏边界必须在任务中写清；小样本也不能证明任意领域任务都可靠。
 
 另外做了针对三种 agent 的定向真实验证：Claude 进程在 `bypassPermissions` 和生成的 settings 下，PreToolUse guard 拦截了工作目录外删除并放行目录内删除；PI 与 Codex 都能作为真实 Herdr 成员启动并通过 `weeco report` 上报，PI 的 `tool_call` guard 拦截目录外删除，Codex 的 workspace-write 沙箱拒绝工作区外写入。这验证的是启动、栅栏与上报链路，不等于完整的多人协作端到端结论。
 

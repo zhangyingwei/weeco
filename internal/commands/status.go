@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"weeco/internal/config"
 	"weeco/internal/herdr"
 	"weeco/internal/store"
 )
@@ -39,6 +40,11 @@ func cmdStatus(args []string) int {
 		return 0
 	}
 	timeout := 120.0
+	if cfg, err := config.LoadGlobal(); err == nil {
+		if wf := cfg.WorkflowPolicy(); wf.WaitTimeoutS > 0 {
+			timeout = float64(wf.WaitTimeoutS)
+		}
+	}
 	if text := fs.value("timeout"); text != "" {
 		timeout, err = strconv.ParseFloat(text, 64)
 		if err != nil || math.IsNaN(timeout) || math.IsInf(timeout, 0) || timeout <= 0 || timeout > 3600 {

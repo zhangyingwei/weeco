@@ -65,6 +65,7 @@ weeco/                         # 根模块，保持 go 1.24
 - 新增 `SaveGlobal(*Config) error`：原子写、先备份、校验后写。
 - 新增 `MigrateProject(projectPath string) error`：读取项目配置并覆盖全局对应 levels；不删除项目文件。
 - 保持现有 `levels` schema；新增顶层 `artist`：技能成员画师的单候选（`agent`/`model`/`effort`），缺省为 `codex` + CLI 默认模型 + `none`。App、`config check/show` 与 `start --role artist` 都读取它，没有未接线字段。
+- 新增顶层 `workflow`：执行上限、原型、工作区、独立检查、默认等级、团队人数、语言、停止条件与超时。`weeco policy show [--json]` 输出解析后的生效值和来源；`start` 把成员相关子集写入 member prompt，并用 `ready_timeout_ms` 作为 Agent 启动超时；`status --wait` 用 `wait_timeout_s` 作为默认超时。App 当前编辑 levels/artist，不改 workflow，但保存时必须保留已有 `workflow` 块；`ready_timeout_ms`/`wait_timeout_s` 旧顶层字段作为兼容回退读取。
 
 ### 4.2 `internal/desktop`
 

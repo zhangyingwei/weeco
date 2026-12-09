@@ -212,9 +212,10 @@ func TestStartWarnsIgnoredProjectOnce(t *testing.T) {
 
 	var candidates []config.Candidate
 	var level string
+	var workflow config.Workflow
 	code, _, stderr := captureOutput(t, func() int {
 		var err error
-		candidates, level, err = resolveStartCandidates(&store.Run{Dir: dir}, false, "", "mid", "", "")
+		candidates, level, workflow, err = resolveStartCandidates(&store.Run{Dir: dir}, false, "", "mid", "", "")
 		if err != nil {
 			return 1
 		}
@@ -225,6 +226,9 @@ func TestStartWarnsIgnoredProjectOnce(t *testing.T) {
 	}
 	if level != "mid" || len(candidates) != 1 || candidates[0].Model != "" {
 		t.Fatalf("candidates = %+v level=%s", candidates, level)
+	}
+	if workflow.ExecutionCeiling != "ask" || workflow.DefaultLevel != "mid" {
+		t.Fatalf("workflow = %+v", workflow)
 	}
 	if strings.Count(stderr, "warning: ignoring") != 1 {
 		t.Fatalf("warning count: %q", stderr)

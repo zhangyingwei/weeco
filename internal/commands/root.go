@@ -21,6 +21,7 @@ commands:
   close    close this run's member panes
   prune    delete local records of closed runs
   config   write, show or migrate the global model configuration
+  policy   print the resolved workflow policy
   doctor   report the Herdr, Agent, skill and config environment
   agents   report installed Agents and weeco skill links
   skill    inspect or repair Agent skill links
@@ -59,6 +60,8 @@ func Run(args []string) int {
 		return cmdPrune(args[1:])
 	case "config":
 		return cmdConfig(args[1:])
+	case "policy":
+		return cmdPolicy(args[1:])
 	case "doctor":
 		return cmdDoctor(args[1:])
 	case "agents":

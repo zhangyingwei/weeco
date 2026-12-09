@@ -58,6 +58,12 @@ The real-data screenshots are `screenshots/real-*.png`.
   没有 picker 时回退到 `claude -p "/model"` 的别名，并明确警告它可能与
   TUI 选择器不同。A failed CLI shows its reason and a reload action, never
   a built-in list.
+- Workflow policy lives in the same global config (`workflow`):
+  execution ceiling, prototype, workspace, independent check, default level,
+  team size, language, stop conditions and timeouts. `weeco policy show
+  [--json]` resolves the effective values; `weeco start` injects the
+  member-relevant subset into the member prompt. The App edits levels and
+  artist only, but its saves preserve the existing `workflow` block.
 - On Windows, an Agent command is resolved by searching `PATH` in Go, never
   by parsing `where`. npm writes an extensionless POSIX script next to
   `codex.cmd`/`claude.cmd`, and `where` lists the script first;

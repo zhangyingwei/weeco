@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -335,6 +336,42 @@ func TestRealConfigRoundTrip(t *testing.T) {
 	}
 	if err := store.Save(Config{Levels: map[string][]Candidate{"mid": {}}}); err == nil {
 		t.Errorf("empty level saved")
+	}
+}
+
+func TestRealConfigSavePreservesWorkflow(t *testing.T) {
+	isolateHome(t)
+	path := filepath.Join(os.Getenv("WEECO_HOME"), "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"workflow":{"prototype":"never","stop_before":["生产发布"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := realConfig{}
+	cfg := store.Defaults()
+	cfg.Levels["mid"] = []Candidate{{Agent: "codex", Model: "gpt-6", Effort: "high"}}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Workflow *struct {
+			Prototype  string   `json:"prototype"`
+			StopBefore []string `json:"stop_before"`
+		} `json:"workflow"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Workflow == nil || parsed.Workflow.Prototype != "never" ||
+		strings.Join(parsed.Workflow.StopBefore, ",") != "生产发布" {
+		t.Fatalf("workflow not preserved: %+v", parsed.Workflow)
 	}
 }
 

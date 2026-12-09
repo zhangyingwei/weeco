@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -211,7 +212,7 @@ func TestResolveFilters(t *testing.T) {
 	}
 }
 
-func TestLegacyGlobalFieldsAreAcceptedAndIgnored(t *testing.T) {
+func TestLegacyGlobalFieldsAreAccepted(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 	writeConfig(t, path, `{
@@ -225,14 +226,134 @@ func TestLegacyGlobalFieldsAreAcceptedAndIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Legacy) != 4 {
+	if len(cfg.Legacy) != 2 {
 		t.Fatalf("legacy fields = %v", cfg.Legacy)
 	}
 	if got := cfg.Levels["mid"]; len(got) != 1 || got[0].Model != "" {
 		t.Fatalf("mid default = %+v", got)
 	}
+	wf := cfg.WorkflowPolicy()
+	if wf.ReadyTimeoutMS != 60000 || wf.WaitTimeoutS != 1800 {
+		t.Fatalf("legacy timeouts were not mapped into workflow: %+v", wf)
+	}
 	if !strings.Contains(cfg.Describe(), "legacy: ignored fields") {
 		t.Fatalf("describe missing legacy warning: %s", cfg.Describe())
+	}
+}
+
+func TestWorkflowDefaultsAndPartialOverride(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{
+		"workflow": {
+			"execution_ceiling": "p1",
+			"prototype": "never",
+			"stop_before": ["数据库迁移", "  生产发布  "]
+		}
+	}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := cfg.WorkflowPolicy()
+	if wf.ExecutionCeiling != "P1" || wf.Prototype != "never" || wf.Workspace != "ask" ||
+		wf.IndependentCheck != "risky" || wf.DefaultLevel != "mid" || wf.MaxMembers != 0 ||
+		wf.Language != "zh-CN" || wf.WaitTimeoutS != 120 || wf.ReadyTimeoutMS != 60000 {
+		t.Fatalf("workflow = %+v", wf)
+	}
+	if strings.Join(wf.StopBefore, ",") != "数据库迁移,生产发布" {
+		t.Fatalf("stop_before = %q", wf.StopBefore)
+	}
+}
+
+func TestWorkflowRejectsInvalidValues(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"ceiling", `{"workflow":{"execution_ceiling":"P3"}}`, "execution_ceiling"},
+		{"prototype", `{"workflow":{"prototype":"sometimes"}}`, "prototype"},
+		{"workspace", `{"workflow":{"workspace":"auto"}}`, "workspace"},
+		{"check", `{"workflow":{"independent_check":"no"}}`, "independent_check"},
+		{"level", `{"workflow":{"default_level":"huge"}}`, "default_level"},
+		{"members", `{"workflow":{"max_members":65}}`, "max_members"},
+		{"wait", `{"workflow":{"wait_timeout_s":4000}}`, "wait_timeout_s"},
+		{"ready", `{"workflow":{"ready_timeout_ms":700000}}`, "ready_timeout_ms"},
+		{"language", `{"workflow":{"language":"zh\nCN"}}`, "language"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			writeConfig(t, path, tc.body)
+			_, err := LoadFiles(path, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want mention of %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSaveGlobalPreservesWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WEECO_HOME", dir)
+	writeConfig(t, GlobalPath(), `{"workflow":{"prototype":"never","stop_before":["生产发布"]}}`)
+
+	cfg := Builtin()
+	cfg.Levels["mid"] = []Candidate{{Agent: "codex", Model: "gpt-6", Effort: "high"}}
+	cfg.Workflow = nil // the desktop App edits levels and artist only
+	if err := SaveGlobal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(GlobalPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fc fileConfig
+	if err := json.Unmarshal(data, &fc); err != nil {
+		t.Fatal(err)
+	}
+	if fc.Workflow == nil || fc.Workflow.Prototype != "never" ||
+		strings.Join(fc.Workflow.StopBefore, ",") != "生产发布" {
+		t.Fatalf("workflow not preserved: %+v", fc.Workflow)
+	}
+	if got := fc.Levels["mid"]; len(got) != 1 || got[0].Model != "gpt-6" {
+		t.Fatalf("levels = %+v", fc.Levels)
+	}
+}
+
+func TestSaveGlobalDoesNotAddWorkflowWhenAbsent(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WEECO_HOME", dir)
+
+	cfg := Builtin()
+	cfg.Workflow = nil
+	if err := SaveGlobal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(GlobalPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"workflow"`) {
+		t.Fatalf("save added a workflow block that was not configured:\n%s", data)
+	}
+}
+
+func TestResolveUsesWorkflowDefaultLevel(t *testing.T) {
+	cfg := Builtin()
+	cfg.Levels["senior"] = []Candidate{{Agent: "codex", Model: "s", Effort: "high"}}
+	wf := cfg.WorkflowPolicy()
+	wf.DefaultLevel = "senior"
+	cfg.Workflow = &wf
+
+	got, err := cfg.Resolve("", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Model != "s" {
+		t.Fatalf("resolved = %+v", got)
 	}
 }
 

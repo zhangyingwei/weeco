@@ -136,7 +136,7 @@ func cmdStart(args []string) int {
 			return err
 		}
 
-		candidates, level, err := resolveStartCandidates(run, artist, legacyAgent, levelFlag, modelFlag, agentFlag)
+		candidates, level, workflow, err := resolveStartCandidates(run, artist, legacyAgent, levelFlag, modelFlag, agentFlag)
 		if err != nil {
 			return err
 		}
@@ -203,6 +203,7 @@ func cmdStart(args []string) int {
 		if err != nil {
 			return err
 		}
+		prompt = append(prompt, []byte(memberPolicyBlock(workflow, artist))...)
 		promptPath := filepath.Join(memberDir(run, m), "member-prompt.md")
 		if err := sysutil.AtomicWrite(promptPath, prompt); err != nil {
 			return err
@@ -219,7 +220,7 @@ func cmdStart(args []string) int {
 		var failures []string
 		for _, candidate := range candidates {
 			attempt := store.Attempt{Agent: candidate.Agent, Model: candidate.Model, Effort: candidate.Effort, At: sysutil.NowISO()}
-			stop, startErr := tryStartMember(run, m, candidate, prompt, promptPath, exe)
+			stop, startErr := tryStartMember(run, m, candidate, prompt, promptPath, exe, workflow.ReadyTimeoutMS)
 			if startErr != nil {
 				attempt.Error = startErr.Error()
 			}
@@ -266,35 +267,66 @@ func cmdStart(args []string) int {
 	return 0
 }
 
-func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, model, agent string) ([]config.Candidate, string, error) {
+func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, model, agent string) ([]config.Candidate, string, config.Workflow, error) {
 	if legacyAgent != "" {
-		return []config.Candidate{{Agent: legacyAgent}}, "", nil
+		return []config.Candidate{{Agent: legacyAgent}}, "", config.DefaultWorkflow(), nil
 	}
 	dir := run.Dir
 	if dir == "" {
 		var err error
 		dir, err = os.Getwd()
 		if err != nil {
-			return nil, "", err
+			return nil, "", config.Workflow{}, err
 		}
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, "", config.Workflow{}, err
 	}
 	// One load per start invocation, so this is the single warning.
 	warnIgnoredProject(cfg)
+	workflow := cfg.WorkflowPolicy()
 	if artist {
-		return []config.Candidate{cfg.Artist}, "", nil
+		return []config.Candidate{cfg.Artist}, "", workflow, nil
 	}
 	if level == "" {
-		level = config.DefaultLevel
+		level = workflow.DefaultLevel
+		if level == "" {
+			level = config.DefaultLevel
+		}
 	}
 	candidates, err := cfg.Resolve(level, agent, model)
 	if err != nil {
-		return nil, "", err
+		return nil, "", config.Workflow{}, err
 	}
-	return candidates, level, nil
+	return candidates, level, workflow, nil
+}
+
+// memberPolicyBlock is appended to the member prompt so every member sees the
+// same resolved policy the lead read from `weeco policy show`. The static
+// member prompt stays generic; this block carries only values.
+func memberPolicyBlock(workflow config.Workflow, artist bool) string {
+	var b strings.Builder
+	b.WriteString("\n\n## 本次策略\n\n")
+	b.WriteString("策略来自 `weeco policy show`；任务文件或负责人当场指令优先。\n\n")
+	if artist {
+		b.WriteString("- 画师任务按任务文件验收；执行上限和独立检查策略不适用。\n")
+	} else if workflow.ExecutionCeiling == "" || workflow.ExecutionCeiling == "ask" {
+		b.WriteString("- 执行上限：策略未预设。任务有 P0/P1/P2 分级时，任务文件必须写明；未写明时先向负责人确认。无分级任务忽略此项。\n")
+	} else {
+		b.WriteString("- 执行上限：" + workflow.ExecutionCeiling + "（任务有分级时适用；任务文件写明其他上限时以任务文件为准；无分级任务忽略）。\n")
+	}
+	if len(workflow.StopBefore) > 0 {
+		items := make([]string, 0, len(workflow.StopBefore))
+		for _, item := range workflow.StopBefore {
+			items = append(items, strings.Join(strings.Fields(item), " "))
+		}
+		b.WriteString("- 需要用户确认后才能继续：" + strings.Join(items, "；") + "。\n")
+	}
+	if workflow.Language != "" {
+		b.WriteString("- 语言：" + workflow.Language + "。\n")
+	}
+	return b.String()
 }
 
 func memberMatchesCandidates(old *store.Member, candidates []config.Candidate, level string, artist bool) bool {
@@ -329,10 +361,13 @@ func effortOrNone(effort string) string {
 
 // tryStartMember performs one candidate attempt. stop means the pane must be
 // kept for inspection and no further candidate should be tried.
-func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate, prompt []byte, promptPath, exe string) (stop bool, err error) {
+func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate, prompt []byte, promptPath, exe string, readyTimeoutMS int) (stop bool, err error) {
 	m.Kind, m.Model, m.Effort = candidate.Agent, candidate.Model, candidate.Effort
 	if _, err := exec.LookPath(candidate.Agent); err != nil {
 		return false, fmt.Errorf("%s is not on PATH", candidate.Agent)
+	}
+	if readyTimeoutMS <= 0 {
+		readyTimeoutMS = 60000
 	}
 
 	settingsPath, extensionPath := "", ""
@@ -373,7 +408,7 @@ func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate,
 	if err := store.SaveRun(run); err != nil {
 		return true, err
 	}
-	if err := herdr.AgentStart(m.Agent, pane, candidate.Agent, 60000, nativeArgs); err != nil {
+	if err := herdr.AgentStart(m.Agent, pane, candidate.Agent, readyTimeoutMS, nativeArgs); err != nil {
 		if stopStartError(err) {
 			m.State = "failed"
 			return true, err

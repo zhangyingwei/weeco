@@ -15,9 +15,22 @@ disable-model-invocation: true
 - 成员不得创建新的 Herdr 成员、tab 或 pane。
 - 只在用户显式调用 `/weeco` 时启用。
 
+## 策略
+
+开工前运行 `weeco policy show --json`，按输出的 `policy` 执行；配置文件里对应 `workflow` 块。命令不存在（旧 CLI）时使用本文写明的默认值；命令报配置错误时先修复配置或让用户决定，不静默忽略。改策略时编辑全局 `~/.weeco/config.json` 的 `workflow` 块，再用 `weeco policy show` 确认；项目 `.weeco/config.json` 不生效。用户当场指令、`$ARGUMENTS` 和任务文件中的明确要求优先于策略配置。策略只改变默认值和门禁，不改变本文的成员、报告、验收和 worktree 安全规则。
+
 ## 工作区选择
 
 开工前判断规模，在第一个 `weeco start` 前定好目录；已有 run 后不能切换。
+
+先读 `policy.workspace`：
+
+- `ask`：按下面的规模判断。
+- `worktree`：默认用 worktree。
+- `current`：默认在当前 checkout 修改；遇到发布、迁移、不可逆或需要隔离的改动，仍改用 worktree 或先问用户。
+- 未提交改动、非 Git 仓库、已在 linked worktree 等安全规则不受策略放宽。
+
+规模判断（`ask` 时）：
 
 - 单文件或单模块、无数据迁移、验收快、1 人可完成 → 在当前 checkout 修改。
 - 跨文件/模块、新功能、2 人以上并行、数据迁移/发布/安全/不可逆操作、改动大 → 用 Herdr worktree。
@@ -64,29 +77,43 @@ weeco start --name ... --role ... \
 - 验收方式与证据；
 - 关键假设、未知项、需用户决定的问题。
 
-暂停等待仅限：用户明确要求先确认；需要确认 UI 原型；文档有 P0/P1/P2 需要确认执行上限。其他情况说明后直接开始。
+暂停等待仅限：用户明确要求先确认；`policy.prototype` 为 `ask` 且需要确认 UI 原型；`policy.execution_ceiling` 为 `ask` 且文档有 P0/P1/P2。其他情况说明后直接开始。
 
 用户只要计划、方案或草稿 → 以该产物交付，不执行其中操作。
 
 ## 计划分级与执行上限
 
-文档或计划有 P0、P1、P2 等优先级章节时：
+文档或计划有 P0、P1、P2 等优先级章节时，先读 `policy.execution_ceiling`：
+
+- `ask`：按下面的规则问一次。
+- `P0` / `P1` / `P2`：直接执行到该级别，不再问。
+- `all`：执行全部级别，不再问。
+- 用户当场明确说了级别 → 按用户，不再问。
+- 执行上限写入每个成员任务文件的“执行上限”；验收按级别逐级核对，未全部完成不算交付完成。
+
+`ask` 时：
 
 1. 开工前问一次“执行到 P 几？”，等待回答。
 2. 用户明确说了级别 → 按该级别执行，不再问。
 3. 用户说“全部执行”“执行完” → 问清是 P0 全部还是整体全部。
 4. 用户说“你定” → 执行到最后一个级别。
-5. 确认结果写入每个成员任务文件的“执行上限”；验收按级别逐级核对，未全部完成不算交付完成。
 
 - 普通步骤编号、依赖顺序不算分级。
-- 执行中途才出现分级或范围变化 → 重新确认。
+- 执行中途才出现分级或范围变化 → 重新确认；策略值本身不覆盖新出现的范围变化。
 
 ## UI 与原型确认
 
-涉及用户可见的界面、布局、视觉、交互、响应式或深色模式时，在 `weeco start` 或写生产 UI 前先确认是否需要原型。纯后端、CLI、数据迁移、内部重构不算 UI。
+涉及用户可见的界面、布局、视觉、交互、响应式或深色模式时，先读 `policy.prototype`：
+
+- `ask`：按下面的规则问一次。
+- `always`：UI 工作默认先做原型。
+- `never`：跳过专门原型，但仍写 UI 验收标准并记录决定。
+- 用户明确要求优先。
+
+`ask` 时，在 `weeco start` 或写生产 UI 前先确认是否需要原型；`always` 直接按原型流程执行；`never` 跳过专门原型。纯后端、CLI、数据迁移、内部重构不算 UI。
 
 - 开工说明写清：UI 范围、是否建议原型及理由、原型覆盖的页面/状态/交互。
-- 问一次“是否需要先做原型”，等待回答；同一 run 内不重复问，范围变化时重新确认。
+- `ask` 时问一次“是否需要先做原型”，等待回答；`always` 不再问；同一 run 内不重复问，范围变化时重新确认。
 - 需要原型 → 先派原型成员，只改 `docs/prototypes/<feature>/`，产出静态原型、关键状态和交互、`notes.md`；复杂流程用 `--level senior`，简单组件用 `mid`。原型不得写生产 UI、接真实后端或把 mock 当实现。
 - 原型完成 → 负责人先打开检查，再由用户确认视觉方向、布局、关键交互；用 `accept <原型成员> --turn N --result pass --file .reports/prototype-accept.md` 记录确认范围、未定项和约束。
 - 不需要原型 → 记录决定；任务写明 UI 验收标准，不得跳过 UI 验收。
@@ -101,14 +128,15 @@ weeco start --name ... --role ... \
 - 首次开工：按“开工前说明”；有 P0/P1/P2 → 先做“计划分级与执行上限”；涉及 UI → 先做“UI 与原型确认”。
 - 用户只要计划、方案或草稿 → 以该产物为终点。修改问题前说明原因和修法。
 - 分工按交付成果、依赖、并行机会和能力；人数含负责人。
-- 等级：`senior` 用于需求模糊、跨模块、根因定位、方案设计、高风险验收；`mid` 用于边界清晰的常规实现和审查；`junior` 用于机械、单文件、规则明确的修改；`temp` 用于一次性探查；默认 `mid`。
-- 简单任务 → 负责人 + 1 名成员；复杂任务只在分工有收益时加人；不按领域预设岗位；负责人可承担具体工作。
-- 生成图片 → `--role artist`，默认 Codex；画师配置来自全局 `artist`（Agent/模型/强度）；精确文字、二维码、图表交给 `junior` 合成。
+- 等级：`senior` 用于需求模糊、跨模块、根因定位、方案设计、高风险验收；`mid` 用于边界清晰的常规实现和审查；`junior` 用于机械、单文件、规则明确的修改；`temp` 用于一次性探查；未指定时用 `policy.default_level`（默认 `mid`）。
+- 简单任务 → 负责人 + 1 名成员；复杂任务只在分工有收益时加人；不按领域预设岗位；负责人可承担具体工作。团队人数（含负责人）不超过 `policy.max_members`（0 表示不设硬上限）；上限只控制规模，不替代分工判断。
+- 生成图片 → `--role artist`；画师使用全局 `artist` 配置（Agent/模型/强度），未配置时用 CLI 内置默认。启动画师前确认其 Agent 已安装（`weeco agents` 或 App 的成员页只列已安装 Agent）；未安装 → 先改配置或说明阻塞。精确文字、二维码、图表交给 `junior` 合成。
+- 文档、报告、提交信息和面向用户的说明使用 `policy.language`（默认 `zh-CN`）；代码、命令和项目既有文档保持原语言。
 - 任务文件必须包含：目标、等级、边界、原始材料位置、负责的产物或文件、依赖、交付位置、执行上限、核验标准；共享工作区写明文件或资源归属。
 - UI 任务另加：UI 范围、是否做原型（用户确认）、原型路径、原型验收；无原型时写清布局、状态、交互、窄屏、深色模式的验收标准。
 - 项目文档、需求、设计、计划写在项目内或任务指定位置；`/tmp` 只放一次性脚本、测试数据、可丢弃中间文件；任务引用的共享材料必须在项目或 run 目录有副本。
-- 成员必须在 Herdr pane 中运行；缺 `herdr`/`claude` → 说明阻塞，不把单会话模拟成团队。
-- weeco 成员以最大权限启动（Claude bypassPermissions / PI 最大权限 / Codex workspace-write 且不弹审批）；负责人用任务文件写明可操作范围和交付边界，不修改全局权限。
+- 成员必须在 Herdr pane 中运行；缺 `herdr` 或配置的 Agent CLI（用 `weeco agents` / `weeco config show` 查看）→ 说明阻塞，不把单会话模拟成团队。
+- weeco 成员以最大权限启动（Claude bypassPermissions / PI/OMP 最大权限 / Codex workspace-write 且不弹审批）；负责人用任务文件写明可操作范围和交付边界，不修改全局权限。
 - 启动 Claude 成员前，weeco 自动把成员工作目录和 worktree 主检出根写入 `~/.claude.json` 的信任记录；无需手动确认。
 
 ## 协作命令
@@ -119,22 +147,23 @@ weeco start --name coder --role "实现后端" --level mid --task /absolute/path
 weeco start --name illustrator --role artist --task /absolute/path/poster-brief.md
 weeco start --name ui-proto --role "原型设计" --level senior --task /absolute/path/prototype-task.md
 weeco status
-weeco status checker --wait --timeout 60
+weeco status checker --wait
 weeco send checker --file /absolute/path/follow-up.md
 weeco accept checker --turn 1 --result pass --file /absolute/path/accept-note.md
 weeco close checker
 weeco close
 weeco config check
+weeco policy show
 ```
 
 - 首次 `start` 自动建立 run；保存 run ID；需要定位时加 `--run ID`。
-- `--model` 只从等级候选中选；候选和顺序由 `~/.weeco/config.json` 或项目 `.weeco/config.json` 的 `levels` 决定；用 `weeco config check` 查看。
-- 成员默认 Claude；候选可指定 `agent` 为 `claude`/`codex`/`pi`/`omp`；画师默认 Codex，Agent/模型/强度由全局配置 `artist` 决定；启动时不接受 `--agent`、`--level`、`--model`。
+- 普通成员推荐用 `--level`/`--model` 在全局 `~/.weeco/config.json` 的 `levels` 里筛选候选；只传 `--agent` 且不带 level/model 时按旧兼容行为直接指定该 Agent。项目 `.weeco/config.json` 不生效，用 `weeco config migrate --project PATH` 迁移；用 `weeco config show` 查看。未配置时使用 CLI 内置默认。
+- 画师不使用 `--agent`/`--level`/`--model`；Agent/模型/强度只读全局 `artist`，未配置时使用 CLI 内置默认。
 - `--replace` 只在明确替换同名成员时使用；先检查现状、保留必要成果。
 - `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。
 - `send` 时成员仍在 `working` → CLI 会拒绝；先等报告或检查成员 tab。
-- `status --wait --timeout SEC` 超时 → 核对状态与报告，不反复轮询；idle、无输出、超时都不代表完成。
-- 测试目录外的破坏性命令会被拦截：Claude/PI 由 guard 检查，Codex 由 workspace-write 沙箱限制；guard 只覆盖 Bash，文件写入工具不在其内；不得用 `send` 要求成员绕过。
+- `status --wait` 默认超时来自 `policy.wait_timeout_s`；需要临时覆盖时加 `--timeout SEC`。超时 → 核对状态与报告，不反复轮询；idle、无输出、超时都不代表完成。
+- 测试目录外的破坏性命令会被拦截：Claude/PI/OMP 由 guard 检查，Codex 由 workspace-write 沙箱限制；guard 只覆盖 Bash，文件写入工具不在其内；不得用 `send` 要求成员绕过。
 - 成员用 `report --turn N --file FILE` 报告，无法继续加 `--blocked`；必须用收到的 turn，不得读最新 turn 冒领旧结果。
 - `send lead --file FILE` 只通信，不等于授权。
 - 成员报告后等待返工或关闭；成员不最终验收、不自关团队、不用 `/weeco` 改角色。
@@ -143,8 +172,9 @@ weeco config check
 ## 检查、返工和交付
 
 - 检查实际交付物和原始来源，按风险决定深度，不只看完成声明。代码 → 针对当前版本实测；文档/事实 → 回查材料；方案 → 检查约束、执行、失败路径。
+- 独立检查：读 `policy.independent_check`。`always` → 每项交付都安排独立检查；`risky` → 有独立检查价值时安排；`never` → 不派独立检查成员，但负责人仍须自己核验并记录证据。独立检查必须从原始要求和证据出发找反例；换角色签字或重复作者结论不算独立。
+- 停止条件：`policy.stop_before` 列出的操作在继续前必须让用户确认；它只追加暂停条件，不取消本文已有的暂停条件。
 - 有 P0/P1/P2 → 按确认上限逐级核对，报告每级状态；未全部完成不算交付完成。
-- 有独立检查价值 → 让检查者从原始要求和证据出发找反例；换角色签字或重复作者结论不算独立。
 - 发现问题 → 写清现象、期望、依据、修复边界，用 `send` 开返工轮；负责人可修自己负责部分，修改后重查受影响结果。
 - 验收必须给出结论：`accept <alias> --turn N --result pass|fail --file NOTE`。NOTE 记录核验产物、实际执行、未验证项和剩余问题。
 - `pass` 绑定当前 turn 和 report revision；之后又有新报告或新 turn → 验收过期，`close` 会拒绝，需重新核验。
