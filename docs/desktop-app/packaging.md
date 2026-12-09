@@ -151,7 +151,10 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 
 - shim 固定在 `%LOCALAPPDATA%\Weeco\bin`，与 App 的安装目录一致；App 和 `install.ps1` 都安装到此处。
 - `install.ps1` 不再传 `--bin-dir`，默认目录就是上者；`WEECO_BIN_DIR` 只作为显式覆盖。
-- weeco 不写注册表、不自动改用户 PATH（L1 边界）：需要用户自己把该目录加入用户 PATH，然后开新终端。安装脚本输出这条提示。
+- App 首次启动的 `ensureInstall` 和 `weeco install` 会把默认 shim 目录追加到当前用户 Path（`HKCU\Environment\Path`）：只追加、不删除，保留 REG_SZ/REG_EXPAND_SZ 类型，广播 `WM_SETTINGCHANGE`，并同步当前进程 PATH，使重检立即生效。
+- NSIS 安装器通过 `windows.installerInclude: installer.nsh` 在 `customInstall` 运行内置 CLI 的 `install`，安装完成即写入 CLI、技能源和用户 Path，不依赖首次启动；CLI 安装失败时回退到 `Weeco.exe --register-path`。便携包和 App 升级由运行时安装步骤补上。
+- `WEECO_BIN_DIR`、`--bin-dir` 和 `--no-path` 不自动注册；注册失败时保留可复制命令。weeco 绝不写系统 Path，也不改 shell profile。
+- 卸载 App 不删除 `~/.weeco`、`%LOCALAPPDATA%\Weeco\bin` 或用户 Path 项：CLI 与技能源独立于 App 保留，仍可单独使用。
 
 ## 7. MyGo updater
 
@@ -210,11 +213,11 @@ xvfb-run -a ./desktop/build/linux-amd64/weeco
 
 ### 字体
 
-- `desktop/resources/fonts/` 随 App 打包 Inter 的 Regular(400)/Medium(500)/SemiBold(600) 三个 TTF，以及 OFL 许可证。
-- App 启动时 `desktop/internal/appfont.Register` 调用 `ui.RegisterFont(data, "Inter")` 把三个字重注册到同一 family；MyGo 1.0.0-beta.6 支持这种方式，测试 `go test ./internal/appfont` 验证 family 已注册。
-- 字体来自 `inter-ui` npm 包 3.19.3（Inter 3.19）的完整 web 字体，用 fontTools 从 WOFF2 转成 TTF；每个字重 2,505 字形。Inter 不含 CJK 与部分符号（如箭头、中文标点），这些字符由系统字体回退，Windows/Linux 上需要系统有中文/符号字体。
-- macOS 仍用系统 SF（设计规则），注册 Inter 不影响 mac；Windows/Linux 的 `theme.fontFamily` 使用 `Inter`。
-- 未满足：没有做字体渲染的截图/像素对比，也没有验证 Windows/Linux 实机上的字重观感。
+- `desktop/resources/fonts/` 随 App 打包：Inter Regular(400)/Medium(500)/SemiBold(600)（英文/数字）、Noto Sans SC 可变字体（中文）、JetBrains Mono Regular（等宽），以及各自 OFL 许可证。
+- `theme.fontFamily` 使用字体族列表 `Inter, Noto Sans SC`：英文由 Inter 绘制，Inter 缺少的中文经级联由 Noto Sans SC 补上。`theme.monoFamily` 使用 `JetBrains Mono, Noto Sans SC`。
+- App 启动时 `desktop/internal/appfont.Register` 把三个 family 注册到 MyGo；任一文件缺失或不可读时 `main` 直接失败，不回退系统字体。这样安装包在系统字体变化后仍保持同一套字形。
+- 三个 family 都有各自的 OFL 文件；字体 README 记录来源和许可。`go test ./internal/appfont` 验证 family 已注册。
+- 未满足：没有做字体渲染的像素对比，也没有验证 Windows/Linux 实机上的字重观感。
 
 已做冒烟：Ubuntu 24.04（linux/amd64 容器，Rosetta 模拟）+ GTK 4.14.5 + Xvfb，挂载 `desktop/build/linux-amd64` 后运行 App，10 秒未退出（timeout 124），只有缺少 dbus session 的 Gtk-WARNING，没有致命错误。该次冒烟使用 16:5x 的 App 构建；最终构建复跑容器时，`apt-get update` 阶段被 SIGKILL（exit 137，宿主 Docker 2 核/7.8 GB），未触及 App 二进制，不能算作最终二进制的 Linux 冒烟。未验证：Wayland、真实桌面环境、linux/arm64 运行。
 
@@ -224,7 +227,7 @@ xvfb-run -a ./desktop/build/linux-amd64/weeco
 
 - 已完成：`windows/amd64`、`windows/arm64` 交叉编译，资源与版本检查，产物结构核验；本机安装 NSIS 3.13 后生成了 `weeco-setup-1.0.0-amd64.exe`（4.9 MB）与 `weeco-setup-1.0.0-arm64.exe`（4.2 MB）。
 - 探测结果：`ssh`（22 端口开放）返回 `Permission denied (publickey,password,keyboard-interactive)`；445 开放但 `smbutil view -N` 返回 authentication error；5985/3389 关闭或过滤。
-- 未完成：在 Windows 上启动 App、首次安装到 `%LOCALAPPDATA%\Weeco\bin`、junction 链接、PATH 可见性。
+- 待复验：新版 App/CLI 在 Windows 安装时写入当前用户 Path 的注册表实现（旧包验证时 PATH 未自动写入）；启动 App、首次安装到 `%LOCALAPPDATA%\Weeco\bin`、junction 链接与 PATH 可见性已在 10.222.1.86 验证过旧包。
 - 需要：可用的 SSH 账户/密钥（或远程桌面手工执行），以及 NSIS（或接受无安装包的绿色版验证）。
 
 拿到访问方式后执行：

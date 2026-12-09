@@ -190,8 +190,8 @@ func checkStagedSkills(root, resources string) error {
 	return nil
 }
 
-// checkFonts validates the bundled Inter faces: present together, a font a
-// text engine reads, and the OFL license beside them.
+// checkFonts validates the bundled faces: present together, readable by a
+// text engine, and their OFL licenses beside them.
 func checkFonts(root, resources string) error {
 	dir := filepath.Join(resources, "fonts")
 	entries, err := os.ReadDir(dir)
@@ -208,7 +208,7 @@ func checkFonts(root, resources string) error {
 	var problems []error
 	for _, name := range fontNames() {
 		if !present[name] {
-			problems = append(problems, fmt.Errorf("%s is missing next to the other Inter faces", filepath.Join(resourcesRel, "fonts", name)))
+			problems = append(problems, fmt.Errorf("%s is missing next to the other bundled faces", filepath.Join(resourcesRel, "fonts", name)))
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(dir, name))
@@ -220,8 +220,10 @@ func checkFonts(root, resources string) error {
 			problems = append(problems, fmt.Errorf("%s is not a TrueType/OpenType font", name))
 		}
 	}
-	if !present["OFL.txt"] {
-		problems = append(problems, fmt.Errorf("%s: the Inter faces need their OFL license", filepath.Join(resourcesRel, "fonts")))
+	for _, name := range fontLicenseNames() {
+		if !present[name] {
+			problems = append(problems, fmt.Errorf("%s: the bundled faces need %s", filepath.Join(resourcesRel, "fonts"), name))
+		}
 	}
 	return errors.Join(problems...)
 }

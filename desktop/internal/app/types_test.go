@@ -47,7 +47,7 @@ func TestValidateReportsTheFieldAndRow(t *testing.T) {
 
 func TestValidateRejectsUnknownAgentEffortAndEmptyLevel(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.Levels["senior"] = []Candidate{{Agent: "gpt", Model: "x", Effort: "max"}}
+	cfg.Levels["senior"] = []Candidate{{Agent: "gpt", Model: "x", Effort: "MAX!"}}
 	cfg.Levels["temp"] = nil
 	got := map[string]bool{}
 	for _, p := range Validate(cfg) {
@@ -88,7 +88,7 @@ func TestConfigNormalizeAndEqual(t *testing.T) {
 func TestValidateArtist(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Artist.Agent = "gemini"
-	cfg.Artist.Effort = "max"
+	cfg.Artist.Effort = "MAX!"
 	problems := Validate(cfg)
 	got := map[string]bool{}
 	for _, p := range problems {
@@ -101,6 +101,53 @@ func TestValidateArtist(t *testing.T) {
 	}
 	if ArtistProblem(problems) == "" {
 		t.Errorf("artist problem not exposed")
+	}
+}
+
+func TestValidateEffortsUsesTheDiscoveredModel(t *testing.T) {
+	catalog := ModelCatalog{Agents: map[string]AgentModelCatalog{
+		"claude": {
+			Agent:               "claude",
+			DefaultEfforts:      []string{"low", "medium", "high"},
+			DefaultEffortsKnown: true,
+			Models: []ModelOption{
+				{Value: "sonnet", Label: "Sonnet", Efforts: []string{"low", "medium", "high"}, EffortsKnown: true},
+				{Value: "unknown", Label: "Unknown"},
+			},
+		},
+	}}
+	cfg := DefaultConfig()
+	cfg.Levels["mid"] = []Candidate{{Agent: "claude", Model: "sonnet", Effort: "ultra"}}
+	problems := ValidateEfforts(cfg, catalog)
+	if len(problems) != 1 || problems[0].Field != "effort" || problems[0].Candidate != 0 {
+		t.Fatalf("problems = %+v, want one mid effort problem", problems)
+	}
+
+	cfg.Levels["mid"][0].Effort = "high"
+	if got := ValidateEfforts(cfg, catalog); len(got) != 0 {
+		t.Errorf("supported effort rejected: %+v", got)
+	}
+
+	// A custom or default model has no catalog entry to check, so the CLI
+	// remains the authority.
+	cfg.Levels["mid"][0].Model = "my-custom-model"
+	if got := ValidateEfforts(cfg, catalog); len(got) != 0 {
+		t.Errorf("custom model was guessed: %+v", got)
+	}
+	cfg.Levels["mid"][0].Model = "unknown"
+	if got := ValidateEfforts(cfg, catalog); len(got) != 0 {
+		t.Errorf("model with unknown efforts was guessed: %+v", got)
+	}
+
+	// The CLI's default model is checked when the CLI config identifies it.
+	cfg.Levels["mid"][0].Model = ""
+	cfg.Levels["mid"][0].Effort = "ultra"
+	if got := ValidateEfforts(cfg, catalog); len(got) != 1 || got[0].Field != "effort" {
+		t.Errorf("default model effort not checked: %+v", got)
+	}
+	cfg.Levels["mid"][0].Effort = "low"
+	if got := ValidateEfforts(cfg, catalog); len(got) != 0 {
+		t.Errorf("default model's supported effort rejected: %+v", got)
 	}
 }
 

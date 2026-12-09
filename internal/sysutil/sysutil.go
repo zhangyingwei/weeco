@@ -42,6 +42,7 @@ func Run(cmd []string, dir string, timeout time.Duration, extraEnv []string) (Ru
 	if timeout > 0 {
 		setProcessGroup(c)
 	}
+	hideWindow(c)
 	if err := c.Start(); err != nil {
 		if _, ok := err.(*exec.Error); ok {
 			return RunResult{}, fmt.Errorf("command not found: %s", cmd[0])

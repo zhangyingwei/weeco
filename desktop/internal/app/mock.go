@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -35,6 +36,13 @@ type ConfigStore interface {
 	Validate(Config) []Problem
 }
 
+// IntegrationManager installs one Agent's Herdr integration. The App's
+// switch never removes an integration: turning off only removes the skill
+// link.
+type IntegrationManager interface {
+	Install(ctx context.Context, agent string) error
+}
+
 // Updater checks for a newer App version.
 type Updater interface {
 	Check(ctx context.Context, current string) (UpdateResult, error)
@@ -46,14 +54,22 @@ type Info struct {
 	Paths    Paths
 }
 
+// ModelCatalogService lists the models and reasoning levels each installed
+// Agent CLI accepts.
+type ModelCatalogService interface {
+	Catalogs(ctx context.Context) (ModelCatalog, error)
+}
+
 // Services is everything the App binds to. Core and Install replace the mock
 // implementations without changing the UI.
 type Services struct {
-	Detector Detector
-	Skills   SkillManager
-	Config   ConfigStore
-	Updater  Updater
-	Info     Info
+	Detector     Detector
+	Skills       SkillManager
+	Integrations IntegrationManager
+	Config       ConfigStore
+	Models       ModelCatalogService
+	Updater      Updater
+	Info         Info
 	// CheckUpdates, when set, opens the real updater's window instead of
 	// the in-page check. The MyGo app wires the updater plugin here.
 	CheckUpdates func()
@@ -68,6 +84,7 @@ type Mock struct {
 	report Report
 	cfg    Config
 	path   string
+	models ModelCatalog
 
 	saves        int
 	links        int
@@ -75,10 +92,16 @@ type Mock struct {
 	replacements int
 	reveals      int
 	updates      int
-	updateResult UpdateResult
-	detectErr    error
-	detectGate   <-chan struct{}
-	diffErr      error
+	// integrationInstalls counts the Agent switch's automatic Herdr
+	// integration work.
+	integrationInstalls int
+	integrationErr      error
+	integrationDelay    time.Duration
+	updateResult        UpdateResult
+	detectErr           error
+	detectGate          <-chan struct{}
+	diffErr             error
+	modelErr            error
 
 	// now is the mock's clock.
 	now func() time.Time
@@ -87,23 +110,24 @@ type Mock struct {
 // NewMock returns the demo environment.
 func NewMock() *Mock {
 	m := &Mock{
-		cfg:  DefaultConfig(),
-		path: "~/.weeco/config.json",
-		now:  time.Now,
+		cfg:    DefaultConfig(),
+		path:   "~/.weeco/config.json",
+		now:    time.Now,
+		models: mockModelCatalog(),
 	}
 	m.report = mockReport()
 	m.cfg = Config{
 		Levels: map[string][]Candidate{
 			"senior": {
-				{Agent: "claude", Model: "claude-opus-4-5", Effort: "high"},
-				{Agent: "codex", Model: "gpt-5.2", Effort: "high"},
+				{Agent: "claude", Model: "opus", Effort: "high"},
+				{Agent: "codex", Model: "gpt-6.2-astra", Effort: "high"},
 			},
 			"mid": {
-				{Agent: "claude", Model: "claude-sonnet-4-5", Effort: "medium"},
+				{Agent: "claude", Model: "sonnet", Effort: "medium"},
 			},
 			"junior": {
-				{Agent: "claude", Model: "claude-haiku-4-5", Effort: "low"},
-				{Agent: "pi", Model: "", Effort: "low"},
+				{Agent: "claude", Model: "haiku", Effort: "low"},
+				{Agent: "pi", Model: "gateway/deepseek/deepseek-flash", Effort: "low"},
 			},
 			"temp": {
 				{Agent: "claude", Model: "", Effort: "low"},
@@ -148,7 +172,7 @@ func NewMockGood() *Mock {
 
 // Services returns the bindings the UI uses.
 func (m *Mock) Services() Services {
-	return Services{Detector: m, Skills: skillBinding{m: m}, Config: m, Updater: m, Info: Info{
+	return Services{Detector: m, Skills: skillBinding{m: m}, Integrations: m, Config: m, Models: m, Updater: m, Info: Info{
 		Versions: Versions{App: "1.0.0", CLI: "0.12.2", Skills: "0.12.2"},
 		Paths: Paths{
 			CLIBinary: "~/.weeco/bin/weeco",
@@ -252,6 +276,47 @@ func (m *Mock) Unlink(agent string) (SkillStatus, error) {
 	return st, nil
 }
 
+// Install marks the Agent's Herdr integration current, as
+// `herdr integration install <agent>` would.
+func (m *Mock) Install(ctx context.Context, agent string) error {
+	m.mu.Lock()
+	delay := m.integrationDelay
+	m.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.integrationErr != nil {
+		return m.integrationErr
+	}
+	if _, ok := m.agent(agent); !ok {
+		return fmt.Errorf("unknown agent %q", agent)
+	}
+	m.integrationInstalls++
+	m.setIntegration(agent, IntegrationStatus{
+		State: "current", Version: m.report.Herdr.Version,
+		Path: "~/.herdr/integrations/" + agent,
+	})
+	return nil
+}
+
+func (m *Mock) setIntegration(agent string, status IntegrationStatus) {
+	for i := range m.report.Agents {
+		if m.report.Agents[i].ID == agent {
+			m.report.Agents[i].HerdrIntegration = status
+		}
+	}
+	if m.report.Herdr.Integrations == nil {
+		m.report.Herdr.Integrations = map[string]IntegrationStatus{}
+	}
+	m.report.Herdr.Integrations[agent] = status
+}
+
 // ReplaceConflict backs up the existing path and links the canonical skill
 // source in its place.
 func (m *Mock) ReplaceConflict(agent string) (SkillStatus, error) {
@@ -348,6 +413,30 @@ func (m *Mock) Defaults() Config { return DefaultConfig() }
 // Validate checks a draft.
 func (m *Mock) Validate(c Config) []Problem { return Validate(c) }
 
+// Catalogs returns the demo model catalog, or the error set for a test.
+func (m *Mock) Catalogs(ctx context.Context) (ModelCatalog, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.modelErr != nil {
+		return ModelCatalog{}, m.modelErr
+	}
+	return m.models.Clone(), nil
+}
+
+// SetModelCatalog replaces the catalog the mock returns.
+func (m *Mock) SetModelCatalog(catalog ModelCatalog) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.models = catalog.Clone()
+}
+
+// SetModelError makes catalog reads fail.
+func (m *Mock) SetModelError(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.modelErr = err
+}
+
 // Check answers a version check.
 func (m *Mock) Check(ctx context.Context, current string) (UpdateResult, error) {
 	m.mu.Lock()
@@ -371,6 +460,28 @@ func (m *Mock) UnlinkCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.un
 
 // ReplacementCalls counts conflict replacements.
 func (m *Mock) ReplacementCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.replacements }
+
+// IntegrationInstallCalls counts automatic integration installs.
+func (m *Mock) IntegrationInstallCalls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.integrationInstalls
+}
+
+// SetIntegrationError makes the next install fail.
+func (m *Mock) SetIntegrationError(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.integrationErr = err
+}
+
+// SetIntegrationDelay makes the next install take d, so a test can see the
+// switch's loading state.
+func (m *Mock) SetIntegrationDelay(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.integrationDelay = d
+}
 
 // RevealCalls counts reveals.
 func (m *Mock) RevealCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.reveals }
@@ -412,6 +523,14 @@ func (m *Mock) Config() Config {
 	return m.cfg.Clone()
 }
 
+// SetConfig replaces the stored configuration, for tests that start from a
+// hand-edited file.
+func (m *Mock) SetConfig(c Config) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cfg = c.Clone()
+}
+
 // SetUpdateAvailable makes the next check report an update.
 func (m *Mock) SetUpdateAvailable(latest string) {
 	m.mu.Lock()
@@ -447,20 +566,32 @@ func (m *Mock) setSkill(id string, st SkillStatus) {
 			}
 		}
 		if st.State.Applied() {
-			// Linking clears the Agent's link findings.
+			// Linking clears the Agent's link findings, both on the Agent
+			// report and in the report the overview reads.
 			kept := m.report.Agents[i].Findings[:0]
 			for _, f := range m.report.Agents[i].Findings {
-				if f.ID != "skill-"+id {
+				if !isSkillFinding(f.ID, id) {
 					kept = append(kept, f)
 				}
 			}
 			m.report.Agents[i].Findings = kept
+			var top []Finding
+			for _, f := range m.report.Findings {
+				if !isSkillFinding(f.ID, id) {
+					top = append(top, f)
+				}
+			}
+			m.report.Findings = top
 		}
 		return
 	}
 }
 
 func linkPath(agent string) string { return SkillLinkPath(agent) }
+
+func isSkillFinding(id, agent string) bool {
+	return strings.HasPrefix(id, "skill."+agent+".") || id == "skill-"+agent
+}
 
 func mockReport() Report {
 	herdrVersion := "0.12.4"
@@ -485,14 +616,18 @@ func mockReport() Report {
 			Skill: SkillStatus{
 				Agent: "codex", State: SkillConflict,
 				Path:   "~/.codex/skills/weeco",
-				Target: "/Users/zhangyw/dotfiles/weeco-skills",
+				Target: "~/dotfiles/weeco-skills",
 				Detail: "已存在真实的 weeco 目录，不是指向唯一技能源的链接",
 			},
 			Findings: []Finding{
 				{
-					ID: "skill-codex", Title: "Codex 的技能链接冲突", Severity: SeverityWarning,
+					ID: "skill.codex.conflict", Title: "Codex 的技能链接冲突", Severity: SeverityWarning,
 					Summary: "~/.codex/skills/weeco 是另一个来源的链接。",
 					Detail:  "替换前会先备份原内容，随时可以恢复。",
+					Actions: []Action{
+						{Kind: ActionNavigate, Label: "前往 Agent 集成", Value: "agents"},
+						{Kind: ActionRecheck, Label: "重新检测"},
+					},
 				},
 			},
 		},
@@ -517,7 +652,7 @@ func mockReport() Report {
 
 	herdrFindings := []Finding{
 		{
-			ID: "herdr-integration-codex", Severity: SeverityWarning,
+			ID: "herdr.integration.codex", Severity: SeverityWarning,
 			Title:   "Codex 的 Herdr integration 需要更新",
 			Summary: "已安装 0.8.2，Herdr 0.12.4 需要 0.9 或更高。",
 			Detail:  "更新后需要重新启动 Codex 的会话，正在运行的团队不会自动恢复。",
@@ -532,7 +667,7 @@ func mockReport() Report {
 			},
 		},
 		{
-			ID: "herdr-session", Severity: SeverityInfo,
+			ID: "herdr.session.none", Severity: SeverityInfo,
 			Title:   "还没有激活的 Herdr 会话",
 			Summary: "环境已就绪，但启动团队需要 Herdr 中的 Agent pane。",
 			Detail:  "在 Herdr 中打开一个 Agent pane，然后调用 /weeco 开始协作。",
@@ -548,7 +683,7 @@ func mockReport() Report {
 		Herdr: HerdrReport{
 			Installed: true, Binary: "~/.local/bin/herdr", Version: herdrVersion,
 			Channel: "stable", ServerRunning: true, ServerVersion: herdrVersion,
-			Compatible: true, Protocol: 3, Socket: "/tmp/herdr-zhangyw.sock",
+			Compatible: true, Protocol: 3, Socket: "/tmp/herdr-example.sock",
 			SessionAvailable: false,
 			Integrations: map[string]IntegrationStatus{
 				"claude": {State: "current", Version: herdrVersion, Path: "~/.herdr/integrations/claude"},
@@ -568,12 +703,16 @@ func mockReport() Report {
 		},
 	}
 	rep.Findings = append(rep.Findings, herdrFindings...)
+	// Agent-local findings are also report findings, as the real detector
+	// reports them; the overview reads the report-wide list.
+	rep.Findings = append(rep.Findings, agents[1].Findings...)
 	rep.Findings = append(rep.Findings, Finding{
-		ID: "skills-unlinked", Severity: SeverityInfo,
-		Title:   "Pi 与 OMP 还没有 weeco 技能链接",
-		Summary: "在 Agent 集成页勾选应用即可建立链接。",
+		ID: "skill.pi.unlinked", Severity: SeverityInfo,
+		Title:   "Pi 的技能链接尚未就绪",
+		Summary: "尚未链接；在 Agent 集成页打开开关即可。",
 		Actions: []Action{
 			{Kind: ActionNavigate, Label: "前往 Agent 集成", Value: "agents"},
+			{Kind: ActionRecheck, Label: "重新检测"},
 		},
 	})
 	return rep

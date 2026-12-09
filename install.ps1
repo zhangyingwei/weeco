@@ -92,9 +92,11 @@ try {
         }
     }
 
-    $pathParts = $env:Path -split ';'
-    if ($pathParts -notcontains $BinDir) {
-        Write-Host "weeco install: add $BinDir to your user PATH (System > Environment Variables), then open a new terminal; weeco does not change PATH by itself"
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (($userPath -split ';') -notcontains $BinDir) {
+        Write-Warning "weeco install: $BinDir is not in the user PATH; add it manually or rerun without WEECO_BIN_DIR / --no-path"
+    } else {
+        Write-Host "weeco install: $BinDir is in the user PATH; open a new terminal"
     }
 
     if ($missing) {

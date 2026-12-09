@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 
 	"weeco/internal/sysutil"
 )
@@ -21,6 +22,7 @@ func createDirLink(link, target string) (string, error) {
 	}
 	// /d skips AutoRun commands; /c terminates the command after mklink.
 	cmd := exec.Command(comspec, "/d", "/s", "/c", "mklink", "/J", link, target)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("mklink /J: %w: %s", err, strings.TrimSpace(string(output)))
 	}

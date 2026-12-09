@@ -38,8 +38,12 @@ type InstallReport struct {
 	Backup          string   `json:"backup,omitempty"`
 	PreviousVersion string   `json:"previous_version,omitempty"`
 	Changed         bool     `json:"changed"`
-	DryRun          bool     `json:"dry_run,omitempty"`
-	Warnings        []string `json:"warnings,omitempty"`
+	// PathUpdated reports that the install added the shim directory to the
+	// current user's PATH (Windows only). It is set by the install command,
+	// not by Install itself.
+	PathUpdated bool     `json:"path_updated,omitempty"`
+	DryRun      bool     `json:"dry_run,omitempty"`
+	Warnings    []string `json:"warnings,omitempty"`
 }
 
 type preparedSkill struct {

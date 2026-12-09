@@ -39,18 +39,20 @@ func cmdInstall(args []string) int {
 		return fail(err)
 	}
 	for name := range fs.bools {
-		if name != "help" && name != "force" && name != "dry-run" {
+		if name != "help" && name != "force" && name != "dry-run" && name != "no-path" {
 			return fail(fmt.Errorf("unknown install flag --%s", name))
 		}
 	}
 	if helpRequested(fs) {
-		fmt.Print(`usage: weeco install [--bin-dir PATH] [--force] [--dry-run]
+		fmt.Print(`usage: weeco install [--bin-dir PATH] [--force] [--dry-run] [--no-path]
 
 Installs the unique weeco binary at ~/.weeco/bin/weeco, releases the canonical
 skill source at ~/.weeco/skills/weeco, writes ~/.weeco/install.json and creates
 a PATH shim (~/.local/bin/weeco; Windows %LOCALAPPDATA%\Weeco\bin).
---bin-dir overrides the shim directory. Agent skill directories are not
-written; use the App or ` + "`weeco skill link --agent ID`" + ` to link them.
+--bin-dir overrides the shim directory. On Windows the install also adds the
+default shim directory to the current user's PATH; --no-path skips that, and
+WEECO_BIN_DIR or --bin-dir is never registered automatically. Agent skill
+directories are not written; use the App or ` + "`weeco skill link --agent ID`" + ` to link them.
 `)
 		return 0
 	}
@@ -79,6 +81,16 @@ written; use the App or ` + "`weeco skill link --agent ID`" + ` to link them.
 	if err != nil {
 		return fail(err)
 	}
+	if !options.DryRun && !fs.bool("no-path") && options.Shim == "" {
+		if _, err := os.Lstat(report.Shim); err == nil {
+			changed, err := skills.RegisterUserPath(filepath.Dir(report.Shim))
+			if err != nil {
+				report.Warnings = append(report.Warnings, "PATH: "+err.Error())
+			} else {
+				report.PathUpdated = changed
+			}
+		}
+	}
 	printInstallReport(report)
 	return 0
 }
@@ -102,6 +114,9 @@ func printInstallReport(report skills.InstallReport) {
 			kind = "executable"
 		}
 		fmt.Printf("  shim:     %s (%s)\n", report.Shim, kind)
+	}
+	if report.PathUpdated {
+		fmt.Println("  path:     added the shim directory to the current user PATH (open a new terminal)")
 	}
 	if report.PreviousVersion != "" && report.PreviousVersion != report.Version {
 		fmt.Printf("  previous: %s\n", report.PreviousVersion)

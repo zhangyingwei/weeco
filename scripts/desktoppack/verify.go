@@ -185,8 +185,8 @@ func verifyArtifact(root, dir string, t target, version, appVersion string) (str
 	return fmt.Sprintf("%-16s %7.1f MiB  sha256 %s  %s", t, float64(size)/(1<<20), sha[:12], relTo(root, resourceRoot)), nil
 }
 
-// verifyFonts checks that the app carries the bundled Inter faces
-// byte-for-byte when they were staged.
+// verifyFonts checks that the app carries the bundled faces byte-for-byte
+// when they were staged.
 func verifyFonts(resourceRoot, staged string) error {
 	src := filepath.Join(staged, "fonts")
 	if _, err := os.Stat(filepath.Join(src, fontNames()[0])); err != nil {

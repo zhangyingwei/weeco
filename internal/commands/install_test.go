@@ -186,7 +186,10 @@ func TestInstallSecondRunIsUpToDate(t *testing.T) {
 func TestInstallBinDirOverridesShimOnly(t *testing.T) {
 	fixture := newInstallFixture(t)
 	custom := filepath.Join(fixture.home, "custom-bin")
-	fixture.install(t, "--bin-dir", custom)
+	output := fixture.install(t, "--bin-dir", custom)
+	if strings.Contains(output, "  path:") {
+		t.Fatalf("--bin-dir registered a custom PATH entry:\n%s", output)
+	}
 	shim, err := os.Lstat(filepath.Join(custom, skills.BinaryName()))
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +221,14 @@ func TestInstallDryRunChangesNothing(t *testing.T) {
 	}
 	for _, path := range []string{skills.CanonicalBinary(), skills.CanonicalSkillDir(), skills.InstallManifestPath(), skills.PathShim(), skills.BackupRoot()} {
 		assertInstallMissing(t, path)
+	}
+}
+
+func TestInstallNoPathFlagIsAccepted(t *testing.T) {
+	fixture := newInstallFixture(t)
+	output := fixture.install(t, "--no-path")
+	if strings.Contains(output, "  path:") {
+		t.Fatalf("--no-path still reported a PATH update:\n%s", output)
 	}
 }
 

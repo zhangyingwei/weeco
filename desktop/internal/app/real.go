@@ -58,10 +58,12 @@ func RealServices(opts RealOptions) Services {
 		}
 	}
 	return Services{
-		Detector: &realDetector{opts: opts, src: src, srcErr: srcErr},
-		Skills:   realSkills{},
-		Config:   realConfig{},
-		Updater:  realUpdater{},
+		Detector:     &realDetector{opts: opts, src: src, srcErr: srcErr},
+		Skills:       realSkills{},
+		Integrations: realIntegrations{opts: opts},
+		Config:       realConfig{},
+		Models:       realModels{opts: opts},
+		Updater:      realUpdater{},
 		Info: Info{
 			Versions: versions,
 			Paths: Paths{
@@ -195,10 +197,26 @@ func ensureInstall(src skills.AssetSource) (skills.InstallReport, error) {
 	if err != nil {
 		return plan, err
 	}
-	if !plan.Changed {
-		return plan, nil
+	if plan.Changed {
+		report, err := skills.Install(src, skills.InstallOptions{})
+		if err != nil {
+			return report, err
+		}
+		plan = report
 	}
-	return skills.Install(src, skills.InstallOptions{})
+	// PATH is part of installing the App, not a warning the user has to fix
+	// later. The shim's directory goes on the user PATH on Windows; on other
+	// platforms RegisterUserPath is a no-op. A missing shim (for example when
+	// installShim failed) keeps the manual warning instead.
+	if _, err := os.Lstat(skills.PathShim()); err == nil {
+		changed, err := skills.RegisterUserPath(filepath.Dir(skills.PathShim()))
+		if err != nil {
+			plan.Warnings = append(plan.Warnings, "PATH: "+err.Error())
+		} else if changed {
+			plan.PathUpdated = true
+		}
+	}
+	return plan, nil
 }
 
 func bundleVersions(src *resourceSource, srcErr error) Versions {
@@ -237,6 +255,24 @@ type realDetector struct {
 	srcErr error
 }
 
+// desktopOptions are the root detector options both detection and model
+// discovery use, so they resolve binaries and the home directory the same way.
+func (o RealOptions) desktopOptions() []desktop.Option {
+	options := []desktop.Option{desktop.WithWeecoVersion(o.AppVersion)}
+	switch {
+	case o.Home != "":
+		options = append(options, desktop.WithHome(o.Home))
+	case os.Getenv("WEECO_HOME") == "":
+		if home, err := os.UserHomeDir(); err == nil {
+			options = append(options, desktop.WithHome(home))
+		}
+	}
+	if o.Runner != nil {
+		options = append(options, desktop.WithRunner(o.Runner))
+	}
+	return options
+}
+
 func (d *realDetector) Detect(ctx context.Context) (Report, error) {
 	// A recheck reinstalls a missing or stale canonical source before it
 	// detects, so the App's "重新检测会重新安装" text is true.
@@ -247,19 +283,7 @@ func (d *realDetector) Detect(ctx context.Context) (Report, error) {
 		_, installErr = ensureInstall(d.src)
 	}
 
-	options := []desktop.Option{desktop.WithWeecoVersion(d.opts.AppVersion)}
-	switch {
-	case d.opts.Home != "":
-		options = append(options, desktop.WithHome(d.opts.Home))
-	case os.Getenv("WEECO_HOME") == "":
-		if home, err := os.UserHomeDir(); err == nil {
-			options = append(options, desktop.WithHome(home))
-		}
-	}
-	if d.opts.Runner != nil {
-		options = append(options, desktop.WithRunner(d.opts.Runner))
-	}
-	rep, err := desktop.Detect(ctx, options...)
+	rep, err := desktop.Detect(ctx, d.opts.desktopOptions()...)
 	if err != nil {
 		return Report{}, err
 	}
@@ -277,14 +301,14 @@ func (d *realDetector) Detect(ctx context.Context) (Report, error) {
 }
 
 // pathWarning reports that the installed weeco is not reachable as "weeco"
-// from the environment Herdr and the Agents inherit. It never edits a shell
-// profile: it offers the line to copy.
+// from the environment Herdr and the Agents inherit. It never edits PATH
+// itself: it offers the command to copy.
 func pathWarning() (Finding, bool) {
 	shim := skills.PathShim()
 	canonical := skills.CanonicalBinary()
 	_, shimErr := os.Lstat(shim)
-	found, lookErr := exec.LookPath("weeco")
-	if shimErr == nil && lookErr == nil && sameExecutable(found, canonical) {
+	found, lookErr := lookPathInPATH("weeco")
+	if shimErr == nil && lookErr == nil && sameInstalledBinary(found, canonical) {
 		return Finding{}, false
 	}
 
@@ -325,9 +349,7 @@ func pathWarning() (Finding, bool) {
 func pathFix(shim string) (label, value, hint string) {
 	dir := filepath.Dir(shim)
 	if runtime.GOOS == "windows" {
-		return "复制 PATH 说明",
-			"将 %LOCALAPPDATA%\\Weeco\\bin 加入用户环境变量 Path，重新打开终端后重新检测。",
-			"weeco 不会自动修改用户环境变量"
+		return windowsPathCopy(dir)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		if rel, err := filepath.Rel(home, dir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
@@ -342,20 +364,82 @@ func pathFix(shim string) (label, value, hint string) {
 		"加入 shell 配置后重新打开终端，再重新检测"
 }
 
-func sameExecutable(a, b string) bool {
-	ra, err := filepath.EvalSymlinks(a)
-	if err != nil {
-		ra = a
-	}
-	rb, err := filepath.EvalSymlinks(b)
-	if err != nil {
-		rb = b
-	}
-	ra, rb = filepath.Clean(ra), filepath.Clean(rb)
+// windowsPathCopy returns a PowerShell command that appends dir to the user's
+// Path. It changes only the current user's value and leaves the system Path
+// alone; the App itself never writes the registry.
+func windowsPathCopy(dir string) (label, value, hint string) {
+	quoted := strings.ReplaceAll(dir, "'", "''")
+	return "复制 PATH 命令",
+		`$d = '` + quoted + `'; [string]$p = [Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', (($p.TrimEnd(';') + ';' + $d).TrimStart(';')), 'User') }`,
+		"在 PowerShell 中运行；只改当前用户的 Path，重开 Weeco 和终端后重新检测"
+}
+
+// lookPathInPATH searches PATH only. On Windows, exec.LookPath first checks the
+// current directory, where the App's own Weeco.exe matches "weeco" and returns
+// exec.ErrDot even when the shim is reachable through PATH. Herdr and the
+// Agents only inherit PATH, so the current directory must not count here.
+func lookPathInPATH(file string) (string, error) {
+	exts := []string{""}
 	if runtime.GOOS == "windows" {
-		return strings.EqualFold(ra, rb)
+		exts = pathExtensions()
 	}
-	return ra == rb
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			continue
+		}
+		for _, ext := range exts {
+			candidate := filepath.Join(dir, file+ext)
+			info, err := os.Stat(candidate)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
+				continue
+			}
+			return candidate, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+func pathExtensions() []string {
+	raw := os.Getenv("PATHEXT")
+	if raw == "" {
+		raw = ".COM;.EXE;.BAT;.CMD"
+	}
+	var exts []string
+	for _, ext := range strings.Split(raw, ";") {
+		ext = strings.TrimSpace(ext)
+		if ext == "" {
+			continue
+		}
+		if !strings.HasPrefix(ext, ".") {
+			ext = "." + ext
+		}
+		exts = append(exts, ext)
+	}
+	return exts
+}
+
+// sameInstalledBinary reports whether the PATH entry runs the canonical weeco.
+// os.SameFile compares the file identity behind hardlinks and symlinks; the
+// content fallback covers the Windows copy shim used when linking is not
+// possible across volumes.
+func sameInstalledBinary(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	if os.SameFile(ia, ib) {
+		return true
+	}
+	if ia.Size() != ib.Size() || ia.Size() == 0 {
+		return false
+	}
+	da, errA := os.ReadFile(a)
+	db, errB := os.ReadFile(b)
+	return errA == nil && errB == nil && bytes.Equal(da, db)
 }
 
 func mapReport(rep desktop.Report) Report {
@@ -541,7 +625,7 @@ func skillStateSummary(state SkillState, path string) string {
 	case SkillBroken:
 		return "链接目标已不存在，重新链接即可修复。"
 	case SkillUnlinked:
-		return "尚未链接；在 Agent 集成页勾选应用即可。"
+		return "尚未链接；在 Agent 集成页打开开关即可。"
 	case SkillSourceMissing:
 		return "唯一技能源缺失；重新检测会重新安装。"
 	case SkillSourceStale:
@@ -586,6 +670,41 @@ func installFinding(err error) Finding {
 			{Kind: ActionRecheck, Label: "重新检测"},
 		},
 	}
+}
+
+// --- model catalogs ------------------------------------------------------
+
+type realModels struct{ opts RealOptions }
+
+// Catalogs runs each Agent's own model command through the same login shell
+// detection uses. A per-Agent failure is carried in the catalog, not returned
+// as a service error, so one broken CLI does not hide the others.
+func (m realModels) Catalogs(ctx context.Context) (ModelCatalog, error) {
+	catalogs := desktop.DetectModelCatalogs(ctx, m.opts.desktopOptions()...)
+	return fromRootModelCatalogs(catalogs), nil
+}
+
+func fromRootModelCatalogs(catalogs []desktop.AgentModelCatalog) ModelCatalog {
+	out := ModelCatalog{Agents: make(map[string]AgentModelCatalog, len(catalogs))}
+	for _, cat := range catalogs {
+		models := make([]ModelOption, 0, len(cat.Models))
+		for _, model := range cat.Models {
+			models = append(models, ModelOption{
+				Value:        model.Value,
+				Label:        model.Label,
+				Efforts:      append([]string(nil), model.Efforts...),
+				EffortsKnown: model.EffortsKnown,
+			})
+		}
+		out.Agents[cat.Agent] = AgentModelCatalog{
+			Agent: cat.Agent, Source: cat.Source, Models: models,
+			DefaultModel:        cat.DefaultModel,
+			DefaultEfforts:      append([]string(nil), cat.DefaultEfforts...),
+			DefaultEffortsKnown: cat.DefaultEffortsKnown,
+			Error:               cat.Error, Warning: cat.Warning,
+		}
+	}
+	return out
 }
 
 // --- configuration -------------------------------------------------------
@@ -645,6 +764,14 @@ func fromRootConfig(cfg *config.Config) Config {
 // --- skill links ---------------------------------------------------------
 
 type realSkills struct{}
+
+// realIntegrations runs `herdr integration install` through the login shell
+// when the Agent switch is turned on. The App never uninstalls one.
+type realIntegrations struct{ opts RealOptions }
+
+func (r realIntegrations) Install(ctx context.Context, agent string) error {
+	return desktop.RunHerdrIntegration(ctx, "install", agent, r.opts.desktopOptions()...)
+}
 
 func (realSkills) Detect(agent string) (SkillStatus, error) {
 	id, err := skills.ParseAgent(agent)

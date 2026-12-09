@@ -7,6 +7,9 @@
   "macos": {
     "minimumSystemVersion": "13.0"
   },
+  "windows": {
+    "installerInclude": "installer.nsh"
+  },
   "linux": {
     "webview": false,
     "command": [

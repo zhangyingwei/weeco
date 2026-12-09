@@ -37,6 +37,21 @@ func waitFor(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 	}
 }
 
+// waitAgentIdle waits for an enable/disable request to finish and for the
+// frame that shows its result: the switch is back, in its final state.
+func waitAgentIdle(t *testing.T, a *App, tt *ui.Tester, ids ...string) {
+	t.Helper()
+	waitFor(t, tt, "the agent toggle", func() bool {
+		for _, id := range ids {
+			if st := a.agentByID(id); st != nil && st.busy.Peek() {
+				return false
+			}
+		}
+		return true
+	})
+	tt.Frame()
+}
+
 func waitReady(t *testing.T, a *App, tt *ui.Tester) {
 	t.Helper()
 	waitFor(t, tt, "the first report", func() bool {
@@ -50,6 +65,7 @@ func open(t *testing.T, m *app.Mock) (*App, *ui.Tester) {
 	tt := ui.NewTester(a.View, 1024, 720)
 	t.Cleanup(tt.Close)
 	waitReady(t, a, tt)
+	waitFor(t, tt, "the model catalog", func() bool { return a.modelsLoaded.Peek() })
 	tt.Advance(200 * time.Millisecond)
 	return a, tt
 }
@@ -69,7 +85,7 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
-// clickSettled clicks a level card and lets the editor under it finish
+// clickSettled clicks a level segment and lets the editor under it finish
 // its transition before the next interaction.
 func clickSettled(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
@@ -78,35 +94,37 @@ func clickSettled(t *testing.T, tt *ui.Tester, label string) {
 	tt.Frame()
 }
 
-func TestOverviewFindingsAndNormalItems(t *testing.T) {
+func TestOverviewShowsOnlyBasicEnvironment(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
 
-	if !tt.HasText("Codex 的 Herdr integration 需要更新") {
-		t.Fatalf("finding missing; texts %q", tt.Texts())
+	for _, text := range []string{"全局配置", "Herdr 安装与本地服务"} {
+		if !tt.HasText(text) {
+			t.Fatalf("basic check %q missing; texts %q", text, tt.Texts())
+		}
 	}
-	if !tt.HasText("警告") {
-		t.Errorf("warning badge is not named 警告")
+	// The App installs and owns the weeco CLI and skill source; Agent CLIs,
+	// links and integrations belong to the Agent page. None are routine
+	// overview rows.
+	for _, text := range []string{"weeco 安装", "唯一技能源", "Claude CLI"} {
+		if tt.HasText(text) {
+			t.Errorf("feature-owned item %q is still a routine check", text)
+		}
 	}
-	if !tt.HasText("需要处理") {
-		t.Errorf("section title 需要处理 missing")
+	if !tt.HasText("一切正常") {
+		t.Errorf("basic environment is not reported healthy; texts %q", tt.Texts())
+	}
+	// Skill links, Herdr integrations and the Herdr session belong to the
+	// Agent integration page, not the overview.
+	for _, text := range []string{"Codex 的技能链接", "Codex 的 Herdr integration", "Pi 的技能链接", "Herdr 会话"} {
+		if tt.HasText(text) {
+			t.Errorf("integration-only check %q is still on the overview", text)
+		}
 	}
 	// The app reads the global file only and never mentions project
 	// configuration, which does not take effect.
 	if tt.HasText("忽略了项目级配置") || tt.HasText("项目配置") {
 		t.Errorf("project-config notice still shows; texts %q", tt.Texts())
-	}
-	if tt.HasText("Herdr 与本地服务") {
-		t.Errorf("normal items start expanded")
-	}
-	click(t, tt, "复制命令")
-	if got := tt.Clipboard(); !strings.Contains(got, "herdr integration install codex") {
-		t.Errorf("clipboard = %q", got)
-	}
-	scroll(t, tt, 900)
-	click(t, tt, "正常项")
-	if !tt.HasText("Herdr 与本地服务") {
-		t.Errorf("normal items did not expand")
 	}
 
 	// ⌘R runs the check again and says so.
@@ -126,13 +144,36 @@ func TestDetectionShowsLoadingThenData(t *testing.T) {
 	tt := ui.NewTester(a.View, 1024, 720)
 	t.Cleanup(tt.Close)
 
-	if !tt.HasText("正在检测环境") {
-		t.Fatalf("loading state missing; texts %q", tt.Texts())
+	// The first frame is the checklist itself, with every row loading.
+	for _, text := range []string{"检查中", "全局配置", "Herdr 安装与本地服务"} {
+		if !tt.HasText(text) {
+			t.Fatalf("loading check list missing %q; texts %q", text, tt.Texts())
+		}
 	}
 	close(gate)
 	waitReady(t, a, tt)
-	if !tt.HasText("环境检查") {
+	if !tt.HasText("通过") || !tt.HasText("全局配置") {
 		t.Errorf("real content missing after load; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentPageShowsLoadingRows(t *testing.T) {
+	m := app.NewMock()
+	gate := make(chan struct{})
+	m.SetDetectGate(gate)
+	a := New(m.Services())
+	a.SetPage(PageAgents)
+	tt := ui.NewTester(a.View, 1024, 720)
+	t.Cleanup(tt.Close)
+
+	if !tt.HasText("检查中") || !tt.HasText("Claude") {
+		t.Fatalf("agent loading rows missing; texts %q", tt.Texts())
+	}
+	close(gate)
+	waitReady(t, a, tt)
+	if !tt.HasText("已安装") || !tt.HasText("Claude") {
+		t.Errorf("agent content missing after load; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
@@ -151,7 +192,7 @@ func TestDetectionErrorOffersRetry(t *testing.T) {
 	m.SetDetectError(nil)
 	click(t, tt, "重试")
 	waitReady(t, a, tt)
-	if !tt.HasText("环境检查") {
+	if !tt.HasText("全局配置") || !tt.HasText("通过") {
 		t.Errorf("retry did not recover; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
@@ -165,14 +206,14 @@ func TestOverviewAllGoodEmptyState(t *testing.T) {
 		t.Fatalf("mock-good has findings: %+v", openFindings(a.report.Peek()))
 	}
 	if !tt.HasText("一切正常") {
-		t.Errorf("empty state missing; texts %q", tt.Texts())
+		t.Errorf("all-good badge missing; texts %q", tt.Texts())
 	}
-	if !tt.HasText("在 Herdr 中调用 /weeco 开始协作") {
-		t.Errorf("Herdr hint missing")
+	if !tt.HasText("检查基础环境，确认 weeco 可以开始工作。") {
+		t.Errorf("overview header description missing")
 	}
-	click(t, tt, "配置成员")
-	if a.page.Peek() != PageMembers {
-		t.Errorf("page = %q, want members", a.page.Peek())
+	// Passing checks are still listed one by one.
+	if !tt.HasText("Herdr 安装与本地服务") {
+		t.Errorf("passing check list missing in the all-good state")
 	}
 	noUntracked(t, tt)
 }
@@ -290,69 +331,101 @@ func TestMembersValidationBlocksSave(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-// TestMembersCardsFitAndAdapt checks that the four levels stay in one
-// horizontal row and share the window width, at the narrow minimum and
+// TestMembersLevelSegmentsFitAndAdapt checks that the four level segments
+// stay in one horizontal row inside the window, at the narrow minimum and
 // when the window grows.
-func TestMembersCardsFitAndAdapt(t *testing.T) {
+func TestMembersLevelSegmentsFitAndAdapt(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
 
 	click(t, tt, "成员配置")
-	narrow := levelCardXs(t, tt)
+	narrow := levelSegmentXs(t, tt)
 	for i := 1; i < len(narrow); i++ {
 		if narrow[i] <= narrow[i-1] {
-			t.Fatalf("level cards are out of order: xs=%v", narrow)
+			t.Fatalf("level segments are out of order: xs=%v", narrow)
 		}
 	}
 	if narrow[3] >= 1024 {
-		t.Errorf("fourth card is outside the 1024 window: x=%v", narrow[3])
+		t.Errorf("fourth segment is outside the 1024 window: x=%v", narrow[3])
 	}
 
 	tt.Resize(1440, 900)
 	tt.Frame()
-	wide := levelCardXs(t, tt)
+	wide := levelSegmentXs(t, tt)
 	for i := 1; i < len(wide); i++ {
 		if wide[i] <= wide[i-1] {
-			t.Fatalf("level cards are out of order after growing: xs=%v", wide)
+			t.Fatalf("level segments are out of order after growing: xs=%v", wide)
 		}
 	}
 	if wide[3] <= narrow[3] {
-		t.Errorf("cards did not grow with the window: narrow=%v wide=%v", narrow[3], wide[3])
+		t.Errorf("segments did not grow with the window: narrow=%v wide=%v", narrow[3], wide[3])
 	}
 	if wide[3] >= 1440 {
-		t.Errorf("fourth card is outside the 1440 window: x=%v", wide[3])
+		t.Errorf("fourth segment is outside the 1440 window: x=%v", wide[3])
 	}
 
 	tt.Resize(820, 560)
 	tt.Frame()
-	small := levelCardXs(t, tt)
+	small := levelSegmentXs(t, tt)
 	for i := 1; i < len(small); i++ {
 		if small[i] <= small[i-1] {
-			t.Fatalf("level cards are out of order at the minimum: xs=%v", small)
+			t.Fatalf("level segments are out of order at the minimum: xs=%v", small)
 		}
 	}
 	if small[3] >= 820 {
-		t.Errorf("fourth card is outside the 820 window: x=%v", small[3])
+		t.Errorf("fourth segment is outside the 820 window: x=%v", small[3])
 	}
 	noUntracked(t, tt)
 }
 
-// levelCardXs returns the x of the four level names in order.
-func levelCardXs(t *testing.T, tt *ui.Tester) []float32 {
+// levelSegmentXs returns the x of the four level names in order.
+func levelSegmentXs(t *testing.T, tt *ui.Tester) []float32 {
 	t.Helper()
 	names := []string{"高级", "常规", "轻量", "临时"}
 	xs := make([]float32, len(names))
 	for i, name := range names {
 		r, ok := tt.Find(name)
 		if !ok {
-			t.Fatalf("%s card missing; texts %q", name, tt.Texts())
+			t.Fatalf("%s segment missing; texts %q", name, tt.Texts())
 		}
 		xs[i] = r.X
 	}
 	return xs
 }
 
-func TestMembersCardsSwitchLevels(t *testing.T) {
+func TestMembersLevelSwitchKeepsEditorInPlace(t *testing.T) {
+	m := app.NewMock()
+	_, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	before, ok := tt.Find("常规成员")
+	if !ok {
+		t.Fatalf("mid editor header missing; texts %q", tt.Texts())
+	}
+	click(t, tt, "高级")
+	// Sample while the old panel is still fading and the new one entering.
+	tt.Advance(60 * time.Millisecond)
+	during, ok := tt.Find("高级成员")
+	if !ok {
+		t.Fatalf("senior editor header missing during the transition; texts %q", tt.Texts())
+	}
+	tt.Advance(500 * time.Millisecond)
+	after, ok := tt.Find("高级成员")
+	if !ok {
+		t.Fatalf("senior editor header missing after the transition; texts %q", tt.Texts())
+	}
+	if diff := during.Y - after.Y; diff > 0.5 || diff < -0.5 {
+		t.Errorf("editor moved %.1fpt vertically during the switch (%.1f -> %.1f)", diff, during.Y, after.Y)
+	}
+	// The panel's top is the same whichever level is selected; the level
+	// row above it does not change height.
+	if diff := after.Y - before.Y; diff > 0.5 || diff < -0.5 {
+		t.Errorf("editor top changed between levels: %.1f -> %.1f", before.Y, after.Y)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersLevelSegmentsSwitchLevels(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
 
@@ -361,7 +434,7 @@ func TestMembersCardsSwitchLevels(t *testing.T) {
 		t.Fatalf("removed members controls still show; texts %q", tt.Texts())
 	}
 	if !tt.HasText("高级") || !tt.HasText("常规") || !tt.HasText("轻量") || !tt.HasText("临时") {
-		t.Fatalf("level cards missing; texts %q", tt.Texts())
+		t.Fatalf("level segments missing; texts %q", tt.Texts())
 	}
 	// Members are grouped by complexity (等级成员) and by work type
 	// (技能成员), where the fixed artist lives.
@@ -371,9 +444,9 @@ func TestMembersCardsSwitchLevels(t *testing.T) {
 	if tt.HasText("内置员工") {
 		t.Errorf("artist is not an employee category; texts %q", tt.Texts())
 	}
-	// Every card summarizes its level, whether or not it is the one shown.
+	// Each level segment's accessible label carries its own counts.
 	if !tt.HasText("高级，2 个候选") || !tt.HasText("常规，1 个候选") {
-		t.Fatalf("level card counts missing; texts %q", tt.Texts())
+		t.Fatalf("level segment counts missing; texts %q", tt.Texts())
 	}
 	// Mid is the default level, so its header shows and Senior's does not.
 	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
@@ -381,72 +454,212 @@ func TestMembersCardsSwitchLevels(t *testing.T) {
 	}
 	clickSettled(t, tt, "高级")
 	if !tt.HasText("高级成员") || tt.HasText("常规成员") {
-		t.Errorf("senior card content wrong; texts %q", tt.Texts())
+		t.Errorf("senior level content wrong; texts %q", tt.Texts())
 	}
 	clickSettled(t, tt, "常规")
 	if !tt.HasText("常规成员") || tt.HasText("高级成员") {
-		t.Errorf("mid card did not come back; texts %q", tt.Texts())
+		t.Errorf("mid level did not come back; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
 
-func TestAgentLinkAndUnlink(t *testing.T) {
+func TestAgentSwitchLinksAndOnlyUnlinks(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
+	const piSwitch = "为 Pi 启用 weeco 技能与 Herdr integration"
 
 	click(t, tt, "Agent 集成")
-	if !tt.HasText("Pi") || !tt.HasText("未链接") {
+	if !tt.HasText("Pi") {
 		t.Fatalf("agents page incomplete; texts %q", tt.Texts())
 	}
-	click(t, tt, "为 Pi 应用 weeco 技能")
+	if tt.Checked(piSwitch) {
+		t.Fatalf("Pi switch starts on")
+	}
+	click(t, tt, piSwitch)
+	waitAgentIdle(t, a, tt, "pi")
 	if m.LinkCalls() != 1 {
 		t.Fatalf("link calls = %d", m.LinkCalls())
+	}
+	if m.IntegrationInstallCalls() != 1 {
+		t.Errorf("integration install calls = %d, want 1", m.IntegrationInstallCalls())
 	}
 	if got := a.agentByID("pi").report.Peek().Skill.State; got != app.SkillLinked {
 		t.Errorf("Pi skill = %s, want linked", got)
 	}
-	if !tt.HasText("已链接 weeco 技能到 Pi") {
-		t.Errorf("link toast missing")
+	if got := a.agentByID("pi").report.Peek().HerdrIntegration.State; got != "current" {
+		t.Errorf("Pi integration = %s, want current", got)
+	}
+	if !tt.Checked(piSwitch) {
+		t.Errorf("switch or summary did not turn on; texts %q", tt.Texts())
+	}
+	if !tt.HasText("已启用 Pi") {
+		t.Errorf("enable toast missing")
 	}
 
-	// Unlink from the same check box.
-	if err := tt.Click("为 Pi 应用 weeco 技能"); err != nil {
-		t.Fatalf("unlink click: %v", err)
-	}
+	// Turning off only removes the skill link; Herdr integration is left
+	// exactly as it was.
+	click(t, tt, piSwitch)
+	waitAgentIdle(t, a, tt, "pi")
 	if m.UnlinkCalls() != 1 {
 		t.Fatalf("unlink calls = %d", m.UnlinkCalls())
+	}
+	if m.IntegrationInstallCalls() != 1 {
+		t.Errorf("turning off ran integration install again")
 	}
 	if got := a.agentByID("pi").report.Peek().Skill.State; got != app.SkillUnlinked {
 		t.Errorf("Pi skill = %s, want unlinked", got)
 	}
+	if got := a.agentByID("pi").report.Peek().HerdrIntegration.State; got != "current" {
+		t.Errorf("turning off changed integration to %s", got)
+	}
+	if tt.Checked(piSwitch) {
+		t.Errorf("switch or summary did not turn off; texts %q", tt.Texts())
+	}
 	noUntracked(t, tt)
 }
 
-func TestAgentCopyIsNotAppliedAndReplacesAfterConfirm(t *testing.T) {
+func TestAgentSwitchShowsLoadingBeforeChanging(t *testing.T) {
 	m := app.NewMock()
-	m.SetAgentSkill("pi", app.SkillCopy)
+	m.SetIntegrationDelay(250 * time.Millisecond)
+	a, tt := open(t, m)
+	const piSwitch = "为 Pi 启用 weeco 技能与 Herdr integration"
+
+	click(t, tt, "Agent 集成")
+	click(t, tt, piSwitch)
+	tt.Frame()
+	if !a.agentByID("pi").busy.Peek() {
+		t.Fatal("agent toggle is not busy after the click")
+	}
+	if _, ok := tt.Find("正在为 Pi 切换"); !ok {
+		t.Fatalf("loading indicator missing while the toggle runs; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find(piSwitch); ok {
+		t.Errorf("switch is still shown while the toggle runs")
+	}
+	waitAgentIdle(t, a, tt, "pi")
+	if !tt.Checked(piSwitch) {
+		t.Errorf("switch did not turn on after the toggle finished; texts %q", tt.Texts())
+	}
+	if m.LinkCalls() != 1 || m.IntegrationInstallCalls() != 1 {
+		t.Errorf("link/install = %d/%d", m.LinkCalls(), m.IntegrationInstallCalls())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentSwitchDoesNotReinstallCurrentIntegration(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+	const claudeSwitch = "为 Claude 启用 weeco 技能与 Herdr integration"
+
+	click(t, tt, "Agent 集成")
+	click(t, tt, claudeSwitch)
+	waitAgentIdle(t, a, tt, "claude")
+	click(t, tt, claudeSwitch)
+	waitAgentIdle(t, a, tt, "claude")
+	if m.LinkCalls() != 1 || m.UnlinkCalls() != 1 {
+		t.Fatalf("link/unlink = %d/%d", m.LinkCalls(), m.UnlinkCalls())
+	}
+	if m.IntegrationInstallCalls() != 0 {
+		t.Errorf("already-current integration was installed again")
+	}
+	if got := a.agentByID("claude").report.Peek().HerdrIntegration.State; got != "current" {
+		t.Errorf("Claude integration = %s, want current", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentSwitchLeavesOverviewToBasicChecks(t *testing.T) {
+	m := app.NewMock()
 	a, tt := open(t, m)
 
 	click(t, tt, "Agent 集成")
-	if tt.Checked("为 Pi 应用 weeco 技能") {
+	click(t, tt, "为 Pi 启用 weeco 技能与 Herdr integration")
+	waitAgentIdle(t, a, tt, "pi")
+	click(t, tt, "概览")
+	if tt.HasText("Pi 的技能链接") || tt.HasText("Pi 的技能链接尚未就绪") {
+		t.Errorf("skill check belongs to the Agent page, not the overview")
+	}
+	if !tt.HasText("一切正常") {
+		t.Errorf("basic environment should stay healthy; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentRowShowsCLIProbeProblem(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+	rep := a.report.Peek()
+	for i := range rep.Agents {
+		if rep.Agents[i].ID != "claude" {
+			continue
+		}
+		rep.Agents[i].Findings = append(rep.Agents[i].Findings, app.Finding{
+			ID: "agent.claude.probe_failed", Severity: app.SeverityWarning,
+			Summary: "claude --version 探测失败。",
+		})
+	}
+	a.setReport(rep)
+
+	click(t, tt, "Agent 集成")
+	if !tt.HasText("claude --version 探测失败。") {
+		t.Errorf("CLI probe problem missing from the Agent row; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentEnableReportsIntegrationFailure(t *testing.T) {
+	m := app.NewMock()
+	m.SetIntegrationError(errors.New("herdr failed"))
+	a, tt := open(t, m)
+	const piSwitch = "为 Pi 启用 weeco 技能与 Herdr integration"
+
+	click(t, tt, "Agent 集成")
+	click(t, tt, piSwitch)
+	waitAgentIdle(t, a, tt, "pi")
+	if got := a.agentByID("pi").report.Peek().Skill.State; got != app.SkillLinked {
+		t.Errorf("Pi skill = %s, want linked", got)
+	}
+	if got := a.agentByID("pi").report.Peek().HerdrIntegration.State; got != "not_installed" {
+		t.Errorf("failed install changed integration to %s", got)
+	}
+	if tt.Checked(piSwitch) {
+		t.Errorf("switch stayed on although the integration is not ready")
+	}
+	if !tt.HasText("无法启用 Pi：herdr failed") {
+		t.Errorf("integration failure toast missing; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentEnableAutomaticallyReplacesCopy(t *testing.T) {
+	m := app.NewMock()
+	m.SetAgentSkill("pi", app.SkillCopy)
+	a, tt := open(t, m)
+	const piSwitch = "为 Pi 启用 weeco 技能与 Herdr integration"
+
+	click(t, tt, "Agent 集成")
+	if tt.Checked(piSwitch) {
 		t.Errorf("a copy is checked as applied")
 	}
-	if !tt.HasText("副本（非链接）") {
-		t.Fatalf("copy state is not labeled: %q", tt.Texts())
-	}
-	click(t, tt, "为 Pi 应用 weeco 技能")
-	if !tt.HasText("Pi 的 weeco 技能是副本") || !tt.HasText("这是副本，不是链接；替换前会备份。") {
-		t.Fatalf("copy confirmation missing: %q", tt.Texts())
-	}
-	click(t, tt, "备份并替换")
+	click(t, tt, piSwitch)
+	waitAgentIdle(t, a, tt, "pi")
 	if m.ReplacementCalls() != 1 {
 		t.Errorf("replacement calls = %d", m.ReplacementCalls())
+	}
+	if m.IntegrationInstallCalls() != 1 {
+		t.Errorf("integration install calls = %d, want 1", m.IntegrationInstallCalls())
 	}
 	if got := a.agentByID("pi").report.Peek().Skill.State; got != app.SkillLinked {
 		t.Errorf("Pi state = %s, want linked", got)
 	}
-	if !tt.Checked("为 Pi 应用 weeco 技能") {
-		t.Errorf("checkbox not checked after replacing the copy")
+	if got := a.agentByID("pi").report.Peek().HerdrIntegration.State; got != "current" {
+		t.Errorf("Pi integration = %s, want current", got)
+	}
+	if !tt.Checked(piSwitch) {
+		t.Errorf("switch not on after replacing the copy")
+	}
+	if !tt.HasText("已启用 Pi") {
+		t.Errorf("enable toast missing")
 	}
 	noUntracked(t, tt)
 }
@@ -455,77 +668,40 @@ func TestAgentAllInstalledHidesUninstalledGroup(t *testing.T) {
 	m := app.NewMockGood()
 	_, tt := open(t, m)
 	click(t, tt, "Agent 集成")
-	if tt.HasText("未安装的 Agent") {
+	if tt.HasText("未安装") {
 		t.Errorf("empty uninstalled group still shows")
 	}
 	noUntracked(t, tt)
 }
 
-func TestAgentConflictDialog(t *testing.T) {
+func TestAgentSwitchAutomaticallyResolvesConflict(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
+	const codexSwitch = "为 Codex 启用 weeco 技能与 Herdr integration"
 
 	click(t, tt, "Agent 集成")
-	if !tt.HasText("冲突") {
-		t.Fatalf("no conflict badge; texts %q", tt.Texts())
-	}
-	click(t, tt, "为 Codex 应用 weeco 技能")
-	if !tt.HasText("Codex 的技能链接冲突") {
-		t.Fatalf("conflict dialog missing; texts %q", tt.Texts())
-	}
-	click(t, tt, "查看差异")
-	if !tt.HasText("文件比较（现有 ↔ 唯一技能源）") || !tt.HasText("SKILL.md") || !tt.HasText("不同") {
-		t.Errorf("real file diff missing; texts %q", tt.Texts())
-	}
-	click(t, tt, "备份并替换")
+	click(t, tt, codexSwitch)
+	waitAgentIdle(t, a, tt, "codex")
 	if m.ReplacementCalls() != 1 {
 		t.Errorf("replacement calls = %d", m.ReplacementCalls())
+	}
+	if m.IntegrationInstallCalls() != 1 {
+		t.Errorf("integration install calls = %d, want 1", m.IntegrationInstallCalls())
 	}
 	if got := a.agentByID("codex").report.Peek().Skill.State; got != app.SkillLinked {
 		t.Errorf("Codex skill = %s, want linked", got)
 	}
-	if tt.HasText("文件比较（现有 ↔ 唯一技能源）") {
-		t.Errorf("dialog still open")
+	if got := a.agentByID("codex").report.Peek().HerdrIntegration.State; got != "current" {
+		t.Errorf("Codex integration = %s, want current", got)
 	}
-	noUntracked(t, tt)
-}
-
-func TestEscapeClosesConflictAndKeepsConflict(t *testing.T) {
-	m := app.NewMock()
-	a, tt := open(t, m)
-
-	click(t, tt, "Agent 集成")
-	click(t, tt, "为 Codex 应用 weeco 技能")
-	if !tt.HasText("Codex 的技能链接冲突") {
-		t.Fatalf("dialog missing")
+	if !tt.Checked(codexSwitch) {
+		t.Errorf("switch not on after resolving the conflict")
 	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if tt.HasText("Codex 的技能链接冲突") {
-		t.Errorf("Escape did not close the dialog")
+	if !tt.HasText("已启用 Codex") {
+		t.Errorf("enable toast missing")
 	}
-	if got := a.agentByID("codex").report.Peek().Skill.State; got != app.SkillConflict {
-		t.Errorf("Escape changed the link state to %s", got)
-	}
-	if a.agentByID("codex").link.Peek() {
-		t.Errorf("checkbox stayed checked after cancelling")
-	}
-	noUntracked(t, tt)
-}
-
-func TestAgentDiffReadErrorIsShown(t *testing.T) {
-	m := app.NewMock()
-	m.SetDiffError(errors.New("permission denied"))
-	_, tt := open(t, m)
-
-	click(t, tt, "Agent 集成")
-	click(t, tt, "为 Codex 应用 weeco 技能")
-	click(t, tt, "查看差异")
-	if !tt.HasText("无法读取差异：permission denied") {
-		t.Errorf("diff error missing; texts %q", tt.Texts())
-	}
-	if tt.HasText("SKILL.md") {
-		t.Errorf("fake diff rows shown after a read error")
+	if tt.HasText("冲突") || tt.HasText("备份并替换") {
+		t.Errorf("the switch should not ask the user to explain or resolve the conflict; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
@@ -636,9 +812,9 @@ func TestMembersDragReordersAndReachesTheEnd(t *testing.T) {
 	if !ok {
 		t.Fatalf("drag handle missing; texts %q", tt.Texts())
 	}
-	dst, ok := tt.Find("候选卡片 2")
+	dst, ok := tt.Find("候选组 2")
 	if !ok {
-		t.Fatalf("second card missing; texts %q", tt.Texts())
+		t.Fatalf("second candidate group missing; texts %q", tt.Texts())
 	}
 	// Dropping on the lower half of the second card puts the first
 	// candidate after it, which the up and down buttons cannot do.
@@ -658,7 +834,7 @@ func TestMembersDragReordersAndReachesTheEnd(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestMembersCardsSummarizeProblems(t *testing.T) {
+func TestMembersLevelSegmentsSummarizeProblems(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
 
@@ -667,10 +843,16 @@ func TestMembersCardsSummarizeProblems(t *testing.T) {
 	scroll(t, tt, 220)
 	click(t, tt, "添加候选")
 	// Both new candidates are Claude with the CLI default model, so the
-	// third repeats the second: the mid card and the panel both say one
+	// third repeats the second: the mid segment and the panel both say one
 	// problem.
 	if !tt.HasText("常规，3 个候选，1 个问题") {
-		t.Fatalf("mid card summary missing; texts %q", tt.Texts())
+		t.Fatalf("mid segment summary missing; texts %q", tt.Texts())
+	}
+	if !tt.HasText("3 个候选 · 1 个问题") {
+		t.Errorf("level summary does not state the counts without the level name; texts %q", tt.Texts())
+	}
+	if tt.HasText("常规 · 3 个候选") {
+		t.Errorf("level summary still repeats the level name; texts %q", tt.Texts())
 	}
 	if !tt.HasText("1 处问题") {
 		t.Errorf("panel problem badge missing; texts %q", tt.Texts())
@@ -678,24 +860,184 @@ func TestMembersCardsSummarizeProblems(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestAgentNotInstalledCollapsed(t *testing.T) {
+func TestMembersLevelCopyExplainsEachLevel(t *testing.T) {
+	m := app.NewMock()
+	_, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	if !tt.HasText("候选 1 为主选；启动失败后自动尝试下一个候选。") {
+		t.Errorf("fallback hint missing; texts %q", tt.Texts())
+	}
+	if tt.HasText("失败后自动切换") {
+		t.Errorf("old fallback wording still shows; texts %q", tt.Texts())
+	}
+	if !tt.HasText("常规：需求明确、改动局限在一个模块或接口。未指定等级时使用常规。") {
+		t.Errorf("default level description missing; texts %q", tt.Texts())
+	}
+	if !tt.HasText("画师默认使用 Codex，可换成其他 Agent；单候选，没有备选。") {
+		t.Errorf("artist hint missing; texts %q", tt.Texts())
+	}
+	for _, old := range []string{"资深", "中级", "初级"} {
+		if tt.HasText(old) {
+			t.Errorf("old level term %q still shows; texts %q", old, tt.Texts())
+		}
+	}
+
+	clickSettled(t, tt, "高级")
+	if !tt.HasText("高级：需求不全、跨模块、根因不明、方案设计或高风险任务。") {
+		t.Errorf("senior description missing; texts %q", tt.Texts())
+	}
+	if tt.HasText("未指定等级时使用常规。") {
+		t.Errorf("default note shows on a non-default level; texts %q", tt.Texts())
+	}
+	clickSettled(t, tt, "轻量")
+	if !tt.HasText("轻量：机械、单文件、规则明确。") {
+		t.Errorf("junior description missing; texts %q", tt.Texts())
+	}
+	clickSettled(t, tt, "临时")
+	if !tt.HasText("临时：一次性信息或动作，没有可复用交付物。") {
+		t.Errorf("temp description missing; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersLevelSegmentsShowProblemDots(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	// Make a duplicate in senior: two added Claude candidates match each
+	// other, but neither matches senior's existing Claude/Opus row.
+	clickSettled(t, tt, "高级")
+	scroll(t, tt, 340)
+	click(t, tt, "添加候选")
+	scroll(t, tt, 260)
+	click(t, tt, "添加候选")
+	if n := a.levelProblemCount("senior"); n != 1 {
+		t.Fatalf("senior problems = %d, want 1", n)
+	}
+	scroll(t, tt, -1200)
+	clickSettled(t, tt, "常规")
+	if !tt.HasText("高级有1个问题") {
+		t.Fatalf("problem dot on the non-current level missing; texts %q", tt.Texts())
+	}
+	if tt.HasText("常规有1个问题") {
+		t.Errorf("mid shows a problem dot without problems; texts %q", tt.Texts())
+	}
+	dot, ok := tt.Find("高级有1个问题")
+	if !ok {
+		t.Fatalf("problem dot has no bounds")
+	}
+	if dot.W > 7 || dot.H > 7 {
+		t.Errorf("problem dot is %.1fx%.1f, want 6x6", dot.W, dot.H)
+	}
+	noUntracked(t, tt)
+}
+
+// TestMembersLevelSegmentsFitWithAllProblemDots is the widest the level row
+// gets: every segment has a dot and is at least one candidate over its
+// normal width. At the 700pt minimum it must still be one row inside the
+// window.
+func TestMembersLevelSegmentsFitWithAllProblemDots(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	for _, level := range app.LevelNames {
+		candidate := app.Candidate{Agent: "claude", Model: "sonnet", Effort: "medium"}
+		cfg.Levels[level] = []app.Candidate{candidate, candidate}
+	}
+	m.SetConfig(cfg)
+
+	a, tt := open(t, m)
+	tt.Resize(700, 560)
+	tt.Frame()
+	click(t, tt, "成员配置")
+	tt.Frame()
+	for _, level := range app.LevelNames {
+		if n := a.levelProblemCount(level); n != 1 {
+			t.Fatalf("%s problems = %d, want 1", level, n)
+		}
+	}
+	labels := []string{
+		"高级，2 个候选，1 个问题",
+		"常规，2 个候选，1 个问题",
+		"轻量，2 个候选，1 个问题",
+		"临时，2 个候选，1 个问题",
+	}
+	firstY := float32(-1)
+	for _, label := range labels {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("segment %q missing at 700x560; texts %q", label, tt.Texts())
+		}
+		if r.X < 0 || r.X+r.W > 700 {
+			t.Errorf("segment %q outside the 700 window: %.1f..%.1f", label, r.X, r.X+r.W)
+		}
+		if firstY < 0 {
+			firstY = r.Y
+		} else if r.Y < firstY-1 || r.Y > firstY+1 {
+			t.Errorf("segment %q is not on the level row: y=%.1f, row y=%.1f", label, r.Y, firstY)
+		}
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersUninstalledAgentWarnsButSaves(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "Agent，Claude")
+	click(t, tt, "OMP")
+	if got := a.draft().Levels["mid"][0].Agent; got != "omp" {
+		t.Fatalf("mid agent = %q, want omp", got)
+	}
+	if !tt.HasText("未检测到 OMP CLI；这个候选启动时会失败。") {
+		t.Fatalf("uninstalled Agent warning missing; texts %q", tt.Texts())
+	}
+	// OMP's CLI default model does not list medium; pick a supported one so
+	// the only thing under test is the availability warning.
+	click(t, tt, "思考强度，低")
+	tt.Frame()
+	if !tt.HasText("未检测到 OMP CLI；这个候选启动时会失败。") {
+		t.Errorf("warning vanished after an unrelated edit; texts %q", tt.Texts())
+	}
+	if len(a.problems()) != 0 {
+		t.Errorf("availability warning became a validation problem: %+v", a.problems())
+	}
+	tt.Key(ui.Cmd, ui.KeyS)
+	if m.Saves() != 1 {
+		t.Errorf("saves = %d, want 1: the warning must not block saving", m.Saves())
+	}
+
+	// The artist says the same thing in its own words.
+	scroll(t, tt, 400)
+	click(t, tt, "Agent，Codex")
+	click(t, tt, "OMP")
+	if got := a.draft().Artist.Agent; got != "omp" {
+		t.Fatalf("artist agent = %q, want omp", got)
+	}
+	if !tt.HasText("未检测到 OMP CLI；画师启动会失败。") {
+		t.Errorf("artist availability warning missing; texts %q", tt.Texts())
+	}
+	if len(a.problems()) != 0 {
+		t.Errorf("artist warning became a validation problem: %+v", a.problems())
+	}
+	tt.Key(ui.Cmd, ui.KeyS)
+	if m.Saves() != 2 {
+		t.Errorf("saves = %d, want 2 after the artist warning", m.Saves())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAgentUninstalledAlwaysListed(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
 
 	click(t, tt, "Agent 集成")
-	if tt.HasText("未检测到 CLI") {
-		t.Errorf("uninstalled agents start expanded")
+	if !tt.HasText("未检测到 CLI") {
+		t.Errorf("uninstalled agents are not listed; texts %q", tt.Texts())
 	}
-	scroll(t, tt, 900)
-	click(t, tt, "未安装的 Agent")
-	if !tt.HasText("OMP") || !tt.HasText("未检测到 CLI") {
-		t.Errorf("uninstalled section did not expand; texts %q", tt.Texts())
-	}
-	tt.Resize(1024, 1000)
-	tt.Frame()
-	at := ui.Point{X: 700, Y: 420}
-	tt.Scroll(at, 0, -3000)
-	tt.Frame()
+	scroll(t, tt, 2000)
 	if err := tt.Click("安装文档"); err != nil {
 		t.Fatalf("click install docs: %v", err)
 	}
@@ -779,7 +1121,7 @@ func TestPagesRenderInDarkModeAndLessMotion(t *testing.T) {
 func TestNarrowWindowKeepsAllPages(t *testing.T) {
 	m := app.NewMock()
 	_, tt := open(t, m)
-	tt.Resize(820, 560)
+	tt.Resize(700, 560)
 	for _, label := range []string{"成员配置", "Agent 集成", "关于", "概览"} {
 		click(t, tt, label)
 		if !tt.HasText("Weeco") {
@@ -888,14 +1230,158 @@ func TestMembersModelPullDownChooses(t *testing.T) {
 
 	click(t, tt, "成员配置")
 	click(t, tt, "选择模型")
-	click(t, tt, "claude-opus-4-5")
-	if got := a.draft().Levels["mid"][0].Model; got != "claude-opus-4-5" {
-		t.Fatalf("model = %q after choosing from the pull-down, want claude-opus-4-5", got)
+	click(t, tt, "Opus")
+	if got := a.draft().Levels["mid"][0].Model; got != "opus" {
+		t.Fatalf("model = %q after choosing from the pull-down, want opus", got)
 	}
 	click(t, tt, "选择模型")
 	click(t, tt, "默认")
 	if got := a.draft().Levels["mid"][0].Model; got != "" {
 		t.Fatalf("model = %q after choosing the default, want empty", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersEffortFollowsTheChosenModel(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	if _, ok := tt.Find("思考强度，极高"); !ok {
+		t.Fatalf("Sonnet's high efforts missing; texts %q", tt.Texts())
+	}
+	click(t, tt, "选择模型")
+	click(t, tt, "Haiku")
+	tt.Frame()
+	if _, ok := tt.Find("思考强度，极高"); ok {
+		t.Errorf("Haiku still offers efforts its CLI does not list; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("思考强度，最高"); ok {
+		t.Errorf("Haiku still offers max effort; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("思考强度，中"); !ok {
+		t.Errorf("Haiku's supported efforts missing; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("思考强度，高"); !ok {
+		t.Errorf("Haiku's high effort missing; texts %q", tt.Texts())
+	}
+	if got := a.draft().Levels["mid"][0].Effort; got != "medium" {
+		t.Errorf("effort changed to %q after choosing Haiku, want medium", got)
+	}
+
+	click(t, tt, "选择模型")
+	click(t, tt, "Opus")
+	tt.Frame()
+	if _, ok := tt.Find("思考强度，极高"); !ok {
+		t.Errorf("Opus's efforts missing after switching back; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("思考强度，最高"); !ok {
+		t.Errorf("Opus's max effort missing after switching back; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersAgentSwitchClearsAnUnknownModel(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "Agent，Claude")
+	click(t, tt, "Codex")
+	if got := a.draft().Levels["mid"][0].Model; got != "" {
+		t.Errorf("model = %q after switching to Codex, want the CLI default", got)
+	}
+	if !tt.HasText("Agent，Codex") {
+		t.Errorf("agent row did not follow the menu; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersCatalogFailureIsExplicit(t *testing.T) {
+	m := app.NewMock()
+	m.SetModelError(errors.New("claude 的模型命令超时"))
+	_, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	if !tt.HasText("claude 的模型命令超时") {
+		t.Fatalf("catalog failure missing; texts %q", tt.Texts())
+	}
+	if !tt.HasText("重新读取") {
+		t.Errorf("catalog refresh action missing; texts %q", tt.Texts())
+	}
+	// No built-in list may appear when the CLI did not answer.
+	if tt.HasText("Sonnet") || tt.HasText("Opus") || tt.HasText("Haiku") {
+		t.Errorf("built-in models used after a failed catalog; texts %q", tt.Texts())
+	}
+	click(t, tt, "选择模型")
+	if tt.HasText("Sonnet") || tt.HasText("Opus") {
+		t.Errorf("failed catalog menu still lists models; texts %q", tt.Texts())
+	}
+	if !tt.HasText("默认") {
+		t.Errorf("default option missing from the failed-catalog menu")
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersCatalogErrorFitsMinimumWindow(t *testing.T) {
+	m := app.NewMock()
+	m.SetModelError(errors.New(strings.Repeat("模型目录读取失败；", 20)))
+	_, tt := open(t, m)
+
+	tt.Resize(700, 560)
+	tt.Frame()
+	click(t, tt, "成员配置")
+	tt.Frame()
+	if !tt.HasText("重新读取") {
+		t.Fatalf("catalog refresh action missing; texts %q", tt.Texts())
+	}
+	r, ok := tt.Find("重新读取")
+	if !ok {
+		t.Fatalf("catalog refresh button has no bounds")
+	}
+	if r.X < 0 || r.X+r.W > 700 {
+		t.Fatalf("catalog refresh button outside the 700 window: %.1f..%.1f", r.X, r.X+r.W)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersDynamicEffortValidationBlocksSave(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Levels["mid"] = []app.Candidate{{Agent: "claude", Model: "haiku", Effort: "max"}}
+	m.SetConfig(cfg)
+
+	a, tt := open(t, m)
+	click(t, tt, "成员配置")
+	if len(a.problems()) == 0 {
+		t.Fatalf("a model/effort pair its CLI rejects was not flagged")
+	}
+	if !tt.HasText("不支持思考强度") {
+		t.Errorf("inline effort problem missing; texts %q", tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyS)
+	if m.Saves() != 0 {
+		t.Fatalf("saves = %d, want 0 while the model does not support the effort", m.Saves())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersCustomModelExplainsItsUnknownEfforts(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员配置")
+	click(t, tt, "模型")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("my-custom-model")
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if got := a.draft().Levels["mid"][0].Model; got != "my-custom-model" {
+		t.Fatalf("model = %q after typing a custom value, want my-custom-model", got)
+	}
+	if !tt.HasText(`模型 "my-custom-model" 不在 Claude 的 CLI 列表中`) {
+		t.Errorf("custom model notice missing; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }

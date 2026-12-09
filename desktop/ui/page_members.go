@@ -10,8 +10,8 @@ import (
 	"weeco/desktop/internal/app"
 )
 
-// levelNames is the human name of each level; levelShort names them on the
-// cards, where the section already says they are members.
+// levelNames is the human name of each level; levelShort is the two-character
+// form the picker and the level row use, where space is tight.
 var levelNames = map[string]string{
 	"senior": "高级成员",
 	"mid":    "常规成员",
@@ -26,21 +26,21 @@ var levelShort = map[string]string{
 	"temp":   "临时",
 }
 
+// levelDescriptions is the standard of each level, from the team model:
+// what kind of task it fits. It sits under the segments, so the names alone
+// are not the only signal of what a level means.
+var levelDescriptions = map[string]string{
+	"senior": "高级：需求不全、跨模块、根因不明、方案设计或高风险任务。",
+	"mid":    "常规：需求明确、改动局限在一个模块或接口。",
+	"junior": "轻量：机械、单文件、规则明确。",
+	"temp":   "临时：一次性信息或动作，没有可复用交付物。",
+}
+
+const defaultLevelNote = "未指定等级时使用常规。"
+
 // The candidate editor is a grouped list, as Settings is: a small section
-// header with an action menu, then one inset group of 44pt rows.
+// header with an action menu, then one inset group of 52pt rows.
 var (
-	groupBG       = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E"))
-	settingsGroup = s.Of(
-		s.Width(s.Fill), s.Direction(s.Vertical), s.Radius(10),
-		s.Background(groupBG), s.BorderWidth(1), s.BorderColor(separator),
-		s.Overflow(s.Clip),
-	)
-	settingsRow = s.Of(
-		s.Width(s.Fill), s.Height(44), s.Direction(s.Horizontal), s.Align(s.Center),
-		s.Padding(0, 16), s.Gap(8), s.Hover(s.Background(hoverRow)),
-	)
-	// controlRowStyle is a row whose control takes the pointer, not the
-	// row itself: the model's combo box lights its field and arrow.
 	controlRowStyle = s.Of(settingsRow, s.Hover())
 	// popupButton is the trailing part of a menu row: the current value and
 	// the up/down chevrons of AppKit's NSPopUpButton. The row is the hit
@@ -52,9 +52,12 @@ var (
 	)
 	popupValue = s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoWrap(true), s.MaxLines(1))
 	// comboPanel and comboItem match the drawn menu MyGo shows for a
-	// pop-up button, so the model's choices look like every other menu.
+	// pop-up button, so the model's choices look like every other menu. The
+	// width leaves room for full "model · provider" labels, which run far
+	// longer than CLI aliases.
 	comboPanel = s.Of(
-		s.Padding(4), s.Radius(8), s.MinWidth(200), s.MaxWidth(340), s.Overflow(s.Scroll),
+		s.Padding(4), s.Radius(8), s.MinWidth(200), s.MaxWidth(440), s.MaxHeight(360),
+		s.Overflow(s.Scroll),
 		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.16)}),
 	)
@@ -81,167 +84,27 @@ var (
 		s.TextAlign(s.End), s.FontSize(13), s.TextColor(s.Palette.Text),
 	)
 	addRow = s.Of(
-		s.Width(s.Fill), s.Height(40), s.Direction(s.Horizontal), s.Align(s.Center),
-		s.Justify(s.Start), s.Padding(0, 16), s.Gap(8), s.Radius(8),
-		s.Background(s.Transparent), s.BorderWidth(0),
-		s.Hover(s.Background(hoverRow)),
+		settingsRow, s.Background(s.Transparent), s.BorderWidth(0),
+		s.Justify(s.Start),
 		s.Pressed(s.Background(s.Palette.SurfacePressed)),
 	)
-	artistRow = s.Of(
-		s.Width(s.Fill), s.Height(52), s.Direction(s.Horizontal), s.Align(s.Center),
-		s.Padding(0, 16), s.Gap(12),
+	// catalogRefreshButton is the small retry link beside a catalog error,
+	// in the toolbar or under a candidate group.
+	catalogRefreshButton = s.Of(
+		s.Height(22), s.Padding(0, 8), s.Radius(5), s.Background(s.Transparent),
+		s.BorderWidth(0), s.FontSize(11), s.TextColor(s.Palette.Accent),
+		s.Hover(s.Background(hoverRow)),
 	)
 )
 
 var agentOptions = []string{"Claude", "Codex", "Pi", "OMP"}
 
-var modelsByAgent = map[string][]string{
-	"Claude": {"claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5"},
-	"Codex":  {"gpt-5.2", "gpt-5.2-codex"},
-	"Pi":     {"claude-sonnet-4-5", "gpt-5.2"},
-	"OMP":    {"omp-default"},
-}
-
-var effortLabels = []string{"无", "低", "中", "高"}
-
-// modelChoice is one row of the model combo box: the value written to the
-// configuration, and the text the menu shows for it. The empty model is
-// "默认", which the field also shows as its placeholder.
-type modelChoice struct {
-	value string
-	label string
-}
-
-// modelMenuKey is what the combo box's options depend on: the Agent whose
-// known models to list, and what was typed to filter them.
-type modelMenuKey struct {
-	agent  string
-	filter string
-}
-
-func modelChoices(agent, filter string) []modelChoice {
-	all := []modelChoice{{value: "", label: "默认"}}
-	for _, model := range modelsByAgent[agent] {
-		all = append(all, modelChoice{value: model, label: model})
-	}
-	if filter == "" {
-		return all
-	}
-	query := strings.ToLower(filter)
-	out := make([]modelChoice, 0, len(all))
-	for _, choice := range all {
-		if strings.Contains(strings.ToLower(choice.label), query) {
-			out = append(out, choice)
-		}
-	}
-	return out
-}
-
 // segmentOn is the raised pill of a chosen segment: white in light mode,
-// a lighter gray in dark mode, as a Mac segmented control's.
+// a lighter gray in dark mode, as a Mac segmented control's. segmentTrack
+// is the recessed groove the segments sit in, darker than the row so the
+// chosen pill reads at a glance.
 var segmentOn = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#3A3A3C"))
-
-// levelCardGradients tint each member card at its top-left, fading into the
-// page. The avatar and its letter carry the same color.
-var levelCardGradients = map[string]ui.LinearGradient{
-	"senior": {
-		From:  s.LightDark(s.Hex("#FBEDD4"), s.Hex("#3A2D18")),
-		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
-		Angle: 135, Oklab: true,
-	},
-	"mid": {
-		From:  s.LightDark(s.Hex("#E5EFFF"), s.Hex("#1C2C44")),
-		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
-		Angle: 135, Oklab: true,
-	},
-	"junior": {
-		From:  s.LightDark(s.Hex("#E5F5E9"), s.Hex("#1B3021")),
-		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
-		Angle: 135, Oklab: true,
-	},
-	"temp": {
-		From:  s.LightDark(s.Hex("#EFE9FA"), s.Hex("#2A2340")),
-		To:    s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E")),
-		Angle: 135, Oklab: true,
-	},
-}
-
-var levelCardAccents = map[string]s.Color{
-	"senior": s.LightDark(s.Hex("#946200"), s.Hex("#E7B45E")),
-	"mid":    s.LightDark(s.Hex("#2D64C8"), s.Hex("#7FB0FF")),
-	"junior": s.LightDark(s.Hex("#2B7342"), s.Hex("#74C98C")),
-	"temp":   s.LightDark(s.Hex("#6553A6"), s.Hex("#B7A8EC")),
-}
-
-var levelCardAvatars = map[string]s.Color{
-	"senior": s.LightDark(s.Hex("#F8E7C5"), s.Hex("#3D2F19")),
-	"mid":    s.LightDark(s.Hex("#DCE9FF"), s.Hex("#1E3050")),
-	"junior": s.LightDark(s.Hex("#DDF0E2"), s.Hex("#1D3425")),
-	"temp":   s.LightDark(s.Hex("#E9E2F8"), s.Hex("#2C2545")),
-}
-
-// levelCardSheen is the hairline along a card's top edge, as light catching
-// a raised surface.
-var levelCardSheen = s.LightDark(s.RGBA(255, 255, 255, 0.85), s.RGBA(255, 255, 255, 0.07))
-
-// levelCardGlow is the light falling across the laminate from the card's
-// top-left corner.
-var levelCardGlow = ui.RadialGradient{
-	Center: ui.Point{X: 0.16, Y: -0.08}, Radius: 190,
-	Stops: []ui.GradientStop{
-		{At: 0, Color: s.LightDark(s.RGBA(255, 255, 255, 0.52), s.RGBA(255, 255, 255, 0.10))},
-		{At: 0.5, Color: s.LightDark(s.RGBA(255, 255, 255, 0.14), s.RGBA(255, 255, 255, 0.03))},
-		{At: 1, Color: s.Transparent},
-	},
-}
-
-// levelCardGloss is the diagonal band a bank card's laminate catches,
-// running from its top-left to its bottom-right.
-var levelCardGloss = ui.LinearGradient{
-	Angle: 118,
-	Stops: []ui.GradientStop{
-		{At: 0, Color: s.Transparent},
-		{At: 0.38, Color: s.Transparent},
-		{At: 0.455, Color: s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(255, 255, 255, 0.03))},
-		{At: 0.50, Color: s.LightDark(s.RGBA(255, 255, 255, 0.34), s.RGBA(255, 255, 255, 0.09))},
-		{At: 0.545, Color: s.LightDark(s.RGBA(255, 255, 255, 0.10), s.RGBA(255, 255, 255, 0.03))},
-		{At: 0.64, Color: s.Transparent},
-		{At: 1, Color: s.Transparent},
-	},
-}
-
-// levelCardLines are the fine security-print lines across the surface:
-// close enough to read as texture, light enough not to fight the copy.
-var levelCardLines = ui.Stripes{
-	Color: s.LightDark(s.RGBA(255, 255, 255, 0.32), s.RGBA(255, 255, 255, 0.055)),
-	Width: 0.5, Gap: 4, Angle: 62,
-}
-
-// levelCardAvatarGlow makes the monogram a small minted coin rather than
-// a flat dot.
-var levelCardAvatarGlow = ui.RadialGradient{
-	Center: ui.Point{X: 0.3, Y: 0.2}, Radius: 24,
-	Stops: []ui.GradientStop{
-		{At: 0, Color: s.LightDark(s.RGBA(255, 255, 255, 0.60), s.RGBA(255, 255, 255, 0.16))},
-		{At: 1, Color: s.Transparent},
-	},
-}
-
-var (
-	// levelCardOverlay fills the card, for the surface's layers.
-	levelCardOverlay = s.Of(
-		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
-	)
-	levelCardEdge = s.LightDark(s.RGBA(0, 0, 0, 0.06), s.RGBA(0, 0, 0, 0.30))
-	levelCardSeal = s.LightDark(s.RGBA(255, 255, 255, 0.80), s.RGBA(255, 255, 255, 0.16))
-)
-
-// levelCardRow is the four members side by side. Their widths share the
-// row and their heights follow the bank-card aspect ratio, so the cards
-// grow with the window instead of keeping a fixed size.
-var levelCardRow = s.Of(
-	s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(12),
-)
+var segmentTrack = s.LightDark(s.Hex("#E9E9EB"), s.Hex("#1B1B1D"))
 
 var (
 	// effortTrack and effortSegment are the compact segmented control of a
@@ -249,7 +112,7 @@ var (
 	effortTrack = s.Of(
 		s.Direction(s.Horizontal), s.Align(s.Stretch), s.Padding(2), s.Gap(2),
 		s.Radius(7), s.NoShrink(true),
-		s.Background(insetBG), s.BorderWidth(1), s.BorderColor(separator),
+		s.Background(segmentTrack), s.BorderWidth(1), s.BorderColor(separator),
 	)
 	effortSegment = s.Of(
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center),
@@ -264,56 +127,26 @@ var (
 	effortText = s.Of(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
 )
 
-// levelCardStyle is one member's card: a laminate of layered light, fine
-// security lines and a corner watermark, with a border that lights at the
-// edges on hover and turns accent when chosen, and a shadow that lifts it
-// from the page. The card shares the row's width and keeps the bank-card
-// aspect until the content needs more room.
-func levelCardStyle(name string) s.Attr {
-	return s.Of(
-		s.Width(0), s.Grow(1), s.Basis(0),
-		s.AspectRatio(1.586), s.MinHeight(98),
-		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.Start),
-		s.Padding(7, 10), s.Gap(4), s.Radius(12), s.Overflow(s.Clip),
-		s.Background(groupBG),
-		ui.GradientFill(levelCardGradients[name]),
-		s.BorderWidth(1), s.BorderColor(separator),
-		s.Shadow(s.BoxShadow{Y: 2, Blur: 6, Spread: -1, Color: s.RGBA(0, 0, 0, 0.10)}),
-		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
-		s.Pressed(s.BorderColor(s.Palette.Accent)),
-		s.Checked(
-			s.BorderColor(s.Palette.Accent),
-			s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Spread: -1, Color: s.RGBA(0, 0, 0, 0.20)}),
-		),
-	)
-}
-
-func levelInitial(name string) string {
-	return string([]rune(levelShort[name])[0])
-}
-
-// levelCardDescription breaks the senior copy at a natural point. At the
-// narrowest card width the whole sentence would split mid-word ("高风 /
-// 险验收"); two balanced lines read as fields instead.
-func levelCardDescription(name string) string {
-	if name == "senior" {
-		return "模糊、跨模块、根因\n与高风险验收"
-	}
-	return app.LevelDescriptions[name]
-}
-
 func (a *App) membersPage() {
 	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 		ui.Column().Style(contentColumn).Children(func() {
-			ui.Column().Style(contentInner, s.MaxWidth(960), s.Gap(22)).Children(func() {
-				ui.Column().Style(s.Gap(14)).Children(func() {
-					a.configNotices()
-					ui.Column().Style(s.Gap(6)).Children(func() {
-						ui.Text("等级成员").Style(sectionHeaderText)
-						a.levelCards()
+			ui.Column().Style(contentInner).Children(func() {
+				settingsPageHeader(iconMembers, "成员配置", "为每个等级配置候选 Agent、模型和思考强度。")
+				a.configNotices()
+				ui.Column().Style(s.Gap(10)).Children(func() {
+					settingsSectionTitle("等级成员", "候选 1 为主选；启动失败后自动尝试下一个候选。")
+					ui.Column().Style(s.Gap(8)).Children(func() {
+						ui.Column().Style(settingsGroup).Children(func() {
+							a.levelPicker()
+						})
+						ui.Text(func() string { return a.levelDescription(a.levelTabName()) }).
+							Style(
+								s.FontSize(13), s.TextColor(s.Palette.TextMuted),
+								s.LineHeight(1.5), s.Width(s.Fill),
+							)
 					})
-					a.levelEditor()
 				})
+				a.levelEditor()
 				a.artistSection()
 			})
 		})
@@ -322,7 +155,7 @@ func (a *App) membersPage() {
 
 // configNotices shows the one configuration state that needs a warning: a
 // global file that could not be read. It is hidden in the normal case, so
-// the page starts with the level cards.
+// the page starts with the header and the level picker.
 func (a *App) configNotices() {
 	ui.Show(func() bool { return a.cfgErr.Get() != "" }, func() {
 		ui.Row().Style(
@@ -337,106 +170,94 @@ func (a *App) configNotices() {
 	})
 }
 
-// levelCards shows the four levels side by side in fixed order. Each card
-// shares the row's width and keeps the bank-card aspect.
-func (a *App) levelCards() {
-	parts := ui.SegmentedBase(a.levelTab)
-	parts.Group.Label("等级成员").Style(levelCardRow)
-	parts.Group.Children(func() {
-		for index, name := range app.LevelNames {
-			a.levelCard(parts.Segment(), index, name)
-		}
+// levelPicker is the one setting that chooses the level being edited: the
+// level's own summary on the left and a four-way segmented control on the
+// right, as System Settings chooses between a few values. Switching keeps
+// the editor below at the same place; only its content cross-fades.
+func (a *App) levelPicker() {
+	ui.Row().Style(settingsRow).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
+			ui.Text("等级").Style(rowLabel)
+			ui.Text(func() string { return a.levelSummary(a.levelTabName()) }).
+				Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+		})
+		parts := ui.SegmentedBase(a.levelTab)
+		parts.Group.Label("切换等级").Style(effortTrack)
+		parts.Group.Children(func() {
+			for _, name := range app.LevelNames {
+				level := a.level(name)
+				seg := parts.Segment()
+				seg.Style(effortSegment, s.Dynamic(func() s.Attr {
+					if a.levelProblemCount(name) > 0 {
+						return s.Width(56)
+					}
+					return s.Width(44)
+				}))
+				seg.Label(func() string {
+					text := fmt.Sprintf("%s，%d 个候选", levelShort[name], len(level.rows.Get()))
+					if n := a.levelProblemCount(name); n > 0 {
+						text += fmt.Sprintf("，%d 个问题", n)
+					}
+					return text
+				})
+				seg.Children(func() {
+					ui.Row().Style(
+						s.Direction(s.Horizontal), s.Align(s.Center),
+						s.Justify(s.Center), s.Gap(4),
+					).Children(func() {
+						ui.Text(levelShort[name]).Style(effortText)
+						ui.Show(func() bool { return a.levelProblemCount(name) > 0 }, func() {
+							ui.Box().Style(
+								s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
+								s.Background(dangerFg),
+							).Label(func() string {
+								return fmt.Sprintf("%s有%d个问题", levelShort[name], a.levelProblemCount(name))
+							})
+						})
+					})
+				})
+			}
+		})
 	})
 }
 
-func (a *App) levelCard(seg ui.Element, index int, name string) {
+// levelTabName is the level the picker currently shows.
+func (a *App) levelTabName() string {
+	index := a.levelTab.Get()
+	if index < 0 || index >= len(app.LevelNames) {
+		return app.DefaultLevel
+	}
+	return app.LevelNames[index]
+}
+
+// levelDescription is the standard of the level under the segments. The
+// names alone do not say what a level is for, so the current one is spelled
+// out; the default level also says it is the fallback.
+func (a *App) levelDescription(name string) string {
+	text := levelDescriptions[name]
+	if text == "" {
+		return ""
+	}
+	if name == app.DefaultLevel {
+		return text + defaultLevelNote
+	}
+	return text
+}
+
+// levelSummary is the one-line state of a level under its name: how many
+// candidates it has, and how many validation problems it still has. The
+// level's name is already in the segment and the panel title, so it is not
+// repeated here.
+func (a *App) levelSummary(name string) string {
 	level := a.level(name)
-	seg.Style(levelCardStyle(name))
-	seg.Label(func() string {
-		text := fmt.Sprintf("%s，%d 个候选", levelShort[name], len(level.rows.Get()))
-		if n := a.levelProblemCount(name); n > 0 {
-			text += fmt.Sprintf("，%d 个问题", n)
-		}
-		return text
-	})
-	seg.Children(func() {
-		// The laminate: a light falling from the top-left, fine security
-		// lines, and a diagonal gloss band across it.
-		ui.Box().Style(s.Of(levelCardOverlay, ui.GradientFill(levelCardGlow)))
-		ui.Box().Style(s.Of(levelCardOverlay, ui.GradientFill(levelCardLines)))
-		ui.Box().Style(s.Of(levelCardOverlay, ui.GradientFill(levelCardGloss)))
-		ui.Box().Style(
-			s.Position(s.Absolute), s.Left(12), s.Right(12), s.Top(0), s.Height(1),
-			s.Background(levelCardSheen),
-		)
-		ui.Box().Style(
-			s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(0), s.Height(1),
-			s.Background(levelCardEdge),
-		)
-		// A ghosted level mark, as a watermark in the card's corner.
-		ui.Text(levelInitial(name)).Style(
-			s.Position(s.Absolute), s.Right(-4), s.Bottom(-12),
-			s.FontSize(36), s.FontWeight(s.Bold), s.NoWrap(true),
-			s.TextColor(levelCardAccents[name]), s.Opacity(0.045),
-		)
-		ui.Show(func() bool { return a.levelTab.Get() == index }, func() {
-			ui.Box().Style(
-				s.Position(s.Absolute), s.Right(8), s.Top(8), s.Width(16), s.Height(16),
-				s.Radius(8), s.Background(s.Palette.Accent),
-				s.BorderWidth(1), s.BorderColor(levelCardSeal),
-				s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.18)}),
-				s.Align(s.Center), s.Justify(s.Center),
-			).Children(func() {
-				ui.Icon(iconCheckmark).Style(
-					s.Width(9), s.Height(9), s.TextColor(s.Palette.AccentText),
-				)
-			})
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Box().Style(
-				s.Width(26), s.Height(26), s.Radius(13),
-				s.Background(levelCardAvatars[name]),
-				ui.GradientFill(levelCardAvatarGlow),
-				s.BorderWidth(1),
-				s.BorderColor(s.LightDark(s.RGBA(255, 255, 255, 0.65), s.RGBA(255, 255, 255, 0.12))),
-				s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.10)}),
-				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-			).Children(func() {
-				ui.Text(levelInitial(name)).Style(
-					s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(levelCardAccents[name]),
-				)
-			})
-			ui.Text(levelShort[name]).Style(
-				s.FontSize(14), s.FontWeight(s.Semibold), s.NoWrap(true), s.MaxLines(1),
-			)
-		})
-
-		ui.Text(levelCardDescription(name)).Style(
-			s.Width(s.Fill), s.FontSize(11), s.TextColor(s.Palette.TextMuted),
-			s.LineHeight(1.25), s.MaxLines(2),
-		)
-
-		ui.Spacer()
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-				ui.Icon(iconPerson).Style(
-					s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted),
-				)
-				ui.Text(func() string { return fmt.Sprintf("%d 个候选", len(level.rows.Get())) }).
-					Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-			})
-			ui.Spacer()
-			ui.Show(func() bool { return a.levelProblemCount(name) > 0 }, func() {
-				ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
-					ui.Icon(iconWarning).Style(s.Width(10), s.Height(10), s.TextColor(dangerFg))
-					ui.Text(func() string { return fmt.Sprint(a.levelProblemCount(name)) }).
-						Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(dangerFg))
-				})
-			})
-		})
-	})
+	if level == nil {
+		return ""
+	}
+	text := fmt.Sprintf("%d 个候选", len(level.rows.Get()))
+	if n := a.levelProblemCount(name); n > 0 {
+		text += fmt.Sprintf(" · %d 个问题", n)
+	}
+	return text
 }
 
 func (a *App) levelEditor() {
@@ -449,11 +270,11 @@ func (a *App) levelEditor() {
 }
 
 func (a *App) levelPanel(level *levelState) {
-	ui.Column().Style(levelPanelMotion, s.Gap(10)).Children(func() {
-		row(func() {
-			ui.Text(levelNames[level.name]).Style(s.FontSize(15), s.FontWeight(s.Semibold))
+	ui.Column().Style(levelPanelMotion, s.Gap(14)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(levelNames[level.name]).Style(headerStyle, s.NoShrink(true))
 			if level.name == app.DefaultLevel {
-				badge("默认", tone{fg: infoFg, bg: infoBG})
+				badge("默认", tone{fg: infoFg, bg: infoBG}).Tooltip("未指定等级时使用此等级")
 			}
 			ui.Spacer()
 			ui.Show(func() bool { return a.levelProblemCount(level.name) > 0 }, func() {
@@ -462,7 +283,6 @@ func (a *App) levelPanel(level *levelState) {
 				}).Style(badgeStyle, s.Background(dangerBG), s.TextColor(dangerFg))
 			})
 		})
-		ui.Text("按顺序尝试，失败后自动切换。").Style(secondaryStyle, s.LineHeight(1.45))
 
 		ui.Column().Style(s.Gap(20)).Children(func() {
 			ui.For(level.rows, func(c *candidateState) int { return c.id }, func(c *candidateState) {
@@ -485,6 +305,9 @@ func (a *App) candidateSection(level *levelState, c *candidateState) {
 	).Children(func() {
 		a.candidateHeader(level, c)
 		a.candidateGroup(level, c)
+		ui.Show(func() bool { return a.agentAvailabilityNotice(c, false) != "" }, func() {
+			a.agentAvailabilityRow(c, false)
+		})
 		ui.Show(func() bool { return a.problemFor(level.name, c.id) != "" }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconWarning).Style(s.Width(12), s.Height(12), s.TextColor(dangerFg))
@@ -492,6 +315,75 @@ func (a *App) candidateSection(level *levelState, c *candidateState) {
 					Style(captionStyle, s.TextColor(dangerFg), s.Grow(1))
 			})
 		})
+		ui.Show(func() bool { return a.catalogNotice(c) != "" }, func() {
+			a.catalogNoticeRow(c)
+		})
+	})
+}
+
+func (a *App) catalogNoticeRow(c *candidateState) {
+	ui.Row().Style(
+		s.Width(s.Fill), s.Padding(0, 16), s.Gap(6), s.Align(s.Center),
+	).Children(func() {
+		ui.Icon(iconWarning).Style(
+			s.Width(12), s.Height(12), s.TextColor(warningFg), s.NoShrink(true),
+		)
+		ui.Text(func() string { return a.catalogNotice(c) }).Style(
+			captionStyle, s.TextColor(s.Palette.TextMuted), s.Grow(1), s.LineHeight(1.45),
+		)
+		ui.Show(func() bool { return a.catalogCanRefresh(c) }, func() {
+			ui.Button("重新读取").Style(catalogRefreshButton).OnClick(a.refreshModels)
+		})
+	})
+}
+
+// agentAvailabilityNotice explains an Agent that detection did not find on
+// this machine, in the place the candidate would start it. It is a warning,
+// not a validation problem: the draft can still be saved, and a stale report
+// should not block an Agent that was installed since.
+func (a *App) agentAvailabilityNotice(c *candidateState, artist bool) string {
+	if c == nil {
+		return ""
+	}
+	rep := a.report.Get()
+	if rep.GeneratedAt.IsZero() {
+		return ""
+	}
+	agent := c.agent.Get()
+	id := app.AgentID(agent)
+	if _, ok := rep.Agent(id); !ok {
+		return ""
+	}
+	st := a.agentByID(id)
+	if st == nil {
+		return ""
+	}
+	ar := st.report.Get()
+	if ar.Installed {
+		return ""
+	}
+	name := ar.Name
+	if name == "" {
+		name = app.AgentLabel(id)
+	}
+	if artist {
+		return fmt.Sprintf("未检测到 %s CLI；画师启动会失败。", name)
+	}
+	return fmt.Sprintf("未检测到 %s CLI；这个候选启动时会失败。", name)
+}
+
+// agentAvailabilityRow is the warning line under a candidate or the artist,
+// at the same size and inset as the validation and catalog notices.
+func (a *App) agentAvailabilityRow(c *candidateState, artist bool) {
+	ui.Row().Style(
+		s.Width(s.Fill), s.Padding(0, 16), s.Gap(6), s.Align(s.Center),
+	).Children(func() {
+		ui.Icon(iconWarning).Style(
+			s.Width(12), s.Height(12), s.TextColor(warningFg), s.NoShrink(true),
+		)
+		ui.Text(func() string { return a.agentAvailabilityNotice(c, artist) }).Style(
+			captionStyle, s.TextColor(warningFg), s.Grow(1), s.LineHeight(1.45),
+		)
 	})
 }
 
@@ -577,7 +469,7 @@ func (a *App) candidateGroup(level *levelState, c *candidateState) {
 		ui.Show(func() bool { return a.dropSide(level, c, false) }, func() { insertLine(true) })
 		ui.Show(func() bool { return a.dropSide(level, c, true) }, func() { insertLine(false) })
 	})
-	group.Label(func() string { return fmt.Sprintf("候选卡片 %d", index()+1) })
+	group.Label(func() string { return fmt.Sprintf("候选组 %d", index()+1) })
 	group.OnDragMove(func(src dragCandidate, at ui.Point) {
 		if src.Level != level.name || src.ID == c.id {
 			return
@@ -618,7 +510,17 @@ func (a *App) agentSettingRow(c *candidateState) {
 	a.menuRow("Agent", func() ui.ImageSource { return agentBadge(c.agent.Get()) }, func() string { return c.agent.Get() }, func(m *ui.Menu) {
 		for _, name := range agentOptions {
 			n := name
-			m.Item(n).Icon(menuIconFor(agentBadge(n))).Checked(c.agent.Peek() == n).OnClick(func() { c.agent.Set(n) })
+			m.Item(n).Icon(menuIconFor(agentBadge(n))).Checked(c.agent.Peek() == n).OnClick(func() {
+				c.agent.Set(n)
+				// A model from the previous Agent is not a model of the new
+				// one. Clear it once the new catalog can say so; while the
+				// catalog is loading, keep the value and let the notice
+				// explain it later.
+				if !a.modelKnownFor(n, c.model.Peek()) {
+					c.model.Set("")
+				}
+				a.syncEfforts(c)
+			})
 		}
 	})
 }
@@ -634,8 +536,10 @@ func (a *App) artistEffortRow(c *candidateState) {
 	a.effortSegments(c, "画师思考强度")
 }
 
-// effortSegments puts all four efforts in a row, as a compact segmented
-// control: the current one is visible at a glance and changes in one click.
+// effortSegments shows the levels the selected model actually lists, as a
+// compact segmented control: the current one is visible at a glance and
+// changes in one click. The control is rebuilt when the model or catalog
+// changes, because SegmentedBase fixes its indices when it is made.
 func (a *App) effortSegments(c *candidateState, label string) {
 	ui.Row().Style(controlRowStyle).Children(func() {
 		ui.Box().Style(
@@ -648,25 +552,38 @@ func (a *App) effortSegments(c *candidateState, label string) {
 		})
 		ui.Text("思考强度").Style(rowLabel)
 		ui.Spacer()
-		parts := ui.SegmentedBase(c.effort)
-		parts.Group.Label(label).Style(effortTrack)
-		parts.Group.Children(func() {
-			for _, text := range effortLabels {
-				seg := parts.Segment()
-				seg.Style(effortSegment)
-				seg.Label(label + "，" + text)
-				seg.Children(func() {
-					ui.Text(text).Style(effortText)
-				})
+		ui.DynamicOn(func() string {
+			return strings.Join(c.efforts.Get(), "\x00")
+		}, func(_ string) {
+			choices := c.efforts.Peek()
+			if len(choices) == 0 {
+				choices = []string{"none"}
 			}
+			parts := ui.SegmentedBase(c.effort)
+			parts.Group.Label(label).Style(effortTrack)
+			parts.Group.Children(func() {
+				for _, value := range choices {
+					text := effortLabel(value)
+					seg := parts.Segment()
+					seg.Style(effortSegment)
+					seg.Label(label + "，" + text)
+					seg.Children(func() {
+						ui.Text(text).Style(effortText)
+					})
+				}
+			})
 		})
 	})
 }
 
 // modelRow is a combo box, as AppKit's is: a text field for a model the
-// list does not know, and a pull-down button listing the known models of
-// the chosen Agent. What is typed is the value, not only what is chosen.
+// list does not know, and a pull-down button listing the models the chosen
+// Agent's own CLI reported. What is typed is the value, not only what is
+// chosen.
 func (a *App) modelRow(c *candidateState) {
+	ui.Watch(func() string { return c.model.Get() }, func(_, _ string) {
+		a.syncEfforts(c)
+	})
 	ui.Row().Style(controlRowStyle).Children(func() {
 		leadingBadge(func() ui.ImageSource { return modelBadge(c.model.Get()) })
 		label := ui.Text("模型").Style(rowLabel, s.Cursor(s.CursorText))
@@ -702,9 +619,9 @@ func (a *App) modelRow(c *candidateState) {
 		cb.Popup(func(panel ui.Element) {
 			panel.Style(comboPanel)
 			ui.DynamicOn(func() modelMenuKey {
-				return modelMenuKey{agent: c.agent.Get(), filter: cb.Filter()}
+				return modelMenuKey{agent: c.agent.Get(), filter: cb.Filter(), revision: a.modelsRev.Get()}
 			}, func(key modelMenuKey) {
-				for _, choice := range modelChoices(key.agent, key.filter) {
+				for _, choice := range a.modelChoices(key.agent, key.filter) {
 					item := cb.Item(choice.value).Style(comboItem).Children(func() {
 						// The check keeps a column of its own, as a Mac
 						// menu's does, so every label starts at the same x.
@@ -756,12 +673,6 @@ func (a *App) menuRow(label string, leading func() ui.ImageSource, value func() 
 	})
 }
 
-func settingsSeparator() {
-	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 0, 16)).Children(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(separator))
-	})
-}
-
 // insertLine is the two-point line inside the group's edge that says where a
 // dragged candidate will land.
 func insertLine(top bool) {
@@ -778,13 +689,17 @@ func insertLine(top bool) {
 }
 
 func (a *App) addCandidateRow(level *levelState) {
-	add := ui.Button("").Label("添加候选").Style(addRow).OnClick(func() { a.addCandidate(level) })
-	add.Children(func() {
-		ui.Icon(iconPlus).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent))
-		ui.Text("添加").Style(
-			s.FontSize(13), s.FontWeight(s.Medium),
-			s.TextColor(s.Palette.Accent), s.NoWrap(true),
-		)
+	ui.Column().Style(settingsGroup).Children(func() {
+		add := ui.Button("").Label("添加候选").Style(addRow).OnClick(func() { a.addCandidate(level) })
+		add.Children(func() {
+			ui.Icon(iconPlus).Style(
+				s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent), s.NoShrink(true),
+			)
+			ui.Text("添加候选").Style(
+				s.FontSize(13), s.FontWeight(s.Medium),
+				s.TextColor(s.Palette.Accent), s.NoWrap(true),
+			)
+		})
 	})
 }
 
@@ -799,19 +714,19 @@ func (a *App) dropSide(level *levelState, c *candidateState, after bool) bool {
 // work it takes, not a level, but it is configured like any other member:
 // Agent, model and effort all live in the global file.
 func (a *App) artistSection() {
-	ui.Column().Style(s.Gap(6)).Children(func() {
-		ui.Text("技能成员").Style(sectionHeaderText)
+	ui.Column().Style(s.Gap(10)).Children(func() {
+		settingsSectionTitle("技能成员", "画师默认使用 Codex，可换成其他 Agent；单候选，没有备选。")
 		ui.Column().Style(settingsGroup).Children(func() {
-			ui.Row().Style(artistRow).Children(func() {
+			ui.Row().Style(settingsRow).Children(func() {
 				ui.Box().Style(
-					s.Width(32), s.Height(32), s.Radius(8), s.Background(s.Hex("#6D5BD0")),
-					s.BorderWidth(1), s.BorderColor(s.LightDark(s.RGBA(255, 255, 255, 0.50), s.RGBA(255, 255, 255, 0.10))),
-					s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.12)}),
-					s.Align(s.Center), s.Justify(s.Center),
+					s.Width(28), s.Height(28), s.Radius(7), s.Background(insetBG),
+					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				).Children(func() {
-					ui.Icon(iconPalette).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.AccentText))
+					ui.Icon(iconPalette).Style(
+						s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted),
+					)
 				})
-				ui.Text("画师").Style(s.FontSize(15), s.FontWeight(s.Semibold))
+				ui.Text("画师").Style(rowLabel)
 			})
 			settingsSeparator()
 			a.agentSettingRow(a.artist)
@@ -820,12 +735,18 @@ func (a *App) artistSection() {
 			settingsSeparator()
 			a.artistEffortRow(a.artist)
 		})
+		ui.Show(func() bool { return a.agentAvailabilityNotice(a.artist, true) != "" }, func() {
+			a.agentAvailabilityRow(a.artist, true)
+		})
 		ui.Show(func() bool { return a.artistProblem() != "" }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconWarning).Style(s.Width(12), s.Height(12), s.TextColor(dangerFg))
 				ui.Text(func() string { return a.artistProblem() }).
 					Style(captionStyle, s.TextColor(dangerFg), s.Grow(1))
 			})
+		})
+		ui.Show(func() bool { return a.catalogNotice(a.artist) != "" }, func() {
+			a.catalogNoticeRow(a.artist)
 		})
 	})
 }
@@ -854,7 +775,7 @@ func (a *App) indexOf(level *levelState, id int) int {
 }
 
 // levelProblemCount is how many validation problems the level has, for the
-// card summary and the panel's problem badge.
+// picker's summary and the panel's problem badge.
 func (a *App) levelProblemCount(name string) int {
 	n := 0
 	for _, problem := range a.problems() {

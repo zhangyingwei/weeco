@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"weeco/desktop/internal/app"
+	"weeco/desktop/internal/appfont"
 	appui "weeco/desktop/ui"
 )
 
@@ -28,10 +29,11 @@ type shot struct {
 	setup  func(*ui.Tester)
 }
 
-// waitReport frames until the async mock detection lands.
+// waitReport frames until the async mock detection and the model catalogs
+// land, so a menu screenshot never catches an empty list.
 func waitReport(a *appui.App, tt *ui.Tester) {
 	deadline := time.Now().Add(3 * time.Second)
-	for a.ReportTime().IsZero() {
+	for a.ReportTime().IsZero() || !a.ModelsLoaded() {
 		if time.Now().After(deadline) {
 			log.Fatal("detection did not land")
 		}
@@ -45,6 +47,9 @@ func main() {
 	flag.Parse()
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		log.Fatal(err)
+	}
+	if err := appfont.Register("resources"); err != nil {
+		log.Fatalf("bundled fonts: %v", err)
 	}
 	mock := app.NewMock()
 	shots := []shot{
@@ -88,9 +93,9 @@ func main() {
 			if !ok {
 				log.Fatal("drag handle missing")
 			}
-			dst, ok := tt.Find("候选卡片 2")
+			dst, ok := tt.Find("候选组 2")
 			if !ok {
-				log.Fatal("second card missing")
+				log.Fatal("second candidate group missing")
 			}
 			tt.PressButton(src.Center(), 0, 1)
 			tt.MoveTo(ui.Point{X: dst.X + dst.W/2, Y: dst.Y + dst.H*0.7})
@@ -116,6 +121,7 @@ func main() {
 		}},
 		{"agents-light", appui.PageAgents, false, 1024, 720, nil},
 		{"agents-dark", appui.PageAgents, true, 1024, 720, nil},
+		{"agents-narrow", appui.PageAgents, false, 820, 560, nil},
 		{"about-light", appui.PageAbout, false, 1024, 720, nil},
 		{"about-dark", appui.PageAbout, true, 1024, 720, nil},
 		{"overview-narrow", appui.PageOverview, false, 820, 560, nil},
@@ -131,10 +137,18 @@ func main() {
 			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 220)
 			tt.MoveTo(ui.Point{X: 10, Y: 10})
 		}},
-		{"agents-conflict", appui.PageAgents, false, 1024, 720, func(tt *ui.Tester) {
-			if err := tt.Click("为 Codex 应用 weeco 技能"); err != nil {
+		{"agents-enabled", appui.PageAgents, false, 1024, 720, func(tt *ui.Tester) {
+			if err := tt.Click("为 Codex 启用 weeco 技能与 Herdr integration"); err != nil {
 				log.Fatal(err)
 			}
+		}},
+		// Windows and most Linux desktops put minimize, maximize and close
+		// at the top right; the 138x32 room is what MyGo reports there.
+		{"members-windows", appui.PageMembers, false, 1024, 720, func(tt *ui.Tester) {
+			tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})
+		}},
+		{"members-windows-dark", appui.PageMembers, true, 1024, 720, func(tt *ui.Tester) {
+			tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138, Bottom: 32})
 		}},
 	}
 	for _, s := range shots {

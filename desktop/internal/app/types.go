@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -248,8 +249,81 @@ const DefaultLevel = "mid"
 // It is not one of LevelNames and never appears in the level tabs.
 const ArtistMember = "artist"
 
-// Efforts are the accepted reasoning efforts.
-var Efforts = []string{"low", "medium", "high", "none"}
+// Efforts are the reasoning levels the current Agent CLIs document. The
+// members page does not build its choices from this list: it reads each
+// CLI's own catalog. The list is kept for messages and documentation.
+var Efforts = []string{"none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "auto"}
+
+// effortPattern accepts the shape of a CLI reasoning level. It is deliberately
+// not a closed list: a newer CLI may add a level, and configuration should not
+// fail before the CLI gets a chance to reject it. The members page validates
+// against the discovered per-model list when one is available.
+var effortPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,23}$`)
+
+// ModelOption is one model an Agent CLI lists for its --model flag.
+type ModelOption struct {
+	Value        string
+	Label        string
+	Efforts      []string
+	EffortsKnown bool
+}
+
+// AgentModelCatalog is one Agent's model list and the CLIs it came from.
+// Error means the list could not be read; Warning means it was read but some
+// capability, usually per-model efforts, was not available.
+type AgentModelCatalog struct {
+	Agent               string
+	Source              string
+	Models              []ModelOption
+	DefaultModel        string
+	DefaultEfforts      []string
+	DefaultEffortsKnown bool
+	Error               string
+	Warning             string
+}
+
+// ModelCatalog is every Agent's model list, keyed by Agent id. Error is a
+// service-level failure; per-Agent failures live in each catalog.
+type ModelCatalog struct {
+	Agents map[string]AgentModelCatalog
+	Error  string
+}
+
+// Agent returns one Agent's catalog.
+func (c ModelCatalog) Agent(id string) (AgentModelCatalog, bool) {
+	cat, ok := c.Agents[id]
+	return cat, ok
+}
+
+// Model finds a model by its configuration value.
+func (c ModelCatalog) Model(agent, value string) (ModelOption, bool) {
+	cat, ok := c.Agent(agent)
+	if !ok {
+		return ModelOption{}, false
+	}
+	for _, model := range cat.Models {
+		if model.Value == value {
+			return model, true
+		}
+	}
+	return ModelOption{}, false
+}
+
+// Clone returns a copy that shares no maps or slices with c.
+func (c ModelCatalog) Clone() ModelCatalog {
+	out := ModelCatalog{Agents: make(map[string]AgentModelCatalog, len(c.Agents))}
+	for id, cat := range c.Agents {
+		models := make([]ModelOption, len(cat.Models))
+		for i, model := range cat.Models {
+			model.Efforts = append([]string(nil), model.Efforts...)
+			models[i] = model
+		}
+		cat.Models = models
+		cat.DefaultEfforts = append([]string(nil), cat.DefaultEfforts...)
+		out.Agents[id] = cat
+	}
+	return out
+}
 
 // DefaultEfforts are the per-level efforts the CLI uses when the file omits
 // one.
@@ -368,15 +442,9 @@ func KnownAgent(id string) bool {
 	return false
 }
 
-// KnownEffort reports whether e is an accepted effort.
-func KnownEffort(e string) bool {
-	for _, x := range Efforts {
-		if x == e {
-			return true
-		}
-	}
-	return false
-}
+// validEffort accepts a CLI reasoning level token. The Agent CLI remains the
+// authority; this only rejects values that cannot be a level at all.
+func validEffort(e string) bool { return effortPattern.MatchString(e) }
 
 // Validate checks a draft the way the CLI's config loader does, plus the
 // one runtime rule the UI owns: a level must keep a candidate so failure
@@ -397,10 +465,10 @@ func Validate(c Config) []Problem {
 					Message: fmt.Sprintf("未知 Agent %q，可用 claude、codex、pi、omp", candidate.Agent),
 				})
 			}
-			if !KnownEffort(candidate.Effort) {
+			if candidate.Effort != "" && !validEffort(candidate.Effort) {
 				problems = append(problems, Problem{
 					Level: level, Candidate: i, Field: "effort",
-					Message: fmt.Sprintf("未知思考强度 %q，可用 low、medium、high、none", candidate.Effort),
+					Message: fmt.Sprintf("思考强度 %q 无效，应为小写的 CLI 级别（如 low、medium、high、xhigh、max、ultra、minimal、off、none）", candidate.Effort),
 				})
 			}
 			key := candidate.Agent + "\x00" + candidate.Model
@@ -420,18 +488,13 @@ func Validate(c Config) []Problem {
 			Message: fmt.Sprintf("未知 Agent %q，可用 claude、codex、pi、omp", c.Artist.Agent),
 		})
 	}
-	if !KnownEffort(c.Artist.Effort) {
+	if !validEffort(c.Artist.Effort) {
 		problems = append(problems, Problem{
 			Level: ArtistMember, Candidate: 0, Field: "effort",
-			Message: fmt.Sprintf("未知思考强度 %q，可用 low、medium、high、none", c.Artist.Effort),
+			Message: fmt.Sprintf("思考强度 %q 无效，应为小写的 CLI 级别（如 low、medium、high、xhigh、max、ultra、minimal、off、none）", c.Artist.Effort),
 		})
 	}
-	sort.SliceStable(problems, func(i, j int) bool {
-		if problems[i].Level != problems[j].Level {
-			return levelIndex(problems[i].Level) < levelIndex(problems[j].Level)
-		}
-		return problems[i].Candidate < problems[j].Candidate
-	})
+	sortProblems(problems)
 	return problems
 }
 
@@ -442,6 +505,73 @@ func levelIndex(level string) int {
 		}
 	}
 	return len(LevelNames)
+}
+
+// ValidateEfforts adds the checks that need a live model catalog: a selected
+// model that says which reasoning levels it supports must not be paired with
+// another level. Anything the catalog does not know (a missing CLI, a custom
+// model, the CLI's default model) is left to the CLI rather than guessed.
+func ValidateEfforts(c Config, catalog ModelCatalog) []Problem {
+	var problems []Problem
+	check := func(level string, index int, candidate Candidate) {
+		if candidate.Effort == "" || candidate.Effort == "none" {
+			return
+		}
+		agent := catalog.Agents[candidate.Agent]
+		model := strings.TrimSpace(candidate.Model)
+		var (
+			efforts []string
+			label   string
+			known   bool
+		)
+		if model == "" {
+			if agent.Error != "" || !agent.DefaultEffortsKnown {
+				return
+			}
+			efforts, label, known = agent.DefaultEfforts, "CLI 默认模型", true
+		} else {
+			for _, option := range agent.Models {
+				if option.Value != model {
+					continue
+				}
+				efforts, label, known = option.Efforts, option.Label, option.EffortsKnown
+				break
+			}
+		}
+		if !known {
+			return
+		}
+		for _, effort := range efforts {
+			if effort == candidate.Effort {
+				return
+			}
+		}
+		available := strings.Join(efforts, "、")
+		if available == "" {
+			available = "无"
+		}
+		problems = append(problems, Problem{
+			Level: level, Candidate: index, Field: "effort",
+			Message: fmt.Sprintf("模型 %s 不支持思考强度 %q（可用 %s）", label, candidate.Effort, available),
+		})
+	}
+	for _, level := range LevelNames {
+		for i, candidate := range c.Levels[level] {
+			check(level, i, candidate)
+		}
+	}
+	check(ArtistMember, 0, c.Artist)
+	sortProblems(problems)
+	return problems
+}
+
+func sortProblems(problems []Problem) {
+	sort.SliceStable(problems, func(i, j int) bool {
+		if problems[i].Level != problems[j].Level {
+			return levelIndex(problems[i].Level) < levelIndex(problems[j].Level)
+		}
+		return problems[i].Candidate < problems[j].Candidate
+	})
 }
 
 // ProblemFor returns the first problem of one candidate field, or "".

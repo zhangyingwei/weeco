@@ -3,7 +3,6 @@ package appui
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,11 +21,12 @@ const (
 )
 
 type candidateState struct {
-	id     int
-	level  string
-	agent  *ui.Signal[string] // display name, Claude / Codex / Pi / OMP
-	model  *ui.Signal[string] // "" or "默认" means the CLI's own default
-	effort *ui.Signal[int]    // index in effortOrder: none, low, medium, high
+	id      int
+	level   string
+	agent   *ui.Signal[string]   // display name, Claude / Codex / Pi / OMP
+	model   *ui.Signal[string]   // "" or "默认" means the CLI's own default
+	efforts *ui.Signal[[]string] // levels the selected model lists, none first
+	effort  *ui.Signal[int]      // index in efforts
 }
 
 type levelState struct {
@@ -35,9 +35,31 @@ type levelState struct {
 }
 
 type agentState struct {
-	id     string
-	report *ui.Signal[app.AgentReport]
-	link   *ui.Signal[bool]
+	id      string
+	report  *ui.Signal[app.AgentReport]
+	enabled *ui.Signal[bool] // switch state: the weeco skill is linked
+	busy    *ui.Signal[bool] // an enable/disable request is running
+	err     *ui.Signal[string]
+}
+
+// agentOp is one enable/disable request; it is the async key, so it holds
+// only comparable fields. The worker reads the Agent's current report.
+type agentOp struct {
+	ID   string
+	Want bool
+	Rev  int
+}
+
+// agentOpResult is what the operation changed, applied in the UI watcher.
+type agentOpResult struct {
+	ID             string
+	Want           bool
+	Rev            int
+	Skill          app.SkillStatus
+	HasSkill       bool
+	Integration    app.IntegrationStatus
+	HasIntegration bool
+	Err            string
 }
 
 // App is one window's state and view. Signals outlive a page: switching
@@ -51,7 +73,6 @@ type App struct {
 	detection  *ui.Async[app.Report]
 	rechecking bool
 	busy       *ui.Signal[bool]
-	normal     *ui.Signal[bool]
 	levels     []*levelState
 	artist     *candidateState
 	levelTab   *ui.Signal[int]
@@ -62,18 +83,31 @@ type App struct {
 	saved      *ui.Signal[app.Config]
 	cfgErr     *ui.Signal[string]
 
+	models       *ui.Signal[app.ModelCatalog]
+	modelsKey    *ui.Signal[int]
+	modelsRev    *ui.Signal[int]
+	modelsBusy   *ui.Signal[bool]
+	modelsLoaded *ui.Signal[bool]
+	modelsAsync  *ui.Async[app.ModelCatalog]
+
 	confirmDiscard *ui.Signal[bool]
 
-	agents          []*agentState
-	uninstalled     *ui.Signal[bool]
-	conflict        *ui.Signal[string]
-	conflictBad     *ui.Signal[bool]
-	conflictDiff    *ui.Signal[app.SkillDiff]
-	conflictDiffErr *ui.Signal[string]
+	// Close protection: closeRequest is the close confirmation; closeProceed
+	// is the close it runs once confirmed; closeAllowed lets that close
+	// through while it runs, so re-entry does not ask again.
+	closeRequest *ui.Signal[bool]
+	closeProceed func()
+	closeAllowed bool
+
+	agents []*agentState
 
 	update     *ui.Signal[app.UpdateResult]
 	updateErr  *ui.Signal[string]
 	updateBusy *ui.Signal[bool]
+
+	agentOp  *ui.Signal[agentOp]
+	agentOps *ui.Async[agentOpResult]
+	agentRev int
 }
 
 // New builds the app's state from the stored configuration. Detection starts
@@ -81,27 +115,28 @@ type App struct {
 // blocks the main thread.
 func New(svc app.Services) *App {
 	a := &App{
-		svc:             svc,
-		page:            ui.NewSignal(PageOverview),
-		report:          ui.NewSignalFunc(app.Report{}, nil),
-		detectKey:       ui.NewSignal(0),
-		busy:            ui.NewSignal(false),
-		normal:          ui.NewSignal(false),
-		levelTab:        ui.NewSignal(levelTabIndex(app.DefaultLevel)),
-		dragSource:      ui.NewSignal(0),
-		dropMark:        ui.NewSignal(dropMark{}),
-		cfgPath:         ui.NewSignal(""),
-		saved:           ui.NewSignalFunc(app.Config{}, app.Config.Equal),
-		cfgErr:          ui.NewSignal(""),
-		confirmDiscard:  ui.NewSignal(false),
-		uninstalled:     ui.NewSignal(false),
-		conflict:        ui.NewSignal(""),
-		conflictBad:     ui.NewSignal(false),
-		conflictDiff:    ui.NewSignalFunc(app.SkillDiff{}, nil),
-		conflictDiffErr: ui.NewSignal(""),
-		update:          ui.NewSignalFunc(app.UpdateResult{}, nil),
-		updateErr:       ui.NewSignal(""),
-		updateBusy:      ui.NewSignal(false),
+		svc:            svc,
+		page:           ui.NewSignal(PageOverview),
+		report:         ui.NewSignalFunc(app.Report{}, nil),
+		detectKey:      ui.NewSignal(0),
+		busy:           ui.NewSignal(false),
+		levelTab:       ui.NewSignal(levelTabIndex(app.DefaultLevel)),
+		dragSource:     ui.NewSignal(0),
+		dropMark:       ui.NewSignal(dropMark{}),
+		cfgPath:        ui.NewSignal(""),
+		saved:          ui.NewSignalFunc(app.Config{}, app.Config.Equal),
+		cfgErr:         ui.NewSignal(""),
+		models:         ui.NewSignalFunc(app.ModelCatalog{}, modelCatalogEqual),
+		modelsKey:      ui.NewSignal(0),
+		modelsRev:      ui.NewSignal(0),
+		modelsBusy:     ui.NewSignal(true),
+		modelsLoaded:   ui.NewSignal(false),
+		confirmDiscard: ui.NewSignal(false),
+		closeRequest:   ui.NewSignal(false),
+		update:         ui.NewSignalFunc(app.UpdateResult{}, nil),
+		updateErr:      ui.NewSignal(""),
+		updateBusy:     ui.NewSignal(false),
+		agentOp:        ui.NewSignal(agentOp{}),
 	}
 
 	// Agent rows exist before the first report so linking has signals to
@@ -150,9 +185,11 @@ func (a *App) syncAgents(rep app.Report) {
 		for _, id := range app.AgentIDs {
 			ar, _ := rep.Agent(id)
 			a.agents = append(a.agents, &agentState{
-				id:     id,
-				report: ui.NewSignalFunc(ar, nil),
-				link:   ui.NewSignal(ar.Skill.State.Applied()),
+				id:      id,
+				report:  ui.NewSignalFunc(ar, nil),
+				enabled: ui.NewSignal(agentReady(ar)),
+				busy:    ui.NewSignal(false),
+				err:     ui.NewSignal(""),
 			})
 		}
 		return
@@ -160,7 +197,11 @@ func (a *App) syncAgents(rep app.Report) {
 	for _, st := range a.agents {
 		ar, _ := rep.Agent(st.id)
 		st.report.Set(ar)
-		st.link.Set(ar.Skill.State.Applied())
+		// A running enable/disable owns the switch until it finishes; a
+		// recheck that lands meanwhile must not flip it.
+		if !st.busy.Peek() {
+			st.enabled.Set(agentReady(ar))
+		}
 	}
 }
 
@@ -192,19 +233,25 @@ func (a *App) setDraft(cfg app.Config) {
 	} else {
 		a.artist.agent.Set(app.AgentLabel(cfg.Artist.Agent))
 		a.artist.model.Set(strings.TrimSpace(cfg.Artist.Model))
-		a.artist.effort.Set(effortIndex(cfg.Artist.Effort))
+		a.artist.efforts.Set(baseEfforts(cfg.Artist.Effort))
+		a.artist.effort.Set(effortIndex(baseEfforts(cfg.Artist.Effort), cfg.Artist.Effort))
+		a.syncEfforts(a.artist)
 	}
 }
 
 func (a *App) newCandidate(level string, c app.Candidate) *candidateState {
 	a.nextID++
-	return &candidateState{
-		id:     a.nextID,
-		level:  level,
-		agent:  ui.NewSignal(app.AgentLabel(c.Agent)),
-		model:  ui.NewSignal(strings.TrimSpace(c.Model)),
-		effort: ui.NewSignal(effortIndex(c.Effort)),
+	efforts := baseEfforts(c.Effort)
+	row := &candidateState{
+		id:      a.nextID,
+		level:   level,
+		agent:   ui.NewSignal(app.AgentLabel(c.Agent)),
+		model:   ui.NewSignal(strings.TrimSpace(c.Model)),
+		efforts: ui.NewSignalFunc(efforts, sameChoices),
+		effort:  ui.NewSignal(effortIndex(efforts, c.Effort)),
 	}
+	a.syncEfforts(row)
+	return row
 }
 
 func candidatesEqual(x, y []*candidateState) bool {
@@ -236,10 +283,17 @@ func (a *App) draft() app.Config {
 }
 
 func candidateValue(row *candidateState) app.Candidate {
+	effort := "none"
+	if choices := row.efforts.Get(); len(choices) > 0 {
+		index := row.effort.Get()
+		if index >= 0 && index < len(choices) {
+			effort = choices[index]
+		}
+	}
 	return app.Candidate{
 		Agent:  app.AgentID(row.agent.Get()),
 		Model:  strings.TrimSpace(row.model.Get()),
-		Effort: effortOrder[row.effort.Get()],
+		Effort: effort,
 	}
 }
 
@@ -247,19 +301,11 @@ func (a *App) isDirty() bool {
 	return !a.draft().Equal(a.saved.Get().Normalize())
 }
 
-func (a *App) problems() []app.Problem { return a.svc.Config.Validate(a.draft()) }
-
-// effortOrder is the order of the segmented control and the values it
-// writes back to the configuration.
-var effortOrder = []string{"none", "low", "medium", "high"}
-
-func effortIndex(effort string) int {
-	for i, value := range effortOrder {
-		if value == effort {
-			return i
-		}
-	}
-	return 0
+func (a *App) problems() []app.Problem {
+	cfg := a.draft()
+	catalog := a.models.Get()
+	problems := a.svc.Config.Validate(cfg)
+	return append(problems, app.ValidateEfforts(cfg, catalog)...)
 }
 
 // levelTabIndex finds a level's position in the tabs.
@@ -289,6 +335,10 @@ func (a *App) pageTitle() string {
 // for the first frame with data.
 func (a *App) ReportTime() time.Time { return a.report.Peek().GeneratedAt }
 
+// ModelsLoaded reports whether the first model catalog has landed, for tools
+// that wait for a stable frame before rendering or clicking a model menu.
+func (a *App) ModelsLoaded() bool { return a.modelsLoaded.Peek() }
+
 // SetPage shows a page. The screenshot tool and tests use it before the
 // first frame; the sidebar writes the same signal.
 func (a *App) SetPage(page string) { a.page.Set(page) }
@@ -315,6 +365,18 @@ func (a *App) recheck() {
 	a.busy.Set(true)
 	a.rechecking = true
 	a.detectKey.Update(func(n int) int { return n + 1 })
+	a.refreshModels()
+}
+
+// refreshModels asks every CLI for its current model list again. The old
+// catalog stays visible until the new one lands; a failure is shown per Agent,
+// never replaced by a built-in list.
+func (a *App) refreshModels() {
+	if a.svc.Models == nil {
+		return
+	}
+	a.modelsBusy.Set(true)
+	a.modelsKey.Update(func(n int) int { return n + 1 })
 }
 
 func (a *App) save() {
@@ -347,6 +409,43 @@ func (a *App) discard() {
 	a.setDraft(a.saved.Peek())
 	ui.Current().Toast("已放弃未保存的更改")
 }
+
+// ConfirmClose reports whether a window close or quit may go on now. A clean
+// draft may. A dirty one opens the close confirmation and keeps proceed for
+// its "放弃更改并关闭" button; the close that runs it is let through by
+// closeAllowed, so the window's own OnClose cannot ask a second time.
+//
+// The window's close button and ⌘Q can arrive together, and the discard
+// confirmation may already be up: a second request while any dialog is open
+// is refused rather than stacked.
+func (a *App) ConfirmClose(proceed func()) bool {
+	if a.closeAllowed || !a.isDirty() {
+		return true
+	}
+	if a.closeRequest.Peek() || a.confirmDiscard.Peek() {
+		return false
+	}
+	a.closeProceed = proceed
+	a.closeRequest.Set(true)
+	return false
+}
+
+// confirmClose runs the close the user just confirmed. The draft is dropped,
+// as the confirmation says, so the close it starts finds nothing left to ask
+// about; closeAllowed covers a close that runs on this thread.
+func (a *App) confirmClose() {
+	a.closeAllowed = true
+	proceed := a.closeProceed
+	a.closeProceed = nil
+	a.setDraft(a.saved.Peek())
+	if proceed != nil {
+		proceed()
+	}
+	a.closeAllowed = false
+}
+
+// cancelClose keeps editing: the pending close is dropped, not run later.
+func (a *App) cancelClose() { a.closeProceed = nil }
 
 func (a *App) addCandidate(level *levelState) {
 	c := app.Candidate{Agent: "claude", Model: "", Effort: app.DefaultEfforts[level.name]}
@@ -446,89 +545,154 @@ func (a *App) moveRelative(level *levelState, sourceID, targetID int, after bool
 func (a *App) setSkill(st *agentState, status app.SkillStatus) {
 	rep := st.report.Peek()
 	rep.Skill = status
+	rep.Findings = withoutSkillFindings(rep.Findings, st.id)
 	st.report.Set(rep)
-	st.link.Set(status.State.Applied())
 	whole := a.report.Peek()
 	for i := range whole.Agents {
 		if whole.Agents[i].ID == st.id {
 			whole.Agents[i].Skill = status
+			whole.Agents[i].Findings = withoutSkillFindings(whole.Agents[i].Findings, st.id)
 		}
 	}
+	whole.Findings = withoutSkillFindings(whole.Findings, st.id)
 	a.report.Set(whole)
 }
 
-func (a *App) toggleLink(st *agentState) {
-	applied := st.link.Peek()
+// setIntegration records a successful install. The switch only reads as on
+// when both the skill link and the integration are ready.
+func (a *App) setIntegration(st *agentState, status app.IntegrationStatus) {
 	rep := st.report.Peek()
-	c := ui.Current()
-	if rep.Skill.State == app.SkillConflict || rep.Skill.State == app.SkillForeign || rep.Skill.State == app.SkillCopy {
-		a.openConflict(st.id)
-		st.link.Set(false)
-		return
+	rep.HerdrIntegration = status
+	rep.Findings = withoutFindingPrefix(rep.Findings, "herdr.integration."+st.id)
+	st.report.Set(rep)
+
+	whole := a.report.Peek()
+	for i := range whole.Agents {
+		if whole.Agents[i].ID == st.id {
+			whole.Agents[i].HerdrIntegration = status
+		}
 	}
-	var (
-		status app.SkillStatus
-		err    error
-	)
-	if applied {
-		status, err = a.svc.Skills.Link(st.id)
-	} else {
-		status, err = a.svc.Skills.Unlink(st.id)
+	if whole.Herdr.Integrations == nil {
+		whole.Herdr.Integrations = map[string]app.IntegrationStatus{}
 	}
-	if err != nil {
-		st.link.Set(!applied)
-		c.Toast("操作失败：" + err.Error())
-		return
-	}
-	a.setSkill(st, status)
-	if applied {
-		c.Toast("已链接 weeco 技能到 " + app.AgentLabel(st.id))
-	} else {
-		c.Toast("已移除 " + app.AgentLabel(st.id) + " 的 weeco 技能链接")
-	}
+	whole.Herdr.Integrations[st.id] = status
+	whole.Findings = withoutFindingPrefix(whole.Findings, "herdr.integration."+st.id)
+	a.report.Set(whole)
 }
 
-// openConflict resets the diff and opens the confirmation for id.
-func (a *App) openConflict(id string) {
-	a.conflictDiff.Set(app.SkillDiff{})
-	a.conflictDiffErr.Set("")
-	a.conflictBad.Set(false)
-	a.conflict.Set(id)
+// agentReady is what the switch shows: the skill is linked and the Herdr
+// integration is current. Turning the switch on is the only place the App
+// checks and fixes both.
+func agentReady(rep app.AgentReport) bool {
+	return rep.Skill.State.Applied() && rep.HerdrIntegration.State == "current"
 }
 
-// showDiff asks the skill service for the real file comparison. A read
-// failure is shown as an error, never replaced by made-up rows.
-func (a *App) showDiff(id string) {
-	if a.svc.Skills == nil {
-		a.conflictDiffErr.Set("技能服务不可用")
-		a.conflictBad.Set(true)
+func withoutSkillFindings(findings []app.Finding, id string) []app.Finding {
+	out := make([]app.Finding, 0, len(findings))
+	for _, f := range findings {
+		if f.ID == "skill-"+id || strings.HasPrefix(f.ID, "skill."+id+".") {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func withoutFindingPrefix(findings []app.Finding, prefix string) []app.Finding {
+	out := make([]app.Finding, 0, len(findings))
+	for _, f := range findings {
+		if strings.HasPrefix(f.ID, prefix) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// toggleAgent runs after the switch flipped. The switch is put back at once
+// and replaced by a spinner; the operation runs in agentOps and its result
+// is applied on the UI thread, so the switch changes only when it succeeds.
+func (a *App) toggleAgent(st *agentState) {
+	if st.busy.Peek() {
 		return
 	}
-	diff, err := a.svc.Skills.Diff(id)
-	if err != nil {
-		a.conflictDiffErr.Set(err.Error())
-		a.conflictDiff.Set(app.SkillDiff{})
-	} else {
-		a.conflictDiffErr.Set("")
-		a.conflictDiff.Set(diff)
-	}
-	a.conflictBad.Set(true)
+	want := st.enabled.Peek()
+	st.enabled.Set(!want)
+	st.err.Set("")
+	st.busy.Set(true)
+	a.agentRev++
+	a.agentOp.Set(agentOp{ID: st.id, Want: want, Rev: a.agentRev})
 }
 
-func (a *App) replaceConflict(id string) {
-	st := a.agentByID(id)
+// runAgentOp does the blocking skill and integration work. It runs on the
+// async worker, never on the UI thread, and only returns what changed.
+func (a *App) runAgentOp(ctx context.Context, op agentOp) agentOpResult {
+	res := agentOpResult{ID: op.ID, Want: op.Want, Rev: op.Rev}
+	if op.Rev == 0 {
+		return res
+	}
+	st := a.agentByID(op.ID)
 	if st == nil {
-		a.conflict.Set("")
-		return
+		res.Err = "未知 Agent " + op.ID
+		return res
 	}
-	status, err := a.svc.Skills.ReplaceConflict(id)
-	if err != nil {
-		ui.Current().Toast("替换失败：" + err.Error())
-		return
+	rep := st.report.Peek()
+	if !op.Want {
+		if !rep.Skill.State.Applied() {
+			return res
+		}
+		if a.svc.Skills == nil {
+			res.Err = "技能服务不可用"
+			return res
+		}
+		status, err := a.svc.Skills.Unlink(op.ID)
+		if err != nil {
+			res.Err = err.Error()
+			return res
+		}
+		res.Skill, res.HasSkill = status, true
+		return res
 	}
-	a.setSkill(st, status)
-	a.conflict.Set("")
-	ui.Current().Toast("已备份原目录并替换链接")
+	if agentReady(rep) {
+		return res
+	}
+	if !rep.Skill.State.Applied() {
+		if a.svc.Skills == nil {
+			res.Err = "技能服务不可用"
+			return res
+		}
+		var (
+			status app.SkillStatus
+			err    error
+		)
+		switch rep.Skill.State {
+		case app.SkillConflict, app.SkillForeign, app.SkillCopy:
+			// The switch is the whole interaction: back up what is there
+			// and put the canonical link in its place.
+			status, err = a.svc.Skills.ReplaceConflict(op.ID)
+		default:
+			status, err = a.svc.Skills.Link(op.ID)
+		}
+		if err != nil {
+			res.Err = err.Error()
+			return res
+		}
+		res.Skill, res.HasSkill = status, true
+	}
+	if rep.HerdrIntegration.State != "current" {
+		if a.svc.Integrations == nil {
+			res.Err = "Herdr integration 服务不可用"
+			return res
+		}
+		if err := a.svc.Integrations.Install(ctx, op.ID); err != nil {
+			res.Err = err.Error()
+			return res
+		}
+		integration := rep.HerdrIntegration
+		integration.State = "current"
+		res.Integration, res.HasIntegration = integration, true
+	}
+	return res
 }
 
 func (a *App) agentByID(id string) *agentState {
@@ -538,14 +702,6 @@ func (a *App) agentByID(id string) *agentState {
 		}
 	}
 	return nil
-}
-
-func (a *App) revealAgent(id string) {
-	if err := a.svc.Skills.Reveal(id); err != nil {
-		ui.Current().Toast("无法在文件管理器中显示：" + err.Error())
-		return
-	}
-	ui.Current().Toast("已在文件管理器中显示 " + app.SkillLinkPath(id))
 }
 
 func (a *App) checkUpdate() {
@@ -623,65 +779,134 @@ func (a *App) View() {
 			return a.svc.Detector.Detect(ctx)
 		})
 
-	ui.Row().Style(appStyle).Label("Weeco").Children(func() {
-		a.sidebar()
-		ui.Column().Style(mainStyle).Children(func() {
-			a.toolbar()
-			ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
-				ui.Errored(func(err error, reset func()) {
-					a.errorPane(err, reset)
-				}, func() {
-					ui.WatchFunc(func() app.Report { return a.detection.Get() },
-						func(rep app.Report, _ app.Report) {
-							a.setReport(rep)
-							a.busy.Set(false)
-							if a.rechecking {
-								a.rechecking = false
-								ui.Current().Toast("检测完成")
-							}
-						}, nil)
-					ui.Loading(func() {
-						a.loadingPane()
+	// Model catalogs are a second, independent async question: a slow CLI
+	// must not hold the pages behind the environment check.
+	a.modelsAsync = ui.NewAsync(func() int { return a.modelsKey.Get() },
+		func(ctx context.Context, _ int) (app.ModelCatalog, error) {
+			if a.svc.Models == nil {
+				return app.ModelCatalog{}, nil
+			}
+			catalog, err := a.svc.Models.Catalogs(ctx)
+			if err != nil {
+				return app.ModelCatalog{Error: err.Error()}, nil
+			}
+			return catalog, nil
+		})
+	ui.WatchFunc(func() app.ModelCatalog { return a.modelsAsync.Get() },
+		func(catalog app.ModelCatalog, _ app.ModelCatalog) {
+			a.models.Set(catalog)
+			a.modelsRev.Update(func(n int) int { return n + 1 })
+			a.modelsBusy.Set(false)
+			a.modelsLoaded.Set(true)
+			a.reconcileEfforts()
+		}, nil)
+
+	// Agent enable/disable is its own async question: a slow Herdr
+	// integration install must not freeze the window. The result is applied
+	// here, on the UI thread, so the switch changes only when it succeeds.
+	a.agentOps = ui.NewAsync(func() agentOp { return a.agentOp.Get() },
+		func(ctx context.Context, op agentOp) (agentOpResult, error) {
+			return a.runAgentOp(ctx, op), nil
+		})
+	ui.WatchFunc(func() agentOpResult { return a.agentOps.Get() },
+		func(res agentOpResult, _ agentOpResult) {
+			if res.Rev == 0 {
+				return
+			}
+			st := a.agentByID(res.ID)
+			if st == nil {
+				return
+			}
+			if res.HasSkill {
+				a.setSkill(st, res.Skill)
+			}
+			if res.HasIntegration {
+				a.setIntegration(st, res.Integration)
+			}
+			st.busy.Set(false)
+			verb := "启用"
+			if !res.Want {
+				verb = "停用"
+			}
+			if res.Err != "" {
+				st.err.Set(res.Err)
+				ui.Current().Toast("无法" + verb + " " + app.AgentLabel(st.id) + "：" + res.Err)
+				return
+			}
+			st.err.Set("")
+			st.enabled.Set(res.Want)
+			ui.Current().Toast("已" + verb + " " + app.AgentLabel(st.id))
+		}, nil)
+
+	bar := c.TitleBar()
+	ui.Column().Style(appColumnStyle).Label("Weeco").Children(func() {
+		a.titleBand(bar)
+		ui.Row().Style(appStyle).Children(func() {
+			a.sidebar(bar)
+			ui.Column().Style(mainStyle).Children(func() {
+				a.toolbar()
+				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+					ui.Errored(func(err error, reset func()) {
+						a.errorPane(err, reset)
 					}, func() {
-						// The only reader of the Async inside content: it makes
-						// Loading wait and hands a failure to Errored, while
-						// pages read the applied report signal.
-						ui.Text(func() string {
-							a.detection.Get()
-							return ""
-						}).Hidden(true)
-						ui.DynamicOn(a.page.Get, func(page string) {
-							ui.Column().Style(pageWrap).Children(func() {
-								switch page {
-								case PageMembers:
-									a.membersPage()
-								case PageAgents:
-									a.agentsPage()
-								case PageAbout:
-									a.aboutPage()
-								default:
-									a.overviewPage()
+						ui.WatchFunc(func() app.Report { return a.detection.Get() },
+							func(rep app.Report, _ app.Report) {
+								a.setReport(rep)
+								a.busy.Set(false)
+								if a.rechecking {
+									a.rechecking = false
+									ui.Current().Toast("检测完成")
 								}
+							}, nil)
+						ui.Loading(func() {
+							a.loadingFallback()
+						}, func() {
+							// The only reader of the Async inside content: it makes
+							// Loading wait and hands a failure to Errored, while
+							// pages read the applied report signal.
+							ui.Text(func() string {
+								a.detection.Get()
+								return ""
+							}).Hidden(true)
+							ui.DynamicOn(a.page.Get, func(page string) {
+								ui.Column().Style(pageWrap).Children(func() {
+									switch page {
+									case PageMembers:
+										a.membersPage()
+									case PageAgents:
+										a.agentsPage()
+									case PageAbout:
+										a.aboutPage()
+									default:
+										a.overviewPage()
+									}
+								})
 							})
 						})
 					})
 				})
-			})
-			ui.Show(func() bool { return a.page.Get() == PageMembers && a.isDirty() }, func() {
-				a.saveBar()
+				ui.Show(func() bool { return a.page.Get() == PageMembers && a.isDirty() }, func() {
+					a.saveBar()
+				})
 			})
 		})
 	})
 
-	a.conflictDialog()
 	ui.AlertDialog(a.confirmDiscard, "放弃未保存的更改？",
 		"草稿会丢失，~/.weeco/config.json 保持原样。",
 		ui.AlertButton{Label: "继续编辑"},
 		ui.AlertButton{Label: "放弃更改", Destructive: true, OnClick: a.discard},
 	)
+
+	ui.AlertDialog(a.closeRequest, "放弃未保存的更改？",
+		"关闭后草稿会丢失，~/.weeco/config.json 保持原样。",
+		ui.AlertButton{Label: "继续编辑", OnClick: a.cancelClose},
+		ui.AlertButton{Label: "放弃更改并关闭", Destructive: true, OnClick: a.confirmClose},
+	)
 }
 
-// loadingPane is the first frame: the window is up, the probe is not.
+// loadingPane is the first frame for pages without a useful skeleton: the
+// window is up, the probe is not.
 func (a *App) loadingPane() {
 	ui.Column().Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
@@ -690,6 +915,21 @@ func (a *App) loadingPane() {
 		ui.Spinner().Label("正在检测环境").Style(s.Width(26), s.Height(26))
 		ui.Text("正在检测环境…").Style(s.FontSize(14), s.FontWeight(s.Medium))
 		ui.Text("读取 Herdr、Agent、技能链接与全局配置").Style(captionStyle)
+	})
+}
+
+// loadingFallback gives the overview its own list with a loading line on
+// each check row; other pages keep the centered progress pane.
+func (a *App) loadingFallback() {
+	ui.DynamicOn(a.page.Get, func(page string) {
+		switch page {
+		case PageOverview:
+			a.overviewLoading()
+		case PageAgents:
+			a.agentsLoading()
+		default:
+			a.loadingPane()
+		}
 	})
 }
 
@@ -718,77 +958,114 @@ var pageWrap = s.Of(
 
 func (a *App) toolbar() {
 	ui.Row().Style(headerBar).Children(func() {
-		ui.Text(func() string { return a.pageTitle() }).Style(pageTitleStyle)
-		ui.Spacer()
+		// The empty part of the toolbar drags the window, as the title bar
+		// of a hidden-title-bar window does; controls keep their clicks.
+		ui.Row().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
 		ui.DynamicOn(a.page.Get, func(page string) {
 			switch page {
 			case PageMembers:
-				// Editing is in place; the page has no toolbar actions.
+				// Editing is in place; the page has no toolbar action except
+				// the model catalog's loading or failure status.
+				ui.Show(func() bool { return a.modelsStatusNotice() != "" }, func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+						ui.Show(func() bool { return a.modelsLoading() }, func() {
+							ui.Spinner().Style(s.Width(13), s.Height(13))
+						})
+						ui.Show(func() bool { return !a.modelsLoading() }, func() {
+							ui.Icon(iconWarning).Style(
+								s.Width(13), s.Height(13), s.TextColor(warningFg),
+							)
+						})
+						ui.Text(func() string { return a.modelsStatusNotice() }).Style(
+							captionStyle, s.TextColor(s.Palette.TextMuted),
+							s.MaxWidth(420), s.SingleLine(true),
+							s.Grow(1), s.MinWidth(0),
+						).TooltipTruncated()
+						ui.Show(func() bool { return a.modelsCanRefresh() }, func() {
+							ui.Button("重新读取").Style(catalogRefreshButton, s.NoShrink(true)).OnClick(a.refreshModels)
+						})
+					})
+				})
 			case PageAbout:
 				ui.Button("重新检测").Style(buttonStyle).Disabled(a.busy).OnClick(a.recheck)
+			case PageAgents:
+				a.agentsStatus()
+				a.recheckButton()
+			case PageOverview:
+				a.overviewStatus()
+				a.recheckButton()
 			default:
-				b := ui.Button("").Label("重新检测").Style(buttonStyle).Disabled(a.busy).OnClick(a.recheck)
-				b.Children(func() {
-					ui.Icon(iconRefresh).Style(s.Width(13), s.Height(13))
-					ui.Text(func() string {
-						if a.busy.Get() {
-							return "检测中…"
-						}
-						return "重新检测"
-					}).Style(s.NoWrap(true))
-				})
+				a.recheckButton()
 			}
 		})
 	})
 }
 
-func (a *App) sidebar() {
-	ui.Column().Style(sidebarStyle).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 14, 12, 14), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Box().Style(
-				s.Width(26), s.Height(26), s.Radius(7),
-				s.Background(s.Palette.Accent), s.Align(s.Center), s.Justify(s.Center),
-			).Children(func() {
-				ui.Text("W").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.AccentText))
-			})
-			ui.Column().Style(s.Gap(0)).Children(func() {
-				ui.Text("Weeco").Style(s.FontSize(14), s.FontWeight(s.Semibold))
-				ui.Text("配置与诊断").Style(captionStyle)
-			})
+// recheckButton is the toolbar's one action: run the same probe again.
+func (a *App) recheckButton() {
+	b := ui.Button("").Label("重新检测").Style(buttonStyle).Disabled(a.busy).OnClick(a.recheck)
+	b.Children(func() {
+		ui.Icon(iconRefresh).Style(s.Width(13), s.Height(13))
+		ui.Text(func() string {
+			if a.busy.Get() {
+				return "检测中…"
+			}
+			return "重新检测"
+		}).Style(s.NoWrap(true))
+	})
+}
+
+// titleBand reserves the native window controls on platforms that put them
+// at the top right (Windows and most Linux desktops). The band sits above
+// the sidebar and content, so the toolbar never runs under the buttons;
+// macOS has no right-side controls, keeps its traffic lights over the
+// sidebar, and gets no band.
+func (a *App) titleBand(bar ui.Reader[ui.TitleBar]) {
+	ui.Show(func() bool { return bar.Get().Right > 0 }, func() {
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			return s.Of(s.Width(s.Fill), s.Height(b.Height), s.Direction(s.Horizontal))
+		})).Label("窗口标题栏").DragWindow().Children(func() {
+			ui.Box().Style(s.Width(sidebarWidth), s.Height(s.Fill), s.Background(sidebarBG))
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill), s.Background(contentBG))
 		})
+	})
+}
+
+func (a *App) sidebar(bar ui.Reader[ui.TitleBar]) {
+	ui.Column().Style(sidebarStyle).Children(func() {
+		// With a hidden title bar the traffic lights sit over the sidebar
+		// top; reserve their room and let it drag the window. When the
+		// native controls are at the top right, titleBand already reserved
+		// them, so leave the toolbar's height here to line up the nav with
+		// the first content card.
+		ui.Row().Style(s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			h := b.Height
+			if b.Right > 0 {
+				h = toolbarHeight
+			}
+			return s.Of(s.Width(s.Fill), s.Height(h))
+		})).DragWindow()
 		ui.Sidebar(a.page, func() {
+			// Every sidebar label is two Chinese characters, so the column
+			// keeps one rhythm. The accessible labels stay the full page
+			// names for assistive technology and tests.
 			ui.SidebarItem(PageOverview, iconOverview, "概览").Children(func() {
-				ui.Show(func() bool { return len(openFindings(a.reportValue())) > 0 }, func() {
-					ui.Badge(func() string { return fmt.Sprint(len(openFindings(a.reportValue()))) }).
+				ui.Show(func() bool { return len(overviewFindings(a.reportValue())) > 0 }, func() {
+					ui.Badge(func() string { return fmt.Sprint(len(overviewFindings(a.reportValue()))) }).
 						Style(badgeStyle, s.Background(warningBG), s.TextColor(warningFg))
 				})
 			})
-			ui.SidebarItem(PageMembers, iconMembers, "成员配置")
-			ui.SidebarItem(PageAgents, iconAgents, "Agent 集成")
-			ui.SidebarItem(PageAbout, iconAbout, "关于")
-		}).Label("页面").Style(s.Grow(1), s.Padding(8, 10))
-		ui.Column().Style(s.Padding(16, 14, 14, 14), s.Gap(3), s.BorderWidth(1, 0, 0, 0), s.BorderColor(separator)).Children(func() {
-			ui.Text("Weeco " + a.version()).Style(captionStyle)
-			ui.Text(func() string {
-				if path := a.cfgPath.Get(); path != "" {
-					return "全局配置 · " + app.DisplayPath(filepath.Dir(path))
-				}
-				return "全局配置"
-			}).Style(captionStyle, s.SingleLine(true)).
-				Tooltip(func() string {
-					if path := a.cfgPath.Get(); path != "" {
-						return filepath.Dir(path) + "（点击复制）"
-					}
-					return "配置目录"
-				}).
-				OnClick(func() {
-					path := a.cfgPath.Peek()
-					if path == "" {
-						return
-					}
-					copyText(filepath.Dir(path), "配置目录已复制")
+			ui.SidebarItem(PageMembers, iconMembers, "成员").Label("成员配置").Children(func() {
+				ui.Show(func() bool { return a.isDirty() }, func() {
+					ui.Badge("未保存").Label("成员配置有未保存的更改").
+						Style(badgeStyle, s.Background(warningBG), s.TextColor(warningFg))
 				})
-		})
+			})
+			ui.SidebarItem(PageAgents, iconAgents, "集成").Label("Agent 集成")
+			ui.SidebarItem(PageAbout, iconAbout, "关于")
+		}).Label("页面").Style(s.Grow(1), s.Padding(12, 10))
 	})
 }
 
@@ -797,6 +1074,30 @@ func openFindings(rep app.Report) []app.Finding {
 	out := make([]app.Finding, 0, len(rep.Findings))
 	for _, f := range rep.Findings {
 		if !f.Normal() {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// overviewFinding reports whether a finding belongs to the basic environment
+// the overview owns. Agent CLIs, skill links, Herdr integrations and the
+// active Herdr session belong to the Agent integration feature and are
+// handled there, so the overview does not repeat them.
+func overviewFinding(f app.Finding) bool {
+	id := f.ID
+	return !strings.HasPrefix(id, "agent.") &&
+		!strings.HasPrefix(id, "skill.") &&
+		!strings.HasPrefix(id, "skill-") &&
+		!strings.HasPrefix(id, "herdr.integration.") &&
+		!strings.HasPrefix(id, "herdr.session.") &&
+		!strings.HasPrefix(id, "herdr.snapshot.")
+}
+
+func overviewFindings(rep app.Report) []app.Finding {
+	out := make([]app.Finding, 0, len(rep.Findings))
+	for _, f := range openFindings(rep) {
+		if overviewFinding(f) {
 			out = append(out, f)
 		}
 	}

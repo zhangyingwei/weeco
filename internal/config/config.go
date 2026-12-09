@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"weeco/internal/store"
@@ -32,7 +33,14 @@ var defaultEffort = map[string]string{
 }
 
 var validAgents = map[string]bool{"claude": true, "codex": true, "pi": true, "omp": true}
-var validEfforts = map[string]bool{"low": true, "medium": true, "high": true, "none": true}
+
+// effortPattern accepts the shape of a CLI reasoning level. The set is not
+// closed: different Agent CLIs expose different levels, and a newer CLI may add
+// one. The members page validates against the live per-model catalog; this
+// loader only rejects values that cannot be a level at all.
+var effortPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,23}$`)
+
+func validEffort(e string) bool { return effortPattern.MatchString(e) }
 
 // Candidate is one model attempt for a level. Agent defaults to claude.
 type Candidate struct {
@@ -259,8 +267,8 @@ func validateFile(path string, fc *fileConfig) error {
 			if !validAgents[candidate.Agent] {
 				return fmt.Errorf("%s: levels.%s[%d].agent must be claude, codex, pi or omp", path, level, i)
 			}
-			if candidate.Effort != "" && !validEfforts[candidate.Effort] {
-				return fmt.Errorf("%s: levels.%s[%d].effort must be low, medium, high or none", path, level, i)
+			if candidate.Effort != "" && !validEffort(candidate.Effort) {
+				return fmt.Errorf("%s: levels.%s[%d].effort must be a lowercase CLI level such as low, medium, high, xhigh, max, ultra, minimal, off or none", path, level, i)
 			}
 			fc.Levels[level][i] = candidate
 		}
@@ -276,8 +284,8 @@ func validateFile(path string, fc *fileConfig) error {
 		if artist.Effort == "" {
 			artist.Effort = "none"
 		}
-		if !validEfforts[artist.Effort] {
-			return fmt.Errorf("%s: artist.effort must be low, medium, high or none", path)
+		if !validEffort(artist.Effort) {
+			return fmt.Errorf("%s: artist.effort must be a lowercase CLI level such as low, medium, high, xhigh, max, ultra, minimal, off or none", path)
 		}
 		fc.Artist = &artist
 	}

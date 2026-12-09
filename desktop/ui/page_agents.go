@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,164 +13,197 @@ import (
 func (a *App) agentsPage() {
 	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
 		ui.Column().Style(contentColumn).Children(func() {
-			ui.Column().Style(contentInner, s.Gap(22)).Children(func() {
-				a.agentsSummary()
-				ui.Column().Style(s.Gap(10)).Children(func() {
-					sectionTitle("已安装的 Agent", "勾选「应用技能」会把唯一技能源链接到 Agent 的技能目录；不复制文件。")
-					ui.Column().Style(s.Gap(8)).Children(func() {
-						ui.For(a.agents, func(st *agentState) string { return st.id }, func(st *agentState) {
-							ui.Show(func() bool { return st.report.Get().Installed }, func() {
-								a.agentRow(st)
-							})
-						})
-					})
+			ui.Column().Style(contentInner).Children(func() {
+				settingsPageHeader(iconAgents, "Agent 集成", "打开开关即可为 Agent 启用 weeco 技能与 Herdr integration。")
+				ui.Show(func() bool { return a.checking() }, func() {
+					a.agentsLoadingRows()
 				})
-				ui.Show(func() bool {
-					for _, st := range a.agents {
-						if !st.report.Get().Installed {
-							return true
+				ui.Show(func() bool { return !a.checking() }, func() {
+					a.agentsList()
+				})
+			})
+		})
+	})
+}
+
+// agentsStatus is the toolbar's one summary: installed and enabled counts.
+// The page itself starts straight with the agent groups.
+func (a *App) agentsStatus() {
+	ui.Text(func() string {
+		if a.checking() {
+			return "检查中"
+		}
+		installed, enabled := 0, 0
+		for _, st := range a.agents {
+			rep := st.report.Get()
+			if rep.Installed {
+				installed++
+			}
+			if agentReady(rep) {
+				enabled++
+			}
+		}
+		return fmt.Sprintf("%d / %d 已安装 · %d 已启用", installed, len(a.agents), enabled)
+	}).Style(captionStyle, s.TextColor(s.Palette.TextMuted))
+}
+
+// agentViewKey is the comparable slice of an AgentReport the page shows.
+// AgentReport itself carries slices, so a key keeps DynamicOn able to tell
+// when the rows must be rebuilt.
+type agentViewKey struct {
+	installed        bool
+	name, version    string
+	skillState       app.SkillState
+	integrationState string
+}
+
+func keyOfAgent(rep app.AgentReport) agentViewKey {
+	return agentViewKey{
+		installed:        rep.Installed,
+		name:             rep.Name,
+		version:          rep.Version,
+		skillState:       rep.Skill.State,
+		integrationState: rep.HerdrIntegration.State,
+	}
+}
+
+func (a *App) agentsList() {
+	var installed, missing []*agentState
+	for _, st := range a.agents {
+		// Installed is reclassified on every recheck, when agentsList is
+		// rebuilt; the group below tracks the rest of the report live.
+		if st.report.Peek().Installed {
+			installed = append(installed, st)
+		} else {
+			missing = append(missing, st)
+		}
+	}
+	ui.Column().Style(s.Gap(20)).Children(func() {
+		if len(installed) > 0 {
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				settingsSectionTitle("已安装", "")
+				ui.Column().Style(settingsGroup).Children(func() {
+					for i, st := range installed {
+						if i > 0 {
+							settingsSeparator()
 						}
+						agent := st
+						ui.DynamicOn(func() agentViewKey { return keyOfAgent(agent.report.Get()) },
+							func(agentViewKey) { a.agentSwitchRow(agent, agent.report.Peek()) })
 					}
-					return false
-				}, func() {
-					ui.Column().Style(s.Gap(10)).Children(func() {
-						ui.Collapsible("未安装的 Agent", a.uninstalled, func() {
-							ui.Column().Style(s.Gap(8)).Children(func() {
-								ui.For(a.agents, func(st *agentState) string { return st.id }, func(st *agentState) {
-									ui.Show(func() bool { return !st.report.Get().Installed }, func() {
-										a.uninstalledRow(st)
-									})
-								})
-							})
-						}).Label("未安装的 Agent")
-					})
-				})
-				ui.Column().Style(insetStyle).Children(func() {
-					row(func() {
-						ui.Icon(iconInfo).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-						ui.Text("App 不安装或升级 Herdr、Agent CLI 或 integration：这些只提供命令与文档。").
-							Style(captionStyle, s.Grow(1), s.LineHeight(1.4))
-					})
 				})
 			})
+		}
+		if len(missing) > 0 {
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				settingsSectionTitle("未安装", "")
+				ui.Column().Style(settingsGroup).Children(func() {
+					for i, st := range missing {
+						if i > 0 {
+							settingsSeparator()
+						}
+						a.uninstalledAgentRow(st)
+					}
+				})
+			})
+		}
+	})
+}
+
+// agentSwitchRow is one Agent and one switch. Turning it on links the skill
+// and installs the Herdr integration if it is not current; turning it off
+// only unlinks the skill. The switch is the state; no separate status line
+// repeats it.
+func (a *App) agentSwitchRow(st *agentState, rep app.AgentReport) {
+	problem, color := agentProblem(rep)
+	ui.Row().Style(listRowStyle, s.Padding(12, 16)).Children(func() {
+		leadingBadge(func() ui.ImageSource { return agentBadge(rep.Name) })
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(rep.Name).Style(bodyStyle, s.FontWeight(s.Medium))
+				ui.Text("v" + orDash(rep.Version)).Style(captionStyle)
+			})
+			if problem != "" {
+				ui.Text(problem).Style(captionStyle, s.TextColor(color), s.SingleLine(true)).TooltipTruncated()
+			}
+			ui.Show(func() bool { return st.err.Get() != "" }, func() {
+				ui.Text(func() string { return st.err.Get() }).
+					Style(captionStyle, s.TextColor(dangerFg), s.SingleLine(true)).
+					TooltipTruncated()
+			})
+		})
+		ui.Show(func() bool { return st.busy.Get() }, func() {
+			ui.Spinner().Label("正在为 "+app.AgentLabel(st.id)+" 切换").
+				Style(s.Width(16), s.Height(16), s.NoShrink(true))
+		})
+		ui.Show(func() bool { return !st.busy.Get() }, func() {
+			ui.Switch(st.enabled, "").
+				Label("为 " + app.AgentLabel(st.id) + " 启用 weeco 技能与 Herdr integration").
+				OnChange(func() { a.toggleAgent(st) })
 		})
 	})
 }
 
-func (a *App) agentsSummary() {
-	ui.Column().Style(cardStyle, s.Gap(12)).Children(func() {
-		row(func() {
-			ui.Text("Agent 集成").Style(sectionStyle)
-			ui.Spacer()
-			ui.Text(func() string {
-				installed, linked := 0, 0
-				for _, st := range a.agents {
-					rep := st.report.Get()
-					if rep.Installed {
-						installed++
-					}
-					if rep.Skill.State == app.SkillLinked {
-						linked++
-					}
-				}
-				return fmt.Sprintf("%d / %d 已安装 · %d 已链接", installed, len(a.agents), linked)
-			}).Style(captionStyle)
-		})
-		ui.Text("weeco 只在每个 Agent 的技能目录放一个链接，所有 Agent 共用 ~/.weeco/skills/weeco。改变链接后，重新检测可确认结果。").
-			Style(secondaryStyle, s.LineHeight(1.45))
-	})
+// agentProblem is the CLI problem that belongs to this Agent's row. Missing
+// CLIs are already expressed by the uninstalled group; skill and integration
+// states are expressed by the switch, so only probe/version findings are
+// repeated here.
+func agentProblem(rep app.AgentReport) (string, s.Color) {
+	for _, f := range rep.Findings {
+		if !strings.HasPrefix(f.ID, "agent.") || strings.HasSuffix(f.ID, ".missing") {
+			continue
+		}
+		text := strings.TrimSpace(f.Summary)
+		if text == "" {
+			text = strings.TrimSpace(f.Title)
+		}
+		if text != "" {
+			return text, severityTone(f.Severity).fg
+		}
+	}
+	return "", mutedFg
 }
 
-func (a *App) agentRow(st *agentState) {
-	ui.Column().Style(cardStyle, s.Gap(10)).Children(func() {
-		row(func() {
-			ui.Box().Style(
-				s.Width(34), s.Height(34), s.Radius(9), s.Background(insetBG),
-				s.Align(s.Center), s.Justify(s.Center),
-			).Children(func() {
-				ui.Icon(iconPlug).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.TextMuted))
-			})
-			ui.Column().Style(s.Grow(1), s.Gap(3), s.MinWidth(0)).Children(func() {
-				row(func() {
-					ui.Text(func() string { return st.report.Get().Name }).Style(sectionStyle)
-					ui.Text(func() string { return "v" + orDash(st.report.Get().Version) }).Style(captionStyle)
-				})
-				row(func() {
-					ui.Badge(func() string { return skillTone(st.report.Get().Skill.State).label }).
-						Style(badgeStyle, s.Dynamic(func() s.Attr {
-							t := skillTone(st.report.Get().Skill.State)
-							return s.Of(s.Background(t.bg), s.TextColor(t.fg))
-						}))
-					ui.Badge(func() string { return integrationTone(st.report.Get().HerdrIntegration.State).label }).
-						Style(badgeStyle, s.Dynamic(func() s.Attr {
-							t := integrationTone(st.report.Get().HerdrIntegration.State)
-							return s.Of(s.Background(t.bg), s.TextColor(t.fg))
-						}))
-				})
-				ui.Text(func() string { return app.DisplayPath(st.report.Get().Skill.Path) }).Style(monoMutedStyle, s.SingleLine(true))
-			})
-			ui.Column().Style(s.Gap(6), s.Align(s.End)).Children(func() {
-				ui.Checkbox(st.link, "应用技能").
-					Label("为 " + app.AgentLabel(st.id) + " 应用 weeco 技能").
-					OnChange(func() { a.toggleLink(st) })
-				more := ui.Button("").Label("更多操作：" + app.AgentLabel(st.id)).Style(plainButton).OnClick(func() {})
-				more.Children(func() {
-					ui.Icon(iconDots).Style(s.Width(14), s.Height(14))
-					ui.Text("更多").Style(s.NoWrap(true))
-				})
-				more.Menu(func(m *ui.Menu) {
-					m.Item("重新链接").OnClick(func() { a.relink(st) })
-					m.Item("在文件管理器中显示").OnClick(func() { a.revealAgent(st.id) })
-					m.Item("复制链接路径").OnClick(func() {
-						copyText(st.report.Peek().Skill.Path, "链接路径已复制")
-					})
-				})
-			})
-		})
-		ui.Show(func() bool { return st.report.Get().Skill.State == app.SkillConflict }, func() {
-			ui.Row().Style(s.Gap(8), s.Background(warningBG), s.Padding(8, 10), s.Radius(7)).Children(func() {
-				ui.Icon(iconWarning).Style(s.Width(13), s.Height(13), s.TextColor(warningFg))
-				ui.Text(func() string {
-					return st.report.Get().Skill.Detail
-				}).Style(captionStyle, s.TextColor(warningFg), s.Grow(1), s.LineHeight(1.4))
-				ui.Button("处理冲突").Style(smallButton).OnClick(func() {
-					a.openConflict(st.id)
-				})
-			})
-		})
-	})
-}
-
-func (a *App) uninstalledRow(st *agentState) {
-	ui.Row().Style(cardStyle, s.Gap(10)).Children(func() {
-		ui.Box().Style(
-			s.Width(28), s.Height(28), s.Radius(8), s.Background(insetBG),
-			s.Align(s.Center), s.Justify(s.Center),
-		).Children(func() {
-			ui.Icon(iconPlug).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-		})
-		ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-			ui.Text(func() string { return st.report.Get().Name }).Style(sectionStyle)
+func (a *App) uninstalledAgentRow(st *agentState) {
+	ui.Row().Style(listRowStyle, s.Padding(12, 16)).Children(func() {
+		leadingBadge(func() ui.ImageSource { return agentBadge(app.AgentLabel(st.id)) })
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
+			ui.Text(app.AgentLabel(st.id)).Style(bodyStyle, s.FontWeight(s.Medium))
 			ui.Text("未检测到 CLI；安装后重新检测即可出现。").Style(captionStyle)
 		})
-		ui.Button("安装文档").Style(smallButton).OnClick(func() {
+		textButton("安装文档", s.Palette.Accent, hoverRow, func() {
 			ui.Current().OpenURL("https://herdr.dev/tui/docs/install/#agents")
 		})
 	})
 }
 
-// relink forces the link path back to the canonical source, asking first
-// when something else is already there.
-func (a *App) relink(st *agentState) {
-	if state := st.report.Peek().Skill.State; state == app.SkillConflict || state == app.SkillForeign || state == app.SkillCopy {
-		a.openConflict(st.id)
-		return
-	}
-	status, err := a.svc.Skills.Link(st.id)
-	if err != nil {
-		ui.Current().Toast("重新链接失败：" + err.Error())
-		return
-	}
-	a.setSkill(st, status)
-	ui.Current().Toast("已重新链接 " + app.AgentLabel(st.id))
+// agentsLoading is the first frame's page and the recheck state: one row per
+// supported Agent, each with its own loading line, under the page header.
+func (a *App) agentsLoading() {
+	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(contentColumn).Children(func() {
+			ui.Column().Style(contentInner).Children(func() {
+				settingsPageHeader(iconAgents, "Agent 集成", "打开开关即可为 Agent 启用 weeco 技能与 Herdr integration。")
+				a.agentsLoadingRows()
+			})
+		})
+	})
+}
+
+func (a *App) agentsLoadingRows() {
+	ui.Column().Style(settingsGroup).Children(func() {
+		for i, st := range a.agents {
+			if i > 0 {
+				settingsSeparator()
+			}
+			ui.Row().Style(listRowStyle).Children(func() {
+				leadingBadge(func() ui.ImageSource { return agentBadge(app.AgentLabel(st.id)) })
+				ui.Text(app.AgentLabel(st.id)).Style(bodyStyle)
+				ui.Spacer()
+				ui.Spinner().Label("检查中："+app.AgentLabel(st.id)).
+					Style(s.Width(14), s.Height(14), s.NoShrink(true))
+				ui.Text("检查中").Style(captionStyle, s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			})
+		}
+	})
 }

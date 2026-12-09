@@ -22,15 +22,23 @@ func normalizeAgentKind(kind string) (string, error) {
 	}
 }
 
+// agentEffortLevels are the reasoning levels each CLI's own flag accepts. The
+// members page builds its choices from the live model catalog; this table is
+// the start-time contract for turning one of those values into a flag.
+var agentEffortLevels = map[string]map[string]bool{
+	"claude": {"none": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true},
+	"codex":  {"none": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true, "ultra": true},
+	"pi":     {"none": true, "off": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true},
+	"omp":    {"none": true, "off": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true, "auto": true},
+}
+
 // modelArgs maps the user-facing model/effort fields to each agent's native
 // flags. The flags were verified against the installed CLIs; keep this table
 // in one place so start and config check cannot drift apart.
 func modelArgs(kind, model, effort string) ([]string, error) {
-	if effort != "" {
-		switch effort {
-		case "low", "medium", "high", "none":
-		default:
-			return nil, fmt.Errorf("--effort must be low, medium, high or none")
+	if effort != "" && effort != "none" {
+		if !agentEffortLevels[kind][effort] {
+			return nil, fmt.Errorf("--effort %q is not accepted by %s", effort, kind)
 		}
 	}
 	var args []string

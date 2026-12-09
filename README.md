@@ -24,7 +24,7 @@ irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 
 
 脚本会校验 `SHA256SUMS`，把二进制下载到 PATH shim 目录（`WEECO_BIN_DIR` 可覆盖），随后执行 `weeco install`：安装唯一二进制 `~/.weeco/bin/weeco`（Windows 为 `~/.weeco\bin\weeco.exe`）、释放唯一技能源 `~/.weeco/skills/weeco`，并在 PATH shim 目录创建入口；`herdr` 和 `claude` 只检测，不自动安装或登录。
 
-PATH shim 目录：macOS/Linux 为 `~/.local/bin`，Windows 为 `%LOCALAPPDATA%\Weeco\bin`（与 App 相同）。Windows 需要把这个目录加入**用户 PATH** 后再开新终端；weeco 不自动修改注册表或系统 PATH（L1 边界），安装脚本只输出提示。可在“系统属性 → 环境变量 → 用户变量 Path”中添加，或用 `setx PATH "%PATH%;%LOCALAPPDATA%\Weeco\bin"`（注意 `setx` 有长度限制，优先用图形界面）。
+PATH shim 目录：macOS/Linux 为 `~/.local/bin`，Windows 为 `%LOCALAPPDATA%\Weeco\bin`（与 App 相同）。安装时（`weeco install` 或 App 首次启动）在 Windows 自动把默认目录追加到**当前用户 Path**，只追加、不删除，不改系统 Path；新终端生效。`WEECO_BIN_DIR`、`--bin-dir` 或 `--no-path` 可关闭自动注册；注册失败时安装输出手动配置提示。
 
 从源码安装：
 
@@ -87,7 +87,7 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 | `prune [--dry-run]` | 删除已关闭 run 的本地记录；未关闭 run 保留，不触碰 pane 和 worktree |
 | `config init [--force]` / `config check` / `config show [--json]` | 生成、查看全局模型配置；`config init --project` 会明确报错 |
 | `config migrate --project PATH` | 把旧项目 `.weeco/config.json` 的等级复制到全局配置；不删除旧文件 |
-| `install [--bin-dir PATH] [--force] [--dry-run]` | 安装唯一二进制、技能源、安装元数据和 PATH shim；不写 Agent 技能目录 |
+| `install [--bin-dir PATH] [--force] [--dry-run] [--no-path]` | 安装唯一二进制、技能源、安装元数据和 PATH shim；Windows 默认把默认 shim 目录加入当前用户 Path，`--no-path` 关闭；不写 Agent 技能目录 |
 | `skill status [--agent ID] [--json]` / `skill link --agent ID [--backup] [--json]` / `skill unlink --agent ID [--json]` | 查看、创建或移除四个 Agent 的 weeco 技能链接；冲突目录需 `--backup` |
 | `doctor [--json]` | 汇总 Herdr、Agent、技能链接与全局配置的诊断报告 |
 | `agents [--json]` | 输出四个 Agent 的安装、版本与 weeco 技能链接状态 |
@@ -102,7 +102,7 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 
 最小运行记录保存在 `~/.weeco/runs/<id>/run.json`，并保留任务、报告快照。CLI 管理成员与通信，成果仍由团队按实际任务交付；负责人核对当前版本、原始来源和实际观察，说明未验证项与剩余问题。已关闭 run 的本地记录用 `weeco prune` 删除（`--dry-run` 先预览）；未关闭的 run 一律保留，`prune` 不关闭成员、不删除 worktree。
 
-v0.12.2 沿用 v0.11.0 的扁平命令接口，增加等级、画师和验收记录，不提供旧流程兼容层。安装器把旧二进制、技能源和 PATH shim 重命名到 `~/.weeco/backups/` 后再写入新内容；未知用户文件会报告冲突，需 `--force` 才备份并替换。安装不再写 Agent 技能目录或旧 slash 命令。升级不会回滚历史信任设置；归档位置与处理结果见安装输出。
+v0.12.2 沿用 v0.11.0 的扁平命令接口，增加等级、画师和验收记录，不提供旧流程兼容层。安装器把旧二进制、技能源和 PATH shim 重命名到 `~/.weeco/backups/` 后再写入新内容；Windows 默认把默认 shim 目录追加到当前用户 Path（`--no-path` 关闭）。未知用户文件会报告冲突，需 `--force` 才备份并替换。安装不再写 Agent 技能目录或旧 slash 命令。升级不会回滚历史信任设置；归档位置与处理结果见安装输出。
 
 ## 开发与验证
 

@@ -6,6 +6,7 @@ package main
 import (
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -14,9 +15,22 @@ import (
 	"weeco/desktop/internal/app"
 	"weeco/desktop/internal/appfont"
 	appui "weeco/desktop/ui"
+	"weeco/internal/skills"
 )
 
 func main() {
+	// The Windows installer runs the App in this mode after copying the
+	// files: it appends the default shim directory to the current user's
+	// PATH without opening a window. The first run and `weeco install`
+	// repeat the same idempotent step for portable installs and updates.
+	if len(os.Args) > 1 && os.Args[1] == "--register-path" {
+		if _, err := skills.RegisterUserPath(filepath.Dir(skills.PathShim())); err != nil {
+			log.Print("register PATH: ", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// The updater plugin owns the update window and the daily background
 	// check. Its menu item is built after Use, which activates the plugin.
 	mygo.Use(updater.Plugin)
@@ -24,8 +38,10 @@ func main() {
 
 	if resources, err := mygo.App.Path(mygo.PathResources); err == nil {
 		if err := appfont.Register(resources); err != nil {
-			log.Printf("fonts: %v", err)
+			log.Fatalf("bundled fonts: %v", err)
 		}
+	} else {
+		log.Fatalf("resources: %v", err)
 	}
 	svc := services()
 	if os.Getenv("WEEGO_MOCK") != "1" {
@@ -44,15 +60,37 @@ func main() {
 	}
 
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		w := mygo.NewWindow(mygo.WindowOptions{
 			Title:           "Weeco",
-			Width:           1024,
+			Width:           760,
 			Height:          720,
-			MinWidth:        820,
+			MinWidth:        700,
 			MinHeight:       560,
 			StateKey:        "main",
+			TitleBarStyle:   mygo.TitleBarHidden,
 			BackgroundColor: "light-dark(#ffffff, #1e1e1e)",
 			Content:         ui.View(a.View),
+		})
+		// macOS takes the icon from the app bundle; Windows and Linux show
+		// the window/taskbar icon set here.
+		if resources, err := mygo.App.Path(mygo.PathResources); err == nil {
+			if icon, err := os.ReadFile(filepath.Join(resources, "icon.png")); err == nil {
+				if err := w.SetIcon(icon); err != nil {
+					log.Printf("window icon: %v", err)
+				}
+			} else {
+				log.Printf("window icon: %v", err)
+			}
+		}
+		w.OnClose(func(e *mygo.CloseEvent) {
+			if !a.ConfirmClose(func() { w.Close() }) {
+				e.PreventDefault()
+			}
+		})
+		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+			if !a.ConfirmClose(func() { mygo.App.Quit() }) {
+				e.PreventDefault()
+			}
 		})
 	})
 	if err := mygo.App.Run(); err != nil {

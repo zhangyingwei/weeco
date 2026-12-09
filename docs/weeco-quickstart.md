@@ -24,7 +24,7 @@ irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 
 make install
 ```
 
-已有二进制可执行 `weeco install` 安装唯一二进制 `~/.weeco/bin/weeco`、技能源 `~/.weeco/skills/weeco/{SKILL.md,member-prompt.md}`、元数据 `~/.weeco/install.json` 和 PATH shim；安装不写 Agent 技能目录。用 App 或 `weeco skill link --agent claude|codex|pi|omp` 建立链接，然后重启对应 Agent。确认 `weeco`、`herdr` 和 `claude` 在 PATH 中，Claude 已能正常登录和工作；使用 `--agent codex`、`--agent pi` 或 `--agent omp` 时，还需要对应 CLI 已安装并登录。
+已有二进制可执行 `weeco install` 安装唯一二进制 `~/.weeco/bin/weeco`、技能源 `~/.weeco/skills/weeco/{SKILL.md,member-prompt.md}`、元数据 `~/.weeco/install.json` 和 PATH shim；Windows 默认把默认 shim 目录追加到当前用户 Path（`--no-path` 关闭），新终端生效。安装不写 Agent 技能目录。用 App 或 `weeco skill link --agent claude|codex|pi|omp` 建立链接，然后重启对应 Agent。确认 `weeco`、`herdr` 和 `claude` 在 PATH 中，Claude 已能正常登录和工作；使用 `--agent codex`、`--agent pi` 或 `--agent omp` 时，还需要对应 CLI 已安装并登录。
 
 运行时进入 Herdr 的 pane，在要工作的目录中使用 Claude。无需项目初始化，不需要写项目 CLAUDE.md 或变更全局权限；由 weeco 启动的成员默认获得最大授权：Claude 使用 bypassPermissions，PI 以最大工具权限运行并加载 guard 扩展，Codex 使用不弹审批的 workspace-write 沙箱（开启 network_access 以访问 Herdr socket）。启动 Claude 成员前，weeco 会把成员工作目录（含 worktree 的主检出根）写入 `~/.claude.json` 的 `projects[].hasTrustDialogAccepted`，不再弹目录信任提示。当前 pane 是唯一负责人；成员在团队 workspace 中各自使用一个 tab。团队结束后 weeco 关闭自己创建的 workspace，使用 worktree 时只关闭成员 tab 并保留 worktree workspace。
 
@@ -56,7 +56,7 @@ weeco config check
 ```
 
 - `agent` 省略时默认 `claude`，只能是 `claude`、`codex`、`pi`、`omp`；
-- `model` 可省略；省略或空字符串表示使用该 agent 的 CLI 默认模型。例如让 OMP 使用自己的默认模型：`{ "agent": "omp", "effort": "high" }`；显式给 OMP 指定模型时通常要带 provider 前缀，如 `magpie/deepseek/deepseek-flash`；
+- `model` 可省略；省略或空字符串表示使用该 agent 的 CLI 默认模型。例如让 OMP 使用自己的默认模型：`{ "agent": "omp", "effort": "high" }`；显式给 OMP 指定模型时通常要带 provider 前缀，如 `anthropic/claude-sonnet-4-5`；
 - `effort` 省略时按等级取默认：资深 high、中级 medium、初级和临时 low；写 `none` 表示不传强度参数；
 - 候选按顺序失败转移，只在一轮工作开始前尝试下一个；
 - 未知字段会直接报错，不会静默忽略；

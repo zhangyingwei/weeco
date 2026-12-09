@@ -11,10 +11,14 @@ func TestModelArgs(t *testing.T) {
 		want                []string
 	}{
 		{"claude", "opus", "high", []string{"--model", "opus", "--effort", "high"}},
+		{"claude", "opus", "xhigh", []string{"--model", "opus", "--effort", "xhigh"}},
 		{"claude", "opus", "none", []string{"--model", "opus"}},
 		{"codex", "gpt-6", "medium", []string{"-m", "gpt-6", "-c", "model_reasoning_effort=medium"}},
+		{"codex", "gpt-6", "ultra", []string{"-m", "gpt-6", "-c", "model_reasoning_effort=ultra"}},
 		{"pi", "deepseek", "low", []string{"--model", "deepseek", "--thinking", "low"}},
+		{"pi", "deepseek", "off", []string{"--model", "deepseek", "--thinking", "off"}},
 		{"omp", "glm-5", "high", []string{"--model=glm-5", "--thinking=high"}},
+		{"omp", "glm-5", "auto", []string{"--model=glm-5", "--thinking=auto"}},
 		{"omp", "glm-5", "none", []string{"--model=glm-5"}},
 		{"omp", "", "", nil},
 		{"claude", "", "", nil},
@@ -28,8 +32,15 @@ func TestModelArgs(t *testing.T) {
 			t.Fatalf("%s/%s/%s = %#v, want %#v", tc.kind, tc.model, tc.effort, got, tc.want)
 		}
 	}
-	if _, err := modelArgs("claude", "x", "ultra"); err == nil {
-		t.Fatal("unsupported effort accepted")
+	for _, tc := range []struct{ kind, effort string }{
+		{"claude", "ultra"},
+		{"codex", "off"},
+		{"pi", "auto"},
+		{"omp", "ultracode"},
+	} {
+		if _, err := modelArgs(tc.kind, "x", tc.effort); err == nil {
+			t.Errorf("%s accepted %q", tc.kind, tc.effort)
+		}
 	}
 	if _, err := modelArgs("gemini", "x", ""); err == nil {
 		t.Fatal("unsupported agent accepted")

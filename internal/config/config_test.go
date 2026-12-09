@@ -103,6 +103,27 @@ func TestEffortDefaultsPerLevel(t *testing.T) {
 	}
 }
 
+func TestAcceptsEveryCLIEffortLevel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{"mid":[
+		{"agent":"claude","model":"a","effort":"xhigh"},
+		{"agent":"codex","model":"b","effort":"ultra"},
+		{"agent":"pi","model":"c","effort":"minimal"},
+		{"agent":"omp","model":"d","effort":"auto"}
+	]}}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatalf("a CLI effort level was rejected: %v", err)
+	}
+	want := map[string]string{"a": "xhigh", "b": "ultra", "c": "minimal", "d": "auto"}
+	for _, candidate := range cfg.Levels["mid"] {
+		if got := candidate.Effort; got != want[candidate.Model] {
+			t.Errorf("%s effort = %q, want %q", candidate.Model, got, want[candidate.Model])
+		}
+	}
+}
+
 func TestRejectsUnknownAndInvalidFields(t *testing.T) {
 	cases := []struct {
 		name string
@@ -113,7 +134,7 @@ func TestRejectsUnknownAndInvalidFields(t *testing.T) {
 		{"unknown level", `{"levels":{"huge":[{"model":"x"}]}}`, `unknown level "huge"`},
 		{"unknown candidate", `{"levels":{"mid":[{"model":"x","strength":"high"}]}}`, `unknown field "strength"`},
 		{"bad agent", `{"levels":{"mid":[{"agent":"gemini","model":"x"}]}}`, "agent must be claude, codex, pi or omp"},
-		{"bad effort", `{"levels":{"mid":[{"model":"x","effort":"ultra"}]}}`, "effort must be low, medium, high or none"},
+		{"bad effort", `{"levels":{"mid":[{"model":"x","effort":"HIGH!"}]}}`, "effort must be a lowercase CLI level"},
 		{"empty level", `{"levels":{"mid":[]}}`, "has no candidates"},
 		{"empty file", `   `, "config file is empty"},
 	}
@@ -398,7 +419,7 @@ func TestArtistRejectsUnknownAgentAndEffort(t *testing.T) {
 		want string
 	}{
 		{"agent", `{"levels":{},"artist":{"agent":"gemini"}}`, "artist.agent must be"},
-		{"effort", `{"levels":{},"artist":{"effort":"max"}}`, "artist.effort must be"},
+		{"effort", `{"levels":{},"artist":{"effort":"MAX!"}}`, "artist.effort must be"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

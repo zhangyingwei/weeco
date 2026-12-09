@@ -33,6 +33,7 @@ func (execRunner) Run(ctx context.Context, name string, args []string, timeout t
 		defer cancel()
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	hideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

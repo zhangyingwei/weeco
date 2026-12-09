@@ -183,11 +183,18 @@ func goVersionDefault(root string) (string, error) {
 
 func skillNames() []string { return []string{"SKILL.md", "member-prompt.md"} }
 
-// fontNames are the Inter faces the app registers for Windows and Linux.
-// They are optional while a checkout predates them, but once staged they
-// must reach every app.
+// fontNames are the bundled faces the app registers: Inter for Latin,
+// Noto Sans SC for Chinese, and JetBrains Mono for code. They are optional
+// while a checkout predates them, but once staged they must reach every app.
 func fontNames() []string {
-	return []string{"Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf"}
+	return []string{
+		"Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf",
+		"NotoSansSC-Variable.ttf", "JetBrainsMono-Regular.ttf",
+	}
+}
+
+func fontLicenseNames() []string {
+	return []string{"OFL-Inter.txt", "OFL-NotoSansSC.txt", "OFL-JetBrainsMono.txt"}
 }
 
 // hashSkills hashes the skill files in a deterministic form that shell
