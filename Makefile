@@ -33,7 +33,7 @@ install: build
 clean:
 	rm -rf bin dist
 
-# Desktop app: Go 1.27.3 and MyGo v1.0.0-beta.6, see docs/desktop-app/packaging.md.
+# Desktop app: Go 1.27.3 and MyGo v1.0.0-beta.9, see docs/desktop-app/packaging.md.
 # The script stages the platform's weeco CLI and skill into desktop/resources,
 # checks the three versions agree, then runs go tool mygo.
 
