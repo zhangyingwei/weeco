@@ -795,8 +795,7 @@ go test ./...
 go test -race ./...
 go vet ./...
 make build
-make install
-weeco install
+~/.weeco/bin/weeco install
 ```
 
 ### 10.3 真实 Herdr 验证
@@ -826,7 +825,7 @@ weeco install
 | 5 | 四个主 playbook + `ui.md` | 内容覆盖第 6 节；asset 测试通过 |
 | 6 | 文档同步 | README、quickstart、team model、implementation、routing 文档一致 |
 | 7 | 全量回归与真实 Herdr 冒烟 | 第 10 节全部通过 |
-| 8 | 版本与安装 | v0.13.0；`make install` 后全局 Skill 含 routing 和 playbooks |
+| 8 | 版本与安装 | v0.13.0；安装 App 后全局 Skill 含 routing 和 playbooks |
 
 ---
 

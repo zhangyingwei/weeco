@@ -100,6 +100,8 @@ App 侧读取顺序固定：
 | 技能版本 | 随 CLI 同一次提交发布，取 CLI 版本 | `0.12.2` |
 | 技能哈希 | `SKILL.md` + `member-prompt.md` + `weeco-gc.md` 的确定性 SHA-256 | 构建时计算 |
 
+独立 CLI release 不再是产品入口：CLI 与技能随 App 发布，`desktop-v*` release 是唯一的用户安装/升级渠道；`VERSION` 仍用于 App 内置 CLI 的版本标识。
+
 `desktoppack check` 在以下任一情况失败：
 
 - `VERSION` 与 `internal/commands/root.go` 的默认 `Version` 不一致（避免桌面端直接 import 时显示旧版本）。
@@ -127,7 +129,7 @@ go tool mygo build -platform darwin/universal,windows/amd64,windows/arm64,linux/
 | `darwin/universal` | `Weeco.app`、`weeco-1.0.1.dmg` | 需要 macOS 做签名与 DMG；未配置签名时 ad hoc |
 | `windows/amd64` | `Weeco.exe` + 资源、`weeco-setup-1.0.1-amd64.exe` | 安装包需要 NSIS；macOS 上无 NSIS 时只出绿色版 |
 | `windows/arm64` | 同上 | 同上 |
-| `linux/amd64` | `weeco` + 资源、`.tar.gz`（含 install.sh）、`.deb`、`.rpm`、PKGBUILD | `linux.webview=false`，只依赖 GTK4 |
+| `linux/amd64` | `weeco` + 资源、`.tar.gz`（含 App 安装脚本）、`.deb`、`.rpm`、PKGBUILD | `linux.webview=false`，只依赖 GTK4 |
 | `linux/arm64` | 同上 | 交叉编译；未做真机启动 |
 
 `verify` 会逐个检查：App 里的 `version.json` 与暂存一致、技能逐字节一致、CLI 哈希等于暂存产物、Go build info 的 `GOOS/GOARCH` 与目录一致；`darwin/universal` 额外要求 arm64 与 amd64 两个 slice。Windows installer 与 Linux 包的内容来自同一具名暂存目录，不由本工具解包核验。
@@ -150,8 +152,8 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 
 ### Windows PATH
 
-- shim 固定在 `%LOCALAPPDATA%\Weeco\bin`，与 App 的安装目录一致；App 和 `install.ps1` 都安装到此处。
-- `install.ps1` 不再传 `--bin-dir`，默认目录就是上者；`WEECO_BIN_DIR` 只作为显式覆盖。
+- shim 固定在 `%LOCALAPPDATA%\Weeco\bin`，与 App 的安装目录一致；App 安装器和 `weeco install` 都安装到此处。
+- App 安装器调用 `weeco install` 时不传 `--bin-dir`，默认目录就是上者；`WEECO_BIN_DIR` 只作为显式覆盖。
 - App 首次启动的 `ensureInstall` 和 `weeco install` 会把默认 shim 目录追加到当前用户 Path（`HKCU\Environment\Path`）：只追加、不删除，保留 REG_SZ/REG_EXPAND_SZ 类型，广播 `WM_SETTINGCHANGE`，并同步当前进程 PATH，使重检立即生效。
 - NSIS 安装器通过 `windows.installerInclude: installer.nsh` 在 `customInstall` 运行内置 CLI 的 `install`，安装完成即写入 CLI、技能源和用户 Path，不依赖首次启动；CLI 安装失败时回退到 `Weeco.exe --register-path`。便携包和 App 升级由运行时安装步骤补上。
 - `WEECO_BIN_DIR`、`--bin-dir` 和 `--no-path` 不自动注册；注册失败时保留可复制命令。weeco 绝不写系统 Path，也不改 shell profile。

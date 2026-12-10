@@ -4,27 +4,11 @@
 
 ## 安装
 
-从 Release 一键安装：
+只安装桌面 App（macOS、Windows、Linux）：从 Releases 下载最新的 `desktop-v*` 安装包（`.dmg` / `weeco-setup-<version>-amd64.exe` / `-arm64.exe` / `.deb` / `.rpm` / `.tar.gz`）。
 
-```bash
-curl -fsSL https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.sh | bash
-```
+App 首次启动会把内置的 weeco CLI 和技能源安装到 `~/.weeco`，并管理 Agent 技能链接；不需要配置 PATH、shell profile 或任何 CLI 入口。需要修复时运行 `~/.weeco/bin/weeco install`（内部命令）。
 
-Windows PowerShell：
-
-```powershell
-irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 | iex
-```
-
-脚本会校验 `SHA256SUMS`，下载二进制并执行 `weeco install`：安装唯一二进制 `~/.weeco/bin/weeco`、释放唯一技能源 `~/.weeco/skills/weeco` 并创建 PATH shim；`herdr`、`claude` 只检测并提示，不会自动安装或登录。
-
-从源码安装需要 Go 1.24+：
-
-```bash
-make install
-```
-
-已有二进制可执行 `weeco install` 安装唯一二进制 `~/.weeco/bin/weeco`、技能源 `~/.weeco/skills/weeco/{SKILL.md,member-prompt.md,weeco-gc.md}`、元数据 `~/.weeco/install.json` 和 PATH shim；Windows 默认把默认 shim 目录追加到当前用户 Path（`--no-path` 关闭），新终端生效。安装不写 Agent 技能目录。用 App 或 `weeco skill link --agent claude|codex|pi|omp` 建立链接，然后重启对应 Agent。桌面 App 的工作流通过绝对路径调用 CLI，不要求 `weeco` 在 PATH；只有直接在终端使用 CLI 时才需要把 shim 目录加入 PATH。确认 `herdr` 和要使用的 Agent CLI（`claude`/`codex`/`pi`/`omp`）在 PATH 中，且对应 CLI 已能正常登录和工作。
+运行团队需要另外准备 `herdr` 和至少一个已安装并登录的 Agent CLI（`claude`/`codex`/`pi`/`omp`）；App 只检测这些外部依赖，不自动安装或登录。下方的 `weeco` 命令由 App 安装的 CLI 执行；工作流通过绝对路径调用，不要求它在 PATH 中。
 
 运行时进入 Herdr 的 pane，在要工作的目录中使用 Claude。无需项目初始化，不需要写项目 CLAUDE.md 或变更全局权限；由 weeco 启动的成员默认获得最大授权：Claude 使用 bypassPermissions，PI/OMP 以最大工具权限运行并加载 guard 扩展，Codex 使用不弹审批的 workspace-write 沙箱（开启 network_access 以访问 Herdr socket）。启动 Claude 成员前，weeco 会把成员工作目录（含 worktree 的主检出根）写入 `~/.claude.json` 的 `projects[].hasTrustDialogAccepted`，不再弹目录信任提示。当前 pane 是唯一负责人；成员在团队 workspace 中各自使用一个 tab。团队结束后 weeco 关闭自己创建的 workspace，使用 worktree 时只关闭成员 tab 并保留 worktree workspace。
 
