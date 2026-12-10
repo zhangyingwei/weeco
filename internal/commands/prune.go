@@ -21,6 +21,11 @@ func cmdPrune(args []string) int {
 	if len(fs.positionals) > 0 {
 		return fail(fmt.Errorf("prune takes no arguments"))
 	}
+	for name := range fs.bools {
+		if name != "dry-run" && name != "help" {
+			return fail(fmt.Errorf("unknown flag --%s", name))
+		}
+	}
 	dryRun := fs.bool("dry-run")
 
 	root := filepath.Join(store.Home(), "runs")

@@ -52,6 +52,18 @@ func TestPruneDeletesOnlyClosedRuns(t *testing.T) {
 	}
 }
 
+func TestPruneRejectsUnknownFlags(t *testing.T) {
+	t.Setenv("WEECO_HOME", t.TempDir())
+	closed := writeRunRecord(t, &store.Run{ID: "r-closed", LeadPane: "w1:p1", Members: map[string]*store.Member{}, Closed: true})
+
+	if code := Run([]string{"prune", "--dryrun"}); code == 0 {
+		t.Fatal("prune accepted unknown flag --dryrun")
+	}
+	if _, err := os.Stat(closed); err != nil {
+		t.Fatalf("prune deleted a run after rejecting its flags: %v", err)
+	}
+}
+
 func TestPruneWithoutRuns(t *testing.T) {
 	t.Setenv("WEECO_HOME", t.TempDir())
 	if code := Run([]string{"prune"}); code != 0 {
