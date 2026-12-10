@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -50,49 +48,22 @@ type AgentModelCatalog struct {
 	Warning             string
 }
 
-var modelAgentDefinitions = []struct {
-	ID  string
-	Bin string
-}{
-	{"claude", "claude"},
-	{"codex", "codex"},
-	{"pi", "pi"},
-	{"omp", "omp"},
-}
-
 // DetectModelCatalogs asks each installed Agent CLI for the models it accepts.
 // Missing CLIs, timeouts and unparseable output are returned per Agent; the
 // function itself does not fail, so one broken CLI does not hide the others.
 func DetectModelCatalogs(ctx context.Context, opts ...Option) []AgentModelCatalog {
 	o := resolveOptions(opts)
-	out := make([]AgentModelCatalog, len(modelAgentDefinitions))
+	out := make([]AgentModelCatalog, len(agentDefinitions))
 	var wg sync.WaitGroup
-	for i, def := range modelAgentDefinitions {
+	for i, def := range agentDefinitions {
 		wg.Add(1)
-		go func(i int, def struct {
-			ID  string
-			Bin string
-		}) {
+		go func() {
 			defer wg.Done()
-			out[i] = discoverAgentModels(ctx, o, def.ID, def.Bin)
-		}(i, def)
+			out[i] = def.discover(ctx, o)
+		}()
 	}
 	wg.Wait()
 	return out
-}
-
-func discoverAgentModels(ctx context.Context, o *Options, agent, bin string) AgentModelCatalog {
-	switch agent {
-	case "claude":
-		return discoverClaudeModels(ctx, o)
-	case "codex":
-		return discoverCodexModels(ctx, o)
-	case "pi":
-		return discoverPiModels(ctx, o)
-	case "omp":
-		return discoverOMPModels(ctx, o)
-	}
-	return AgentModelCatalog{Agent: bin, Error: "未知 Agent " + agent}
 }
 
 // runModelCLI resolves bin through the user's interactive login shell, then
@@ -166,16 +137,21 @@ func RunHerdrIntegration(ctx context.Context, action, agent string, opts ...Opti
 		return fmt.Errorf("herdr integration %s 超时（%s）", action, integrationCommandTimeout)
 	}
 	if res.ExitCode != 0 {
-		detail := firstOutputLine(res.Stderr)
-		if detail == "" {
-			detail = firstOutputLine(res.Stdout)
-		}
-		if detail != "" {
+		if detail := failureDetail(res); detail != "" {
 			return fmt.Errorf("herdr integration %s 失败（退出码 %d）：%s", action, res.ExitCode, detail)
 		}
 		return fmt.Errorf("herdr integration %s 失败（退出码 %d）", action, res.ExitCode)
 	}
 	return nil
+}
+
+// failureDetail is the one line a failed command offers as its reason: stderr
+// first, stdout second, nothing when both are empty.
+func failureDetail(res Result) string {
+	if detail := firstOutputLine(res.Stderr); detail != "" {
+		return detail
+	}
+	return firstOutputLine(res.Stdout)
 }
 
 func cliFailure(bin string, res Result, err error) string {
@@ -189,11 +165,7 @@ func cliFailure(bin string, res Result, err error) string {
 		return fmt.Sprintf("%s 的模型命令超时（%s）", bin, modelProbeTimeout)
 	}
 	if res.ExitCode != 0 {
-		detail := firstOutputLine(res.Stderr)
-		if detail == "" {
-			detail = firstOutputLine(res.Stdout)
-		}
-		if detail != "" {
+		if detail := failureDetail(res); detail != "" {
 			return fmt.Sprintf("%s 的模型命令失败（退出码 %d）：%s", bin, res.ExitCode, detail)
 		}
 		return fmt.Sprintf("%s 的模型命令失败（退出码 %d）", bin, res.ExitCode)
@@ -216,597 +188,6 @@ func firstOutputLine(s string) string {
 	return ""
 }
 
-// --- Claude --------------------------------------------------------------
-
-// claudeSettings is the part of ~/.claude/settings.json the model picker
-// reads: the gateway the CLI talks to, any model list the CLI's picker
-// configuration provides, and the selected model.
-type claudeSettings struct {
-	Model       string `json:"model"`
-	ModelPicker struct {
-		Options []struct {
-			Label       string `json:"label"`
-			Model       string `json:"model"`
-			Description string `json:"description"`
-		} `json:"options"`
-	} `json:"modelPicker"`
-	Env map[string]string `json:"env"`
-}
-
-// claudeGatewayModel is one entry of the Anthropic-compatible /v1/models
-// answer. A gateway may put a picker label and per-model reasoning levels
-// here; when those extension fields are absent, the standard display_name
-// and the model id are used instead.
-type claudeGatewayModel struct {
-	ID              string   `json:"id"`
-	DisplayName     string   `json:"display_name"`
-	GatewayLabel    string   `json:"magpie_label"`
-	ContextWindow   int64    `json:"context_window"`
-	ContextLength   int64    `json:"context_length"`
-	Reasoning       bool     `json:"reasoning"`
-	ReasoningLevels []string `json:"reasoning_levels"`
-	Supported       []struct {
-		Effort string `json:"effort"`
-	} `json:"supported_reasoning_levels"`
-}
-
-func (m claudeGatewayModel) option() ModelOption {
-	value := m.ID
-	context := m.ContextWindow
-	if context == 0 {
-		context = m.ContextLength
-	}
-	if context >= 1_000_000 {
-		value += "[1m]"
-	}
-	label := firstNonEmptyString(m.GatewayLabel, m.DisplayName, m.ID)
-	var efforts []string
-	known := false
-	switch {
-	case m.Supported != nil:
-		known = true
-		for _, level := range m.Supported {
-			efforts = append(efforts, level.Effort)
-		}
-	case m.ReasoningLevels != nil:
-		known = true
-		efforts = append(efforts, m.ReasoningLevels...)
-	case !m.Reasoning:
-		known = true
-	}
-	return ModelOption{
-		Value: value, Label: label,
-		Efforts: normalizeModelEfforts(efforts), EffortsKnown: known,
-	}
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-// stripContextSuffix drops the [1m] selector suffix so a picker value can be
-// matched to the gateway's plain model id.
-func stripContextSuffix(value string) string {
-	if strings.HasSuffix(strings.ToLower(value), "[1m]") {
-		return value[:len(value)-4]
-	}
-	return value
-}
-
-func claudeConfigDir(home string) string {
-	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
-		return os.ExpandEnv(dir)
-	}
-	return filepath.Join(home, ".claude")
-}
-
-func loadClaudeSettings(home string) (claudeSettings, string, error) {
-	path := filepath.Join(claudeConfigDir(home), "settings.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return claudeSettings{}, path, err
-	}
-	var settings claudeSettings
-	if err := json.Unmarshal(data, &settings); err != nil {
-		return claudeSettings{}, path, fmt.Errorf("parse %s: %w", path, err)
-	}
-	return settings, path, nil
-}
-
-func claudeEnv(settings claudeSettings, key string) string {
-	if value := strings.TrimSpace(settings.Env[key]); value != "" {
-		return value
-	}
-	return strings.TrimSpace(os.Getenv(key))
-}
-
-// fetchClaudeGatewayModels asks the same local/Anthropic-compatible endpoint
-// Claude Code uses for its model picker. It never logs or returns the token.
-func fetchClaudeGatewayModels(ctx context.Context, settings claudeSettings) ([]claudeGatewayModel, string, error) {
-	base := claudeEnv(settings, "ANTHROPIC_BASE_URL")
-	if base == "" {
-		return nil, "", errors.New("Claude 设置没有配置 ANTHROPIC_BASE_URL")
-	}
-	token := claudeEnv(settings, "ANTHROPIC_AUTH_TOKEN")
-	apiKey := claudeEnv(settings, "ANTHROPIC_API_KEY")
-	if token == "" && apiKey == "" {
-		return nil, "", errors.New("Claude 设置没有配置 API 凭据")
-	}
-	endpoint := strings.TrimRight(base, "/")
-	if !strings.HasSuffix(endpoint, "/v1") {
-		endpoint += "/v1"
-	}
-	endpoint += "/models"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, endpoint, err
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	} else {
-		req.Header.Set("x-api-key", apiKey)
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, endpoint, err
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, endpoint, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		detail := firstOutputLine(string(data))
-		if detail == "" {
-			detail = resp.Status
-		}
-		return nil, endpoint, fmt.Errorf("%s 返回 %s：%s", endpoint, resp.Status, detail)
-	}
-	var doc struct {
-		Data []claudeGatewayModel `json:"data"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, endpoint, fmt.Errorf("解析 %s 失败：%w", endpoint, err)
-	}
-	if len(doc.Data) == 0 {
-		return nil, endpoint, fmt.Errorf("%s 没有返回模型", endpoint)
-	}
-	return doc.Data, endpoint, nil
-}
-
-func discoverClaudeModels(ctx context.Context, o *Options) AgentModelCatalog {
-	cat := AgentModelCatalog{Agent: "claude"}
-	settings, settingsPath, settingsErr := loadClaudeSettings(modelHome(o))
-	var picker []ModelOption
-	if settingsErr == nil {
-		for _, option := range settings.ModelPicker.Options {
-			value := strings.TrimSpace(option.Model)
-			if value == "" {
-				continue
-			}
-			label := strings.TrimSpace(option.Label)
-			if label == "" {
-				label = value
-			}
-			picker = append(picker, ModelOption{Value: value, Label: label})
-		}
-	}
-
-	var gateway []claudeGatewayModel
-	var gatewayEndpoint string
-	var gatewayErr error
-	if settingsErr == nil {
-		gateway, gatewayEndpoint, gatewayErr = fetchClaudeGatewayModels(ctx, settings)
-	} else {
-		gatewayErr = fmt.Errorf("读取 %s 失败：%w", settingsPath, settingsErr)
-	}
-	byBase := map[string]ModelOption{}
-	for _, model := range gateway {
-		option := model.option()
-		if _, exists := byBase[stripContextSuffix(option.Value)]; !exists {
-			byBase[stripContextSuffix(option.Value)] = option
-		}
-	}
-
-	switch {
-	case len(picker) > 0:
-		cat.Source = "Claude settings.json modelPicker"
-		if len(gateway) > 0 {
-			cat.Source += " + " + gatewayEndpoint
-		}
-		missing := 0
-		for i := range picker {
-			option, found := byBase[stripContextSuffix(picker[i].Value)]
-			if !found {
-				missing++
-				continue
-			}
-			picker[i].Efforts = option.Efforts
-			picker[i].EffortsKnown = option.EffortsKnown
-			if picker[i].Label == "" {
-				picker[i].Label = option.Label
-			}
-		}
-		cat.Models = picker
-		if gatewayErr != nil {
-			cat.Warning = "Claude 设置里有模型列表，但读取思考强度失败：" + gatewayErr.Error()
-		} else if missing > 0 {
-			cat.Warning = fmt.Sprintf("%d 个模型的思考强度未在 %s 中找到", missing, gatewayEndpoint)
-		}
-	case len(gateway) > 0:
-		cat.Source = gatewayEndpoint
-		seen := map[string]bool{}
-		for _, model := range gateway {
-			option := model.option()
-			if seen[option.Value] {
-				continue
-			}
-			seen[option.Value] = true
-			cat.Models = append(cat.Models, option)
-		}
-	default:
-		// No picker and no gateway: a stock Claude Code still has its alias
-		// list, but it is not the TUI's model list. Say so.
-		cat.Source = `claude -p "/model"`
-		res, err := runModelCLI(ctx, o, "claude", []string{"-p", "/model"})
-		if failure := cliFailure("claude", res, err); failure != "" {
-			cat.Error = failure
-			return cat
-		}
-		models, ok := parseClaudeModels(res.Stdout + "\n" + res.Stderr)
-		if !ok {
-			cat.Error = "无法从 claude 的 /model 输出解析模型列表"
-			return cat
-		}
-		help, helpErr := runModelCLI(ctx, o, "claude", []string{"--help"})
-		if failure := cliFailure("claude", help, helpErr); failure != "" {
-			cat.Warning = "未找到 Claude 模型列表设置，只显示 /model 别名；" + failure
-		} else if efforts, ok := parseClaudeEfforts(help.Stdout); ok {
-			for i := range models {
-				models[i].Efforts = append([]string(nil), efforts...)
-				models[i].EffortsKnown = true
-			}
-			cat.DefaultEfforts = append([]string(nil), efforts...)
-			cat.DefaultEffortsKnown = true
-			cat.Warning = "未找到 Claude 模型列表设置，只显示 /model 别名，可能与 TUI 模型选择器不同"
-		} else {
-			cat.Warning = "未找到 Claude 模型列表设置，只显示 /model 别名，可能与 TUI 模型选择器不同"
-		}
-		cat.Models = models
-	}
-
-	if len(cat.Models) == 0 {
-		cat.Error = "没有读取到 Claude 可选择的模型"
-		return cat
-	}
-	// The selected model the TUI shows as Default. Match through the [1m]
-	// suffix so settings.model and the picker entry agree.
-	if settings.Model != "" {
-		setCatalogDefault(&cat, settings.Model)
-	}
-	return cat
-}
-
-// parseClaudeModels reads the aliases after "Available:" in
-// `claude -p "/model"`. The CLI's "default" alias becomes the empty model,
-// which weeco passes by omitting --model.
-func parseClaudeModels(text string) ([]ModelOption, bool) {
-	text = stripControlSequences(text)
-	for _, line := range strings.Split(text, "\n") {
-		i := strings.Index(line, "Available:")
-		if i < 0 {
-			continue
-		}
-		rest := line[i+len("Available:"):]
-		if j := strings.Index(rest, ", or a full model ID"); j >= 0 {
-			rest = rest[:j]
-		}
-		var out []ModelOption
-		seen := map[string]bool{}
-		defaultAlias := false
-		for _, field := range strings.Split(rest, ",") {
-			value := strings.Trim(strings.TrimSpace(field), "`'\".")
-			if value == "" || strings.Contains(strings.ToLower(value), "full model id") {
-				continue
-			}
-			if value == "default" {
-				defaultAlias = true
-				continue
-			}
-			if seen[value] {
-				continue
-			}
-			seen[value] = true
-			out = append(out, ModelOption{Value: value, Label: claudeAliasLabel(value)})
-		}
-		if len(out) == 0 && !defaultAlias {
-			return nil, false
-		}
-		label := "默认"
-		if !defaultAlias {
-			label = "默认（不指定模型）"
-		}
-		return append([]ModelOption{{Value: "", Label: label}}, out...), true
-	}
-	return nil, false
-}
-
-func claudeAliasLabel(alias string) string {
-	switch alias {
-	case "best":
-		return "Best · 自动选择"
-	case "opusplan":
-		return "Opus Plan · 自动选择"
-	}
-	if alias == "" {
-		return alias
-	}
-	runes := []rune(alias)
-	runes[0] = []rune(strings.ToUpper(string(runes[0])))[0]
-	return string(runes)
-}
-
-func parseClaudeEfforts(help string) ([]string, bool) {
-	help = stripControlSequences(help)
-	i := strings.Index(help, "--effort")
-	if i < 0 {
-		return nil, false
-	}
-	rest := help[i:]
-	open := strings.Index(rest, "(")
-	if open < 0 {
-		return nil, false
-	}
-	close := strings.Index(rest[open:], ")")
-	if close < 0 {
-		return nil, false
-	}
-	return normalizeModelEfforts(strings.Split(rest[open+1:open+close], ",")), true
-}
-
-// --- Codex ---------------------------------------------------------------
-
-func discoverCodexModels(ctx context.Context, o *Options) AgentModelCatalog {
-	cat := AgentModelCatalog{Agent: "codex", Source: "codex debug models"}
-	res, err := runModelCLI(ctx, o, "codex", []string{"debug", "models"})
-	if failure := cliFailure("codex", res, err); failure != "" {
-		cat.Error = failure
-		return cat
-	}
-	var doc struct {
-		Models []struct {
-			Slug        string `json:"slug"`
-			DisplayName string `json:"display_name"`
-			Visibility  string `json:"visibility"`
-			Supported   []struct {
-				Effort string `json:"effort"`
-			} `json:"supported_reasoning_levels"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal([]byte(res.Stdout), &doc); err != nil {
-		cat.Error = "无法解析 codex debug models 的 JSON：" + err.Error()
-		return cat
-	}
-	seen := map[string]bool{}
-	for _, model := range doc.Models {
-		if model.Slug == "" || seen[model.Slug] {
-			continue
-		}
-		if model.Visibility != "" && model.Visibility != "list" {
-			continue
-		}
-		seen[model.Slug] = true
-		var efforts []string
-		known := model.Supported != nil
-		for _, level := range model.Supported {
-			efforts = append(efforts, level.Effort)
-		}
-		label := strings.TrimSpace(model.DisplayName)
-		if label == "" {
-			label = model.Slug
-		}
-		cat.Models = append(cat.Models, ModelOption{
-			Value:        model.Slug,
-			Label:        label,
-			Efforts:      normalizeModelEfforts(efforts),
-			EffortsKnown: known,
-		})
-	}
-	if len(cat.Models) == 0 {
-		cat.Error = "codex debug models 没有列出可选择的模型"
-		return cat
-	}
-	if model := codexDefaultModel(modelHome(o)); model != "" {
-		setCatalogDefault(&cat, model)
-	}
-	return cat
-}
-
-// --- Pi ------------------------------------------------------------------
-
-type piModel struct {
-	ID               string             `json:"id"`
-	Name             string             `json:"name"`
-	Reasoning        bool               `json:"reasoning"`
-	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap"`
-}
-
-type piModelDetail struct {
-	Name         string
-	Efforts      []string
-	EffortsKnown bool
-}
-
-func discoverPiModels(ctx context.Context, o *Options) AgentModelCatalog {
-	cat := AgentModelCatalog{Agent: "pi", Source: "pi --offline --list-models"}
-	res, err := runModelCLI(ctx, o, "pi", []string{"--offline", "--list-models"})
-	if failure := cliFailure("pi", res, err); failure != "" {
-		cat.Error = failure
-		return cat
-	}
-	models, ok := parsePiModelTable(res.Stdout)
-	if !ok {
-		cat.Error = "无法从 pi --list-models 解析模型列表"
-		return cat
-	}
-	details, warning := loadPiModelDetails(modelHome(o))
-	cat.Warning = warning
-	for i := range models {
-		detail, found := details[models[i].Value]
-		if !found {
-			continue
-		}
-		if detail.Name != "" {
-			models[i].Label = detail.Name + " · " + models[i].Provider()
-		}
-		models[i].Efforts = detail.Efforts
-		models[i].EffortsKnown = detail.EffortsKnown
-	}
-	cat.Models = models
-	if model := piDefaultModel(cat, modelHome(o)); model != "" {
-		setCatalogDefault(&cat, model)
-	}
-	return cat
-}
-
-// Provider is the provider half of a Pi selector, for labels.
-func (m ModelOption) Provider() string {
-	if i := strings.Index(m.Value, "/"); i > 0 {
-		return m.Value[:i]
-	}
-	return ""
-}
-
-func parsePiModelTable(out string) ([]ModelOption, bool) {
-	var models []ModelOption
-	seen := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "provider ") || strings.HasPrefix(line, "provider\t") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 6 {
-			continue
-		}
-		provider, model := fields[0], fields[1]
-		thinking := strings.ToLower(fields[4])
-		value := provider + "/" + model
-		if seen[value] {
-			continue
-		}
-		seen[value] = true
-		option := ModelOption{Value: value, Label: value}
-		if thinking == "no" {
-			option.EffortsKnown = true
-		}
-		models = append(models, option)
-	}
-	return models, len(models) > 0
-}
-
-// loadPiModelDetails merges Pi's configured models over its cached catalog.
-// Pi's --list-models table only says whether a model thinks; the per-model
-// levels live in these two files.
-func loadPiModelDetails(home string) (map[string]piModelDetail, string) {
-	details := map[string]piModelDetail{}
-	if home == "" {
-		return details, "无法确定用户目录；Pi 的思考强度未知"
-	}
-	dir := filepath.Join(home, ".pi", "agent")
-	paths := []string{
-		filepath.Join(dir, "models-store.json"),
-		filepath.Join(dir, "models.json"),
-	}
-	var missing []string
-	var parseErr string
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				missing = append(missing, path)
-				continue
-			}
-			parseErr = "读取 " + path + " 失败：" + err.Error()
-			continue
-		}
-		models, err := parsePiModelsJSON(data)
-		if err != nil {
-			parseErr = "解析 " + path + " 失败：" + err.Error()
-			continue
-		}
-		for key, model := range models {
-			detail := piModelDetail{
-				Name:    strings.TrimSpace(model.Name),
-				Efforts: piEfforts(model),
-			}
-			detail.EffortsKnown = !model.Reasoning || model.ThinkingLevelMap != nil
-			details[key] = detail
-		}
-	}
-	switch {
-	case parseErr != "":
-		return details, parseErr + "；思考强度可能不完整"
-	case len(details) == 0 && len(missing) == len(paths):
-		return details, "未找到 Pi 的模型配置（~/.pi/agent/models.json 与 models-store.json）；思考强度未知"
-	}
-	return details, ""
-}
-
-func parsePiModelsJSON(data []byte) (map[string]piModel, error) {
-	var withProviders struct {
-		Providers map[string]struct {
-			Models []piModel `json:"models"`
-		} `json:"providers"`
-	}
-	if err := json.Unmarshal(data, &withProviders); err == nil && len(withProviders.Providers) > 0 {
-		out := map[string]piModel{}
-		for provider, entry := range withProviders.Providers {
-			for _, model := range entry.Models {
-				if model.ID != "" {
-					out[provider+"/"+model.ID] = model
-				}
-			}
-		}
-		return out, nil
-	}
-	var store map[string]struct {
-		Models []piModel `json:"models"`
-	}
-	if err := json.Unmarshal(data, &store); err == nil && len(store) > 0 {
-		out := map[string]piModel{}
-		for provider, entry := range store {
-			for _, model := range entry.Models {
-				if model.ID != "" {
-					out[provider+"/"+model.ID] = model
-				}
-			}
-		}
-		return out, nil
-	}
-	return nil, errors.New("unrecognized model catalog shape")
-}
-
-func piEfforts(model piModel) []string {
-	if !model.Reasoning {
-		return nil
-	}
-	var efforts []string
-	for level, mapped := range model.ThinkingLevelMap {
-		if mapped == nil || strings.TrimSpace(*mapped) == "" {
-			continue
-		}
-		efforts = append(efforts, level)
-	}
-	return normalizeModelEfforts(efforts)
-}
-
 func modelHome(o *Options) string {
 	if o.Home != "" {
 		return o.Home
@@ -816,65 +197,6 @@ func modelHome(o *Options) string {
 		return ""
 	}
 	return home
-}
-
-// --- OMP -----------------------------------------------------------------
-
-func discoverOMPModels(ctx context.Context, o *Options) AgentModelCatalog {
-	cat := AgentModelCatalog{Agent: "omp", Source: "omp models --json"}
-	res, err := runModelCLI(ctx, o, "omp", []string{"models", "--json"})
-	if failure := cliFailure("omp", res, err); failure != "" {
-		cat.Error = failure
-		return cat
-	}
-	var doc struct {
-		Models []struct {
-			Provider  string   `json:"provider"`
-			ID        string   `json:"id"`
-			Selector  string   `json:"selector"`
-			Name      string   `json:"name"`
-			Kind      string   `json:"kind"`
-			Reasoning bool     `json:"reasoning"`
-			Thinking  []string `json:"thinking"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal([]byte(res.Stdout), &doc); err != nil {
-		cat.Error = "无法解析 omp models --json 的 JSON：" + err.Error()
-		return cat
-	}
-	seen := map[string]bool{}
-	for _, model := range doc.Models {
-		if model.Kind != "" && model.Kind != "chat" {
-			continue
-		}
-		value := strings.TrimSpace(model.Selector)
-		if value == "" && model.Provider != "" && model.ID != "" {
-			value = model.Provider + "/" + model.ID
-		}
-		if value == "" || seen[value] {
-			continue
-		}
-		seen[value] = true
-		known := !model.Reasoning || model.Thinking != nil
-		label := strings.TrimSpace(model.Name)
-		if label == "" {
-			label = value
-		}
-		cat.Models = append(cat.Models, ModelOption{
-			Value:        value,
-			Label:        label,
-			Efforts:      normalizeModelEfforts(model.Thinking),
-			EffortsKnown: known,
-		})
-	}
-	if len(cat.Models) == 0 {
-		cat.Error = "omp models --json 没有列出可选择的模型"
-		return cat
-	}
-	if model := ompDefaultModel(modelHome(o)); model != "" {
-		setCatalogDefault(&cat, model)
-	}
-	return cat
 }
 
 // --- shared --------------------------------------------------------------
@@ -999,13 +321,10 @@ func ompDefaultModel(home string) string {
 	return ""
 }
 
+// isEffortToken reports whether value names a reasoning level a CLI documents.
+// "none" is accepted too: some CLIs accept it without listing it.
 func isEffortToken(value string) bool {
-	for _, known := range effortOrder {
-		if value == known {
-			return true
-		}
-	}
-	return value == "none" || value == "off"
+	return value == "none" || slices.Contains(effortOrder, value)
 }
 
 var effortOrder = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "auto"}
@@ -1031,11 +350,10 @@ func normalizeModelEfforts(values []string) []string {
 	return out
 }
 
+// effortRank orders known levels by effortOrder; unknown values sort last.
 func effortRank(value string) int {
-	for i, known := range effortOrder {
-		if value == known {
-			return i
-		}
+	if i := slices.Index(effortOrder, value); i >= 0 {
+		return i
 	}
 	return len(effortOrder)
 }

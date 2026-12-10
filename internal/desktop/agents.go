@@ -14,17 +14,19 @@ const agentProbeTimeout = 15 * time.Second
 
 var agentVersionPattern = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?`)
 
+// agentDefinition is the one list of Agents weeco knows: display metadata and
+// the probe that reads the Agent's own model catalog.
 type agentDefinition struct {
-	ID   string
-	Name string
-	Bin  string
+	ID       string
+	Name     string
+	discover func(context.Context, *Options) AgentModelCatalog
 }
 
 var agentDefinitions = []agentDefinition{
-	{"claude", "Claude", "claude"},
-	{"codex", "Codex", "codex"},
-	{"pi", "Pi", "pi"},
-	{"omp", "OMP", "omp"},
+	{"claude", "Claude", discoverClaudeModels},
+	{"codex", "Codex", discoverCodexModels},
+	{"pi", "Pi", discoverPiModels},
+	{"omp", "OMP", discoverOMPModels},
 }
 
 // DetectAgents probes Claude, Codex, Pi and OMP through the user's terminal

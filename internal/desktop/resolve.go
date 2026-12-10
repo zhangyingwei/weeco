@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -27,20 +28,11 @@ func (o *Options) shellCandidates() []string {
 		shells = append(shells, shell)
 	}
 	for _, candidate := range []string{"/bin/zsh", "/bin/bash", "/bin/sh"} {
-		if !containsString(shells, candidate) {
+		if !slices.Contains(shells, candidate) {
 			shells = append(shells, candidate)
 		}
 	}
 	return shells
-}
-
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 // resolveCommandPath locates an executable the way a terminal would: through

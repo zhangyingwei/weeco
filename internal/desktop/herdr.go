@@ -18,8 +18,15 @@ const (
 	herdrSnapshotTimeout    = 10 * time.Second
 )
 
-// AgentIDs are the four Agents v1 detects and can start.
-var AgentIDs = []string{"claude", "codex", "pi", "omp"}
+// Integration states, as `herdr integration status` reports them and as
+// IntegrationStatus.State carries them. The field stays a plain string so the
+// JSON payload and its documented value set do not change.
+const (
+	stateCurrent      = "current"
+	stateOutdated     = "outdated"
+	stateNotInstalled = "not_installed"
+	stateUnknown      = "unknown"
+)
 
 // DetectHerdr parses `herdr --version`, `herdr status --json`,
 // `herdr integration status` and `herdr api snapshot`. A failed or unparsable
@@ -76,12 +83,7 @@ func DetectHerdr(ctx context.Context, opts ...Option) HerdrReport {
 
 	status, statusErr := o.Runner.Run(ctx, binary, []string{"status", "--json"}, herdrStatusTimeout)
 	if statusErr != nil || status.TimedOut {
-		detail := "herdr status --json 执行失败"
-		if statusErr != nil {
-			detail = statusErr.Error()
-		} else if status.TimedOut {
-			detail = "herdr status --json 超时"
-		}
+		detail := probeFailureDetail("herdr status --json", status, statusErr)
 		add(Finding{
 			ID:       "herdr.status.unavailable",
 			Title:    "无法读取 Herdr 状态",
@@ -215,15 +217,21 @@ func applyHerdrStatus(report *HerdrReport, status *herdrStatusOutput) {
 	}
 }
 
+// probeFailureDetail explains why one Herdr probe produced no usable output.
+func probeFailureDetail(command string, res Result, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	if res.TimedOut {
+		return command + " 超时"
+	}
+	return command + " 执行失败"
+}
+
 func detectIntegrations(ctx context.Context, o *Options, binary string, report *HerdrReport, add func(Finding)) {
 	res, err := o.Runner.Run(ctx, binary, []string{"integration", "status"}, herdrIntegrationTimeout)
 	if err != nil || res.TimedOut || res.ExitCode != 0 {
-		detail := "herdr integration status 执行失败"
-		if err != nil {
-			detail = err.Error()
-		} else if res.TimedOut {
-			detail = "herdr integration status 超时"
-		}
+		detail := probeFailureDetail("herdr integration status", res, err)
 		add(Finding{
 			ID:       "herdr.integration.unavailable",
 			Title:    "无法读取 Herdr integration 状态",
@@ -248,17 +256,18 @@ func detectIntegrations(ctx context.Context, o *Options, binary string, report *
 			Actions:  []Action{recheckAction()},
 		})
 	}
-	for _, id := range AgentIDs {
+	for _, def := range agentDefinitions {
+		id := def.ID
 		status, ok := integrations[id]
 		if !ok {
 			continue
 		}
-		if status.State == "outdated" || status.State == "not_installed" || status.State == "unknown" {
+		if status.State == stateOutdated || status.State == stateNotInstalled || status.State == stateUnknown {
 			label := "未安装"
 			switch status.State {
-			case "outdated":
+			case stateOutdated:
 				label = "已过期"
-			case "unknown":
+			case stateUnknown:
 				label = "状态未知"
 			}
 			add(Finding{
@@ -279,12 +288,7 @@ func detectIntegrations(ctx context.Context, o *Options, binary string, report *
 func detectSnapshot(ctx context.Context, o *Options, binary string, report *HerdrReport, add func(Finding)) {
 	res, err := o.Runner.Run(ctx, binary, []string{"api", "snapshot"}, herdrSnapshotTimeout)
 	if err != nil || res.TimedOut || res.ExitCode != 0 {
-		detail := "herdr api snapshot 执行失败"
-		if err != nil {
-			detail = err.Error()
-		} else if res.TimedOut {
-			detail = "herdr api snapshot 超时"
-		}
+		detail := probeFailureDetail("herdr api snapshot", res, err)
 		add(Finding{
 			ID:       "herdr.snapshot.unavailable",
 			Title:    "无法读取 Herdr 会话快照",
@@ -393,7 +397,7 @@ func ParseIntegrationStatus(output string) (map[string]IntegrationStatus, error)
 }
 
 func parseIntegrationLine(tail string) IntegrationStatus {
-	status := IntegrationStatus{State: "unknown"}
+	status := IntegrationStatus{State: stateUnknown}
 	stateText := tail
 	var parens []string
 	if i := strings.Index(tail, " ("); i >= 0 {
@@ -404,11 +408,11 @@ func parseIntegrationLine(tail string) IntegrationStatus {
 	}
 	switch strings.ToLower(strings.TrimSpace(stateText)) {
 	case "current":
-		status.State = "current"
+		status.State = stateCurrent
 	case "outdated":
-		status.State = "outdated"
+		status.State = stateOutdated
 	case "not installed", "not-installed", "not_installed", "missing":
-		status.State = "not_installed"
+		status.State = stateNotInstalled
 	}
 	for _, value := range parens {
 		value = strings.TrimSpace(value)
