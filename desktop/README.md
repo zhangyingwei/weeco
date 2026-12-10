@@ -134,9 +134,13 @@ overwrite.
 
 ## Known limits
 
-- MyGo updates are wired, but this build has no update feed, so About says
-  「未配置更新源」instead of pretending to be up to date. Signing keys and
-  a published `desktop-v` release are required before updates work.
+- MyGo updates run through a custom source: it discovers the newest
+  `desktop-v*` release from `releases.atom` (not GitHub's rate-limited REST
+  API), fetches the signed `update-<target>.json`, and lets MyGo verify,
+  download and install it. The update window is always Simplified Chinese;
+  failures show a stable code such as `UPD-403` with a plain-Chinese
+  explanation. Signing keys and a published `desktop-v` release are required
+  before updates work.
 - All UI text uses bundled fonts: Inter for English and numbers, Noto Sans
   SC for Chinese, and JetBrains Mono for paths and commands. Windows uses
   Noto Sans SC as the primary face (DirectWrite's CJK fallback does not

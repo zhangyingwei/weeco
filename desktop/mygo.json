@@ -2,7 +2,7 @@
   "name": "Weeco",
   "slug": "weeco",
   "identifier": "dev.weeco.app",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "out": "build",
   "macos": {
     "minimumSystemVersion": "13.0"

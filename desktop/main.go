@@ -41,7 +41,10 @@ func main() {
 
 	// The updater plugin owns the update window and the daily background
 	// check. Its menu item is built after Use, which activates the plugin.
-	mygo.Use(updater.Plugin)
+	// The source reads releases.atom instead of GitHub's rate-limited REST
+	// API, and the window is always Simplified Chinese.
+	mygo.Updater.SetSource(defaultUpdateSource())
+	mygo.Use(updater.New(updater.Options{Language: "zh-Hans"}))
 
 	if resources, err := mygo.App.Path(mygo.PathResources); err == nil {
 		if err := appfont.Register(resources); err != nil {

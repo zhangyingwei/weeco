@@ -82,7 +82,7 @@ App 侧读取顺序固定：
 ```json
 {
   "schema": 1,
-  "appVersion": "1.0.0",
+  "appVersion": "1.0.1",
   "cliVersion": "0.12.2",
   "skillsVersion": "0.12.2",
   "skillsHash": "1830ade02449..."
@@ -95,7 +95,7 @@ App 侧读取顺序固定：
 
 | 名称 | 来源 | 当前值 |
 |---|---|---|
-| App 版本 | `desktop/mygo.json` 的 `version` | `1.0.0`（App v1） |
+| App 版本 | `desktop/mygo.json` 的 `version` | `1.0.1`（App v1） |
 | CLI 版本 | 仓库根 `VERSION` 文件；同时必须等于 `internal/commands/root.go` 的默认 `Version` | `0.12.2` |
 | 技能版本 | 随 CLI 同一次提交发布，取 CLI 版本 | `0.12.2` |
 | 技能哈希 | `SKILL.md` + `member-prompt.md` + `weeco-gc.md` 的确定性 SHA-256 | 构建时计算 |
@@ -124,8 +124,8 @@ go tool mygo build -platform darwin/universal,windows/amd64,windows/arm64,linux/
 
 | 平台 | 产物（`desktop/build/<target>/`） | 说明 |
 |---|---|---|
-| `darwin/universal` | `Weeco.app`、`weeco-1.0.0.dmg` | 需要 macOS 做签名与 DMG；未配置签名时 ad hoc |
-| `windows/amd64` | `Weeco.exe` + 资源、`weeco-setup-1.0.0-amd64.exe` | 安装包需要 NSIS；macOS 上无 NSIS 时只出绿色版 |
+| `darwin/universal` | `Weeco.app`、`weeco-1.0.1.dmg` | 需要 macOS 做签名与 DMG；未配置签名时 ad hoc |
+| `windows/amd64` | `Weeco.exe` + 资源、`weeco-setup-1.0.1-amd64.exe` | 安装包需要 NSIS；macOS 上无 NSIS 时只出绿色版 |
 | `windows/arm64` | 同上 | 同上 |
 | `linux/amd64` | `weeco` + 资源、`.tar.gz`（含 install.sh）、`.deb`、`.rpm`、PKGBUILD | `linux.webview=false`，只依赖 GTK4 |
 | `linux/arm64` | 同上 | 交叉编译；未做真机启动 |
@@ -180,11 +180,12 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 }
 ```
 
-- `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.0.0`，不与 CLI 的 `v0.12.2` 冲突；MyGo 通过 prefix 找最新的桌面 release。
+- `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.0.1`，不与 CLI 的 `v0.12.2` 冲突；MyGo 通过 prefix 找最新的桌面 release。
 - **普通构建不需要私钥**：没有 `MYGO_UPDATER_PRIVATE_KEY`（或仓库外的 `updates.privateKey`）时，`mygo build` 输出 `Not signing an update: set MYGO_UPDATER_PRIVATE_KEY or updates.privateKey`，仍正常产出 App、DMG、Windows 安装包、Linux 包；只是不产签名更新归档。`make desktop-build` / `make desktop-dist` 因此可离线复现。
 - 发布构建：设置 `MYGO_UPDATER_PRIVATE_KEY`（CI secret）后执行 `go tool mygo build -platform ... -upload`，生成签名归档、`update-<target>.json`、delta，并上传到该版本 GitHub release（草稿）或 `updates.s3` 桶。
-- 首次发布前：仓库没有任何 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“未找到 release / 无更新”；这是预期状态，不是 App 故障。发布 `desktop-v<app version>` 后才生效。
-- 当前真实检查（2026-12-08）：App 调用 GitHub release API 返回 **403**（仓库 release 权限/Token/尚未发布），更新窗口显示这个真实错误，未验证下载与安装。给 CI/发布环境配置公开仓库或 GitHub Token 后应变为正常的“无更新/有新版本”。
+- 首次发布前：仓库没有任何 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“还没有可用的桌面版本（UPD-404）”；发布 `desktop-v<app version>` 后才生效。
+- 更新发现不依赖 GitHub REST API：App 通过 `https://github.com/zhangyingwei/weeco/releases.atom` 找到最新的 `desktop-v*`（跳过含 `-` 的预发布标签），再下载该 release 的签名清单 `update-<target>.json`。这样不会触发未认证 REST API 的 60 次/小时限流。
+- 更新窗口固定简体中文；检查/下载失败统一输出「错误码 + 中文说明 + 截断后的原始错误」，码表见 `desktop/update_source.go`（`UPD-101` 网络、`UPD-102` 超时、`UPD-403` 访问被拒/限流、`UPD-404` 无桌面版本、`UPD-500` 服务异常、`UPD-901` 清单异常、`UPD-902` 下载失败、`UPD-903` 不安全地址）。
 - 顺序：先跑 `make desktop-check`/`make desktop-dist`，再改 `mygo.json` 的 app 版本并打 `desktop-v<app version>` 标签；App 与 CLI 的版本各自独立。
 - `check` 会拒绝：缺少/非法 `publicKey`、`tagPrefix` 不是 `desktop-v`、`github` 不是 `owner/name`、`privateKey` 在仓库内，以及仓库中出现私钥文件。
 - 私钥丢失会使已安装 App 无法再接受新更新；妥善保管（密码管理器/CI secret）。

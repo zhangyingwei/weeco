@@ -22,7 +22,7 @@ v1 做：
 - weeco 技能链接管理：唯一技能源，各 Agent 目录只放链接。
 - 全局唯一配置 `~/.weeco/config.json` 的读取、编辑、校验、备份。
 - 内置 weeco CLI 的唯一安装、PATH 入口、技能源释放、旧副本迁移。
-- App 自身更新：MyGo updater 代码路径与配置契约；签名密钥和发布由发布流程提供。未配置更新源时，About 明确显示“未配置”，不伪造检查成功。
+- App 自身更新：MyGo updater 代码路径与配置契约；发现版本走 `releases.atom`（避开 REST API 限流），更新窗口固定简体中文，失败显示错误码 + 中文说明；签名密钥和发布由发布流程提供。未配置更新源时，About 明确显示“未配置”，不伪造检查成功。
 - macOS、Windows、Linux 构建；UI 统一使用 Mac App 设计语言。
 
 v1 不做：
