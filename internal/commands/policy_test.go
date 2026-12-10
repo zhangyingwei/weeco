@@ -50,7 +50,7 @@ func TestPolicyShowReadsWorkflow(t *testing.T) {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"workflow":{"execution_ceiling":"P2","prototype":"never","workspace":"worktree","independent_check":"always","code_gc":"ask","default_level":"senior","max_members":4,"language":"en","stop_before":["生产发布"],"wait_timeout_s":60}}`
+	body := `{"workflow":{"execution_ceiling":"P2","prototype":"never","workspace":"worktree","independent_check":"always","code_gc":"ask","default_level":"senior","language":"en","stop_before":["生产发布"],"wait_timeout_s":60}}`
 	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,6 @@ func TestPolicyShowReadsWorkflow(t *testing.T) {
 		"independent_check: always",
 		"code_gc: ask",
 		"default_level: senior",
-		"max_members: 4",
 		"language: en",
 		"wait_timeout_s: 60",
 		"stop_before: 生产发布",
@@ -77,6 +76,9 @@ func TestPolicyShowReadsWorkflow(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output missing %q:\n%s", want, stdout)
 		}
+	}
+	if strings.Contains(stdout, "max_members") {
+		t.Errorf("output must not contain removed max_members:\n%s", stdout)
 	}
 }
 
@@ -106,13 +108,15 @@ func TestMemberPolicyBlock(t *testing.T) {
 	block := memberPolicyBlock(workflow, false)
 	for _, want := range []string{
 		"执行上限：P1",
-		"代码清理（code_gc）：always",
 		"生产发布；数据库 迁移",
 		"语言：en",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("block missing %q:\n%s", want, block)
 		}
+	}
+	if strings.Contains(block, "code_gc") {
+		t.Errorf("lead-only code_gc must not be injected into regular member block:\n%s", block)
 	}
 
 	workflow.ExecutionCeiling = "ask"

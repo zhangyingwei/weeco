@@ -73,14 +73,13 @@ weeco config check
     "independent_check": "always",
     "code_gc": "major",
     "default_level": "senior",
-    "max_members": 3,
     "language": "zh-CN",
     "stop_before": ["生产发布", "数据库迁移"]
   }
 }
 ```
 
-`execution_ceiling` 为 `ask`（默认）时按旧规则询问；`P0`/`P1`/`P2`/`all` 直接执行到该级别。`prototype` 为 `ask`（默认）/`always`/`never`；`workspace` 为 `ask`（默认）/`worktree`/`current`；`independent_check` 为 `risky`（默认）/`always`/`never`；`code_gc` 控制代码清理审计（`weeco-gc`），为 `major`（默认，大节点由负责人自治完成诊断与安全区重构）/`always`（每次代码任务自治清理）/`ask`（大节点交用户确认）/`never`。`max_members` 为 0 表示不设硬上限，人数含负责人。
+`execution_ceiling` 为 `ask`（默认）时按旧规则询问；`P0`/`P1`/`P2`/`all` 直接执行到该级别。`prototype` 为 `ask`（默认）/`always`/`never`；`workspace` 为 `ask`（默认）/`worktree`/`current`；`independent_check` 为 `risky`（默认）/`always`/`never`；`code_gc` 控制代码清理审计（`weeco-gc`），为 `major`（默认，大节点由负责人自治完成诊断与安全区重构）/`always`（每次代码任务自治清理）/`ask`（大节点跑只读诊断后交用户勾选）/`never`。团队成员不设硬人数上限，按分工收益决定。
 
 ## 用目标启动协作
 

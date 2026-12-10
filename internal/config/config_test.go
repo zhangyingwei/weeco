@@ -257,7 +257,7 @@ func TestWorkflowDefaultsAndPartialOverride(t *testing.T) {
 	}
 	wf := cfg.WorkflowPolicy()
 	if wf.ExecutionCeiling != "P1" || wf.Prototype != "never" || wf.Workspace != "ask" ||
-		wf.IndependentCheck != "risky" || wf.CodeGC != "major" || wf.DefaultLevel != "mid" || wf.MaxMembers != 0 ||
+		wf.IndependentCheck != "risky" || wf.CodeGC != "major" || wf.DefaultLevel != "mid" ||
 		wf.Language != "zh-CN" || wf.WaitTimeoutS != 120 || wf.ReadyTimeoutMS != 60000 {
 		t.Fatalf("workflow = %+v", wf)
 	}
@@ -301,7 +301,7 @@ func TestWorkflowRejectsInvalidValues(t *testing.T) {
 		{"check", `{"workflow":{"independent_check":"no"}}`, "independent_check"},
 		{"code_gc", `{"workflow":{"code_gc":"sometimes"}}`, "code_gc"},
 		{"level", `{"workflow":{"default_level":"huge"}}`, "default_level"},
-		{"members", `{"workflow":{"max_members":65}}`, "max_members"},
+		{"removed_max_members", `{"workflow":{"max_members":4}}`, "max_members"},
 		{"wait", `{"workflow":{"wait_timeout_s":4000}}`, "wait_timeout_s"},
 		{"ready", `{"workflow":{"ready_timeout_ms":700000}}`, "ready_timeout_ms"},
 		{"language", `{"workflow":{"language":"zh\nCN"}}`, "language"},

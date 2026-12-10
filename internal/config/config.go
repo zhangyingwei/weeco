@@ -38,7 +38,7 @@ var validAgents = map[string]bool{"claude": true, "codex": true, "pi": true, "om
 // Workflow is the policy the Skill follows. It does not change the team
 // protocol: it supplies defaults for decisions that otherwise need a question
 // (execution ceiling, prototype, workspace) and gates the lead's judgment
-// (independent check, stop conditions, team size).
+// (independent check, code_gc, stop conditions).
 type Workflow struct {
 	ExecutionCeiling string   `json:"execution_ceiling"`
 	Prototype        string   `json:"prototype"`
@@ -46,7 +46,6 @@ type Workflow struct {
 	IndependentCheck string   `json:"independent_check"`
 	CodeGC           string   `json:"code_gc"`
 	DefaultLevel     string   `json:"default_level"`
-	MaxMembers       int      `json:"max_members"`
 	Language         string   `json:"language"`
 	StopBefore       []string `json:"stop_before"`
 	WaitTimeoutS     int      `json:"wait_timeout_s"`
@@ -63,7 +62,6 @@ func DefaultWorkflow() Workflow {
 		IndependentCheck: "risky",
 		CodeGC:           "major",
 		DefaultLevel:     DefaultLevel,
-		MaxMembers:       0,
 		Language:         "zh-CN",
 		StopBefore:       []string{},
 		WaitTimeoutS:     120,
@@ -380,9 +378,6 @@ func validateFile(path string, fc *fileConfig) error {
 		if workflow.DefaultLevel != "" && !validLevel(workflow.DefaultLevel) {
 			return fmt.Errorf("%s: workflow.default_level must be %s", path, strings.Join(LevelNames, ", "))
 		}
-		if workflow.MaxMembers < 0 || workflow.MaxMembers > 64 {
-			return fmt.Errorf("%s: workflow.max_members must be between 0 and 64", path)
-		}
 		if workflow.WaitTimeoutS < 0 || workflow.WaitTimeoutS > 3600 {
 			return fmt.Errorf("%s: workflow.wait_timeout_s must be between 0 and 3600", path)
 		}
@@ -467,9 +462,6 @@ func mergeWorkflow(base, override Workflow) Workflow {
 	if override.DefaultLevel != "" {
 		base.DefaultLevel = override.DefaultLevel
 	}
-	if override.MaxMembers != 0 {
-		base.MaxMembers = override.MaxMembers
-	}
 	if override.Language != "" {
 		base.Language = override.Language
 	}
@@ -542,13 +534,9 @@ func (w Workflow) Describe() string {
 	if len(w.StopBefore) > 0 {
 		stop = strings.Join(w.StopBefore, "; ")
 	}
-	maxMembers := "unlimited"
-	if w.MaxMembers > 0 {
-		maxMembers = fmt.Sprintf("%d", w.MaxMembers)
-	}
-	return fmt.Sprintf("execution_ceiling: %s\nprototype: %s\nworkspace: %s\nindependent_check: %s\ncode_gc: %s\ndefault_level: %s\nmax_members: %s\nlanguage: %s\nwait_timeout_s: %d\nready_timeout_ms: %d\nstop_before: %s\n",
+	return fmt.Sprintf("execution_ceiling: %s\nprototype: %s\nworkspace: %s\nindependent_check: %s\ncode_gc: %s\ndefault_level: %s\nlanguage: %s\nwait_timeout_s: %d\nready_timeout_ms: %d\nstop_before: %s\n",
 		w.ExecutionCeiling, w.Prototype, w.Workspace, w.IndependentCheck, w.CodeGC,
-		w.DefaultLevel, maxMembers, w.Language, w.WaitTimeoutS, w.ReadyTimeoutMS, stop)
+		w.DefaultLevel, w.Language, w.WaitTimeoutS, w.ReadyTimeoutMS, stop)
 }
 
 func legacyFields(fc *fileConfig) []string {
@@ -646,8 +634,8 @@ func (c *Config) Describe() string {
 		fmt.Fprintf(&b, "legacy: ignored fields: %s\n", strings.Join(c.Legacy, ", "))
 	}
 	wf := c.WorkflowPolicy()
-	fmt.Fprintf(&b, "workflow: execution_ceiling=%s prototype=%s workspace=%s independent_check=%s code_gc=%s default_level=%s max_members=%d language=%s\n",
-		wf.ExecutionCeiling, wf.Prototype, wf.Workspace, wf.IndependentCheck, wf.CodeGC, wf.DefaultLevel, wf.MaxMembers, wf.Language)
+	fmt.Fprintf(&b, "workflow: execution_ceiling=%s prototype=%s workspace=%s independent_check=%s code_gc=%s default_level=%s language=%s\n",
+		wf.ExecutionCeiling, wf.Prototype, wf.Workspace, wf.IndependentCheck, wf.CodeGC, wf.DefaultLevel, wf.Language)
 	for _, level := range LevelNames {
 		fmt.Fprintf(&b, "%-7s %s\n", level+":", FormatCandidates(c.Levels[level]))
 	}
@@ -683,7 +671,6 @@ const Example = `{
     "independent_check": "risky",
     "code_gc": "major",
     "default_level": "mid",
-    "max_members": 0,
     "language": "zh-CN",
     "stop_before": [],
     "wait_timeout_s": 120,

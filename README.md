@@ -87,7 +87,7 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 | `prune [--dry-run]` | 删除已关闭 run 的本地记录；未关闭 run 保留，不触碰 pane 和 worktree |
 | `config init [--force]` / `config check` / `config show [--json]` | 生成、查看全局模型配置；`config init --project` 会明确报错 |
 | `config migrate --project PATH` | 把旧项目 `.weeco/config.json` 的等级复制到全局配置；不删除旧文件 |
-| `policy show [--json]` | 查看解析后的 workflow 策略：执行上限、原型、工作区、独立检查、默认等级、团队人数、语言、停止条件与超时 |
+| `policy show [--json]` | 查看解析后的 workflow 策略：执行上限、原型、工作区、独立检查、代码清理、默认等级、语言、停止条件与超时 |
 | `install [--bin-dir PATH] [--force] [--dry-run] [--no-path]` | 安装唯一二进制、技能源、安装元数据和 PATH shim；Windows 默认把默认 shim 目录加入当前用户 Path，`--no-path` 关闭；不写 Agent 技能目录 |
 | `skill status [--agent ID] [--json]` / `skill link --agent ID [--backup] [--json]` / `skill unlink --agent ID [--json]` | 查看、创建或移除四个 Agent 的 weeco 技能链接；冲突目录需 `--backup` |
 | `doctor [--json]` | 汇总 Herdr、Agent、技能链接与全局配置的诊断报告 |
