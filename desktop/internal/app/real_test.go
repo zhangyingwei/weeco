@@ -345,7 +345,7 @@ func TestRealConfigSavePreservesWorkflow(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"workflow":{"prototype":"never","stop_before":["生产发布"]}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"workflow":{"prototype":"never","code_gc":"always","stop_before":["生产发布"]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -363,6 +363,7 @@ func TestRealConfigSavePreservesWorkflow(t *testing.T) {
 	var parsed struct {
 		Workflow *struct {
 			Prototype  string   `json:"prototype"`
+			CodeGC     string   `json:"code_gc"`
 			StopBefore []string `json:"stop_before"`
 		} `json:"workflow"`
 	}
@@ -370,6 +371,7 @@ func TestRealConfigSavePreservesWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if parsed.Workflow == nil || parsed.Workflow.Prototype != "never" ||
+		parsed.Workflow.CodeGC != "always" ||
 		strings.Join(parsed.Workflow.StopBefore, ",") != "生产发布" {
 		t.Fatalf("workflow not preserved: %+v", parsed.Workflow)
 	}

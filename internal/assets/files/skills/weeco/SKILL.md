@@ -146,6 +146,7 @@ weeco start --name checker --role "核对关键事实与结果" --level senior -
 weeco start --name coder --role "实现后端" --level mid --task /absolute/path/backend-task.md
 weeco start --name illustrator --role artist --task /absolute/path/poster-brief.md
 weeco start --name ui-proto --role "原型设计" --level senior --task /absolute/path/prototype-task.md
+weeco start --name gc --role "代码清理审计" --level senior --task /absolute/path/gc-task.md
 weeco status
 weeco status checker --wait
 weeco send checker --file /absolute/path/follow-up.md
@@ -167,12 +168,23 @@ weeco policy show
 - 成员用 `report --turn N --file FILE` 报告，无法继续加 `--blocked`；必须用收到的 turn，不得读最新 turn 冒领旧结果。
 - `send lead --file FILE` 只通信，不等于授权。
 - 成员报告后等待返工或关闭；成员不最终验收、不自关团队、不用 `/weeco` 改角色。
-- 身份、任务、控制目录、turn、报告命令由 CLI 注入；成员行为见 [member-prompt.md](member-prompt.md)。
+- 身份、任务、控制目录、turn、报告命令由 CLI 注入；成员行为见 [member-prompt.md](member-prompt.md)；代码清理审计规范见 [weeco-gc.md](weeco-gc.md)。
 
 ## 检查、返工和交付
 
 - 检查实际交付物和原始来源，按风险决定深度，不只看完成声明。代码 → 针对当前版本实测；文档/事实 → 回查材料；方案 → 检查约束、执行、失败路径。
 - 独立检查：读 `policy.independent_check`。`always` → 每项交付都安排独立检查；`risky` → 有独立检查价值时安排；`never` → 不派独立检查成员，但负责人仍须自己核验并记录证据。独立检查必须从原始要求和证据出发找反例；换角色签字或重复作者结论不算独立。
+- 代码清理（weeco-gc）：在代码类任务功能验收与测试通过之后、合并主分支或最终 `close` 之前，按 `policy.code_gc`（默认 `major`）与 [weeco-gc.md](weeco-gc.md) 执行（纯文档、调研、画师任务不触发）：
+  - **大节点判定**（命中任一条即视为大节点）：使用 worktree 的中大型任务；跨模块改动或改动文件 ≥ 5 个 / 净增代码 ≥ 200 行；同一模块经历 ≥ 2 轮返工或多轮补丁叠加；用户当场要求清理。
+  - **策略分流**：
+    - `major`（默认）：命中大节点时，负责人自治走完清理闭环，不打断用户；非大节点跳过。
+    - `always`：每次代码类任务结束，负责人自治走完清理闭环，不打断用户。
+    - `ask`：命中大节点时，先问用户是否跑清理，或拿 Turn 1 清单交用户勾选后再进入 Turn 2。
+    - `never`：关闭（除非用户当场指定）。
+  - **两轮 Turn 闭环**：启动 `gc` 前可先 `close` 已验收通过的成员以释放 `policy.max_members` 名额。派非主要作者的独立 `senior`（`weeco start --name gc --role "代码清理审计" --level senior`），任务文件写明范围（`branch` / `uncommitted` / `module`）、基线测试命令以及规范路径 `~/.weeco/skills/weeco/weeco-gc.md`：
+    - **Turn 1（只读诊断）**：按 [weeco-gc.md](weeco-gc.md) 扫描本次改动范围（`branch` 或 `uncommitted`），严禁改代码，提交分级清理清单并标注测试覆盖与契约影响。
+    - **裁决（默认由负责人自主完成）**：过滤误报后，只放行**安全区条目**（本次改动范围内 + 有测试覆盖 + 纯内部不改公开契约与外部行为）。无安全区条目可改 → 直接 `accept gc --turn 1 --result pass` 并 `close gc`；有安全区条目 → `weeco send gc` 写入批准 ID 清单与必跑测试命令，开启 Turn 2。非安全区条目（无测试覆盖高风险 / 涉及公开契约或外部行为 / 命中 `stop_before`）默认跳过，汇总进最终交付报告的「待确认清理建议」，不中途阻断流程（仅 `ask` 或阻断交付时询问用户）。
+    - **Turn 2（定向重构）**：`gc` 仅改批准条目并逐批跑静态检查与测试，失败条目立即回滚并标为跳过。负责人核验实际 `git diff` 与测试输出确认零回归后，`accept gc --turn 2 --result pass` 并 `close gc`，交付报告附精简清理对账摘要。
 - 停止条件：`policy.stop_before` 列出的操作在继续前必须让用户确认；它只追加暂停条件，不取消本文已有的暂停条件。
 - 有 P0/P1/P2 → 按确认上限逐级核对，报告每级状态；未全部完成不算交付完成。
 - 发现问题 → 写清现象、期望、依据、修复边界，用 `send` 开返工轮；负责人可修自己负责部分，修改后重查受影响结果。

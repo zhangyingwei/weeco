@@ -122,6 +122,7 @@ func TestInstallCreatesSingleInstallAndShim(t *testing.T) {
 	for _, file := range []struct{ name, asset string }{
 		{"SKILL.md", assets.WeecoSkill},
 		{"member-prompt.md", assets.MemberPrompt},
+		{"weeco-gc.md", assets.WeecoGC},
 	} {
 		want, err := assets.Read(file.asset)
 		if err != nil {
@@ -133,7 +134,7 @@ func TestInstallCreatesSingleInstallAndShim(t *testing.T) {
 	if manifest.Version != Version || manifest.Binary != skills.CanonicalBinary() || manifest.SkillDir != skills.CanonicalSkillDir() {
 		t.Fatalf("manifest = %+v", manifest)
 	}
-	if len(manifest.Skills) != 2 || manifest.BinarySHA256 == "" || manifest.InstalledAt == "" {
+	if len(manifest.Skills) != 3 || manifest.BinarySHA256 == "" || manifest.InstalledAt == "" {
 		t.Fatalf("manifest hashes = %+v", manifest)
 	}
 

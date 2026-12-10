@@ -22,12 +22,13 @@ const (
 )
 
 type candidateState struct {
-	id      int
-	level   string
-	agent   *ui.Signal[string]   // display name, Claude / Codex / Pi / OMP
-	model   *ui.Signal[string]   // "" or "默认" means the CLI's own default
-	efforts *ui.Signal[[]string] // levels the selected model lists, none first
-	effort  *ui.Signal[int]      // index in efforts
+	id            int
+	level         string
+	agent         *ui.Signal[string]   // display name, Claude / Codex / Pi / OMP
+	model         *ui.Signal[string]   // "" or "默认" means the CLI's own default
+	efforts       *ui.Signal[[]string] // levels the selected model lists, none first
+	effort        *ui.Signal[int]      // index in efforts, or -1 when invalidEffort holds an unsupported loaded value
+	invalidEffort *ui.Signal[string]   // unsupported effort loaded from disk; cleared once a valid choice is picked
 }
 
 type levelState struct {
@@ -300,9 +301,10 @@ func (a *App) setDraft(cfg app.Config) {
 	} else {
 		a.artist.agent.Set(app.AgentLabel(cfg.Artist.Agent))
 		a.artist.model.Set(strings.TrimSpace(cfg.Artist.Model))
+		a.artist.invalidEffort.Set("")
 		a.artist.efforts.Set(baseEfforts(cfg.Artist.Effort))
 		a.artist.effort.Set(effortIndex(baseEfforts(cfg.Artist.Effort), cfg.Artist.Effort))
-		a.syncEfforts(a.artist)
+		a.syncEfforts(a.artist, false)
 	}
 }
 
@@ -310,14 +312,15 @@ func (a *App) newCandidate(level string, c app.Candidate) *candidateState {
 	a.nextID++
 	efforts := baseEfforts(c.Effort)
 	row := &candidateState{
-		id:      a.nextID,
-		level:   level,
-		agent:   ui.NewSignal(app.AgentLabel(c.Agent)),
-		model:   ui.NewSignal(strings.TrimSpace(c.Model)),
-		efforts: ui.NewSignalFunc(efforts, sameChoices),
-		effort:  ui.NewSignal(effortIndex(efforts, c.Effort)),
+		id:            a.nextID,
+		level:         level,
+		agent:         ui.NewSignal(app.AgentLabel(c.Agent)),
+		model:         ui.NewSignal(strings.TrimSpace(c.Model)),
+		efforts:       ui.NewSignalFunc(efforts, sameChoices),
+		effort:        ui.NewSignal(effortIndex(efforts, c.Effort)),
+		invalidEffort: ui.NewSignal(""),
 	}
-	a.syncEfforts(row)
+	a.syncEfforts(row, false)
 	return row
 }
 
@@ -369,32 +372,18 @@ func (a *App) draftPeek() app.Config {
 }
 
 func candidateValuePeek(row *candidateState) app.Candidate {
-	effort := "none"
-	if choices := row.efforts.Peek(); len(choices) > 0 {
-		index := row.effort.Peek()
-		if index >= 0 && index < len(choices) {
-			effort = choices[index]
-		}
-	}
 	return app.Candidate{
 		Agent:  app.AgentID(row.agent.Peek()),
 		Model:  strings.TrimSpace(row.model.Peek()),
-		Effort: effort,
+		Effort: currentEffort(row),
 	}
 }
 
 func candidateValue(row *candidateState) app.Candidate {
-	effort := "none"
-	if choices := row.efforts.Get(); len(choices) > 0 {
-		index := row.effort.Get()
-		if index >= 0 && index < len(choices) {
-			effort = choices[index]
-		}
-	}
 	return app.Candidate{
 		Agent:  app.AgentID(row.agent.Get()),
 		Model:  strings.TrimSpace(row.model.Get()),
-		Effort: effort,
+		Effort: currentEffortReactive(row),
 	}
 }
 
@@ -732,7 +721,9 @@ func (a *App) addCandidate(level *levelState) {
 		agent = app.AgentID(options[0])
 	}
 	c := app.Candidate{Agent: agent, Model: "", Effort: app.DefaultEfforts[level.name]}
-	rows := append(append([]*candidateState(nil), level.rows.Peek()...), a.newCandidate(level.name, c))
+	row := a.newCandidate(level.name, c)
+	a.syncEfforts(row, true)
+	rows := append(append([]*candidateState(nil), level.rows.Peek()...), row)
 	level.rows.Set(rows)
 	a.settleEdit()
 }

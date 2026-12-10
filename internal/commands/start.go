@@ -310,11 +310,16 @@ func memberPolicyBlock(workflow config.Workflow, artist bool) string {
 	b.WriteString("\n\n## 本次策略\n\n")
 	b.WriteString("策略来自 `weeco policy show`；任务文件或负责人当场指令优先。\n\n")
 	if artist {
-		b.WriteString("- 画师任务按任务文件验收；执行上限和独立检查策略不适用。\n")
-	} else if workflow.ExecutionCeiling == "" || workflow.ExecutionCeiling == "ask" {
-		b.WriteString("- 执行上限：策略未预设。任务有 P0/P1/P2 分级时，任务文件必须写明；未写明时先向负责人确认。无分级任务忽略此项。\n")
+		b.WriteString("- 画师任务按任务文件验收；执行上限、独立检查和代码清理策略不适用。\n")
 	} else {
-		b.WriteString("- 执行上限：" + workflow.ExecutionCeiling + "（任务有分级时适用；任务文件写明其他上限时以任务文件为准；无分级任务忽略）。\n")
+		if workflow.ExecutionCeiling == "" || workflow.ExecutionCeiling == "ask" {
+			b.WriteString("- 执行上限：策略未预设。任务有 P0/P1/P2 分级时，任务文件必须写明；未写明时先向负责人确认。无分级任务忽略此项。\n")
+		} else {
+			b.WriteString("- 执行上限：" + workflow.ExecutionCeiling + "（任务有分级时适用；任务文件写明其他上限时以任务文件为准；无分级任务忽略）。\n")
+		}
+		if workflow.CodeGC != "" {
+			b.WriteString("- 代码清理（code_gc）：" + workflow.CodeGC + "（仅按任务文件执行，未经确认不擅自重构范围外代码）。\n")
+		}
 	}
 	if len(workflow.StopBefore) > 0 {
 		items := make([]string, 0, len(workflow.StopBefore))

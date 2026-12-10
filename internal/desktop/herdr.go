@@ -569,8 +569,13 @@ func evidence(command, stdout, stderr string) string {
 		return command + ": (no output)"
 	}
 	text = strings.Join(strings.Fields(stripControlSequences(text)), " ")
-	if len(text) > 400 {
-		text = text[:400] + "…"
+	return command + ": " + truncateRunes(text, 400)
+}
+
+func truncateRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
 	}
-	return command + ": " + text
+	return string(runes[:limit]) + "…"
 }

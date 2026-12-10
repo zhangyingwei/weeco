@@ -1363,9 +1363,149 @@ func TestMembersDynamicEffortValidationBlocksSave(t *testing.T) {
 	if !tt.HasText("不支持思考强度") {
 		t.Errorf("inline effort problem missing; texts %q", tt.Texts())
 	}
+	if tt.HasText("不在该模型的支持列表中") {
+		t.Errorf("duplicate catalog effort notice should not repeat the validation error; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("思考强度，最高"); ok {
+		t.Errorf("unsupported effort option must not appear in the segmented control; texts %q", tt.Texts())
+	}
 	tt.Key(ui.Cmd, ui.KeyS)
 	if m.Saves() != 0 {
 		t.Fatalf("saves = %d, want 0 while the model does not support the effort", m.Saves())
+	}
+	// Picking a supported effort clears the error and persists immediately.
+	click(t, tt, "思考强度，高")
+	if len(a.problemsPeek()) != 0 {
+		t.Errorf("problems remained after choosing a supported effort: %+v", a.problemsPeek())
+	}
+	if got := m.Config().Levels["mid"][0].Effort; got != "high" {
+		t.Errorf("saved effort = %q, want high", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersModelSwitchResetsUnsupportedEffort(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Levels["mid"] = []app.Candidate{{Agent: "claude", Model: "sonnet", Effort: "max"}}
+	m.SetConfig(cfg)
+
+	a, tt := open(t, m)
+	click(t, tt, "成员")
+	click(t, tt, "选择模型")
+	click(t, tt, "Haiku")
+	tt.Frame()
+
+	if got := a.draftPeek().Levels["mid"][0].Effort; got != "none" {
+		t.Errorf("effort = %q after switching to Haiku (which lacks max), want none", got)
+	}
+	if _, ok := tt.Find("思考强度，最高"); ok {
+		t.Errorf("unsupported max option still shown after switching to Haiku; texts %q", tt.Texts())
+	}
+	if len(a.problemsPeek()) != 0 {
+		t.Errorf("unexpected validation problems after switching model: %+v", a.problemsPeek())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersUnknownEffortModelNeverShowsExtraOption(t *testing.T) {
+	m := app.NewMock()
+	m.SetModelCatalog(app.ModelCatalog{
+		Agents: map[string]app.AgentModelCatalog{
+			"pi": {
+				Agent: "pi",
+				Models: []app.ModelOption{
+					{Value: "zai/glm-4.7", Label: "zai/glm-4.7", EffortsKnown: false},
+					{Value: "openai/gpt-5", Label: "GPT-5", Efforts: []string{"low", "high"}, EffortsKnown: true},
+				},
+			},
+		},
+	})
+	cfg := m.Config()
+	cfg.Levels["mid"] = []app.Candidate{{Agent: "pi", Model: "zai/glm-4.7", Effort: "high"}}
+	m.SetConfig(cfg)
+
+	a, tt := open(t, m)
+	click(t, tt, "成员")
+
+	// Loaded from disk: must NOT render a bogus "高" button next to "无".
+	if _, ok := tt.Find("思考强度，高"); ok {
+		t.Errorf("unlisted effort button '高' must not appear when model has no listed efforts; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("思考强度，无"); !ok {
+		t.Fatalf("base '无' option missing; texts %q", tt.Texts())
+	}
+	// The model listing no efforts is normal and never announced; only the
+	// stale saved value gets a short hint.
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "没有列出思考强度") {
+			t.Errorf("unlisted-effort notice must not render, got %q", text)
+		}
+	}
+	if !tt.HasText(`当前思考强度为 "high"，点击「无」可清除`) {
+		t.Errorf("expected stale-effort hint on the loaded row; texts %q", tt.Texts())
+	}
+	// Clicking "无" clears the stale disk value and persists.
+	click(t, tt, "思考强度，无")
+	if got := m.Config().Levels["mid"][0].Effort; got != "none" {
+		t.Errorf("saved effort = %q after clicking 无, want none", got)
+	}
+	if tt.HasText(`当前思考强度为 "high"`) {
+		t.Errorf("stale-effort hint did not clear after clicking 无; texts %q", tt.Texts())
+	}
+
+	// Switch to a model with high, pick high, then switch back to zai/glm-4.7:
+	// effort must auto-reset to none with no extra "高" pill.
+	click(t, tt, "选择模型")
+	click(t, tt, "GPT-5")
+	click(t, tt, "思考强度，高")
+	click(t, tt, "选择模型")
+	click(t, tt, "zai/glm-4.7")
+	tt.Frame()
+	if got := a.draftPeek().Levels["mid"][0].Effort; got != "none" {
+		t.Errorf("effort = %q after switching to model without listed efforts, want none", got)
+	}
+	if _, ok := tt.Find("思考强度，高"); ok {
+		t.Errorf("extra '高' option leaked after switching to zai/glm-4.7; texts %q", tt.Texts())
+	}
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "没有列出思考强度") || strings.Contains(text, "当前思考强度") {
+			t.Errorf("switching to a no-effort model must render no notice, got %q", text)
+		}
+	}
+	noUntracked(t, tt)
+}
+
+func TestAddCandidateResetsUnsupportedDefaultEffort(t *testing.T) {
+	m := app.NewMock()
+	m.SetModelCatalog(app.ModelCatalog{
+		Agents: map[string]app.AgentModelCatalog{
+			"claude": {
+				Agent:               "claude",
+				DefaultEfforts:      []string{"high", "max"},
+				DefaultEffortsKnown: true,
+				Models: []app.ModelOption{
+					{Value: "glm", Label: "GLM", Efforts: []string{"high", "max"}, EffortsKnown: true},
+				},
+			},
+		},
+	})
+	a, tt := open(t, m)
+	click(t, tt, "成员")
+	// "mid" defaults to effort "medium", which Claude's default model here does
+	// not support. Adding a candidate must fall back to "none" cleanly.
+	click(t, tt, "添加备选")
+	tt.Frame()
+
+	rows := a.draftPeek().Levels["mid"]
+	if len(rows) < 2 {
+		t.Fatalf("expected added candidate, got %d rows", len(rows))
+	}
+	if got := rows[len(rows)-1].Effort; got != "none" {
+		t.Errorf("new candidate effort = %q, want none when level default is unsupported", got)
+	}
+	if _, ok := tt.Find("思考强度，中"); ok {
+		t.Errorf("unsupported default '中' must not appear on newly added candidate")
 	}
 	noUntracked(t, tt)
 }
@@ -1615,6 +1755,93 @@ func TestSeniorCandidateRowFitsDefaultWidth(t *testing.T) {
 	if del.X+del.W > row.X+row.W+0.5 {
 		t.Errorf("delete button clipped on 960 window: %.1f..%.1f > row right %.1f",
 			del.X, del.X+del.W, row.X+row.W)
+	}
+	noUntracked(t, tt)
+}
+
+// TestLongModelNamesStayInsideCardsAndInputs verifies that long provider/model
+// IDs (as seen on OMP/Pi) truncate inside the four level cards and never paint
+// underneath the clear/pull-down buttons of the model combobox.
+func TestLongModelNamesStayInsideCardsAndInputs(t *testing.T) {
+	const (
+		longA = "magpie/remote-magpie/minimax-cn/MiniMax-M3"
+		longB = "deepseek/deepseek-flash-reasoning-preview"
+	)
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Levels["senior"] = []app.Candidate{{Agent: "omp", Model: longA, Effort: "high"}}
+	cfg.Levels["mid"] = []app.Candidate{{Agent: "omp", Model: longB, Effort: "none"}}
+	cfg.Levels["junior"] = []app.Candidate{{Agent: "omp", Model: longA, Effort: "high"}}
+	cfg.Levels["temp"] = []app.Candidate{{Agent: "omp", Model: longB, Effort: "high"}}
+	cfg.Artist = app.Candidate{Agent: "omp", Model: longA, Effort: "none"}
+	m.SetConfig(cfg)
+
+	_, tt := open(t, m)
+	tt.Resize(960, 700)
+	tt.Frame()
+	click(t, tt, "成员")
+	clickSettled(t, tt, "高级，1 个候选")
+
+	for _, cardLabel := range []string{"高级，1 个候选", "常规，1 个候选", "轻量，1 个候选", "临时，1 个候选"} {
+		card, ok := tt.Find(cardLabel)
+		if !ok {
+			t.Fatalf("level card %q missing", cardLabel)
+		}
+		if card.X+card.W > 960 {
+			t.Errorf("level card %q extends outside window: %.1f..%.1f", cardLabel, card.X, card.X+card.W)
+		}
+	}
+
+	// Candidate model input sits strictly left of its clear button, and gets a
+	// generous width instead of being squished by a trailing spacer.
+	in, ok := tt.Find("模型")
+	if !ok {
+		t.Fatal("candidate model input missing")
+	}
+	if in.W < 220 {
+		t.Errorf("candidate model input too narrow on 960 window: %.1f", in.W)
+	}
+	clearBtn, ok := tt.Find("恢复默认模型")
+	if !ok {
+		t.Fatal("clear model button missing")
+	}
+	if in.X+in.W > clearBtn.X+0.5 {
+		t.Errorf("model input overlaps clear button: input right %.1f > clear left %.1f", in.X+in.W, clearBtn.X)
+	}
+	noUntracked(t, tt)
+}
+
+// TestAboutPageHasCompactTopMarginOnWindows verifies that the About page does
+// not leave an oversized blank gap below the toolbar or create a phantom
+// scrollbar when the Windows title band is present.
+func TestAboutPageHasCompactTopMarginOnWindows(t *testing.T) {
+	m := app.NewMock()
+	_, tt := open(t, m)
+	tt.Resize(960, 700)
+	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+	tt.Frame()
+	click(t, tt, "关于")
+	tt.Frame()
+
+	title, ok := tt.Find("Weeco")
+	if !ok {
+		t.Fatal("Weeco title missing on About page")
+	}
+	if title.Y > 200 {
+		t.Errorf("About page pushed too far down: Weeco y=%.1f, want <= 200", title.Y)
+	}
+	before, ok := tt.Find("配置文件")
+	if !ok {
+		t.Fatal("config path row missing on About page")
+	}
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 200)
+	tt.Frame()
+	after, ok := tt.Find("配置文件")
+	if !ok {
+		t.Fatal("config path row missing after scroll")
+	}
+	if after.Y != before.Y {
+		t.Errorf("About page scrolled on 960x700 Windows window: y %.1f -> %.1f", before.Y, after.Y)
 	}
 	noUntracked(t, tt)
 }

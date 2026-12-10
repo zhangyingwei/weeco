@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type fakeRunner func(name string, args []string) (Result, error)
@@ -409,5 +410,24 @@ func TestDetectHerdrMinimumVersion(t *testing.T) {
 	at := DetectHerdr(context.Background(), WithRunner(runnerFor("0.9.3")))
 	if findingByID(at.Findings, "herdr.version.unsupported") != nil || findingByID(at.Findings, "herdr.version.unverified") != nil {
 		t.Fatalf("0.9.3 produced a version finding: %+v", at.Findings)
+	}
+}
+
+func TestEvidenceTruncatesUTF8ByRunes(t *testing.T) {
+	// 200 CJK runes = 600 bytes (>400 bytes, <=400 runes): must not truncate.
+	shortCJK := strings.Repeat("中", 200)
+	if got := evidence("cmd", shortCJK, ""); got != "cmd: "+shortCJK || !utf8.ValidString(got) {
+		t.Fatalf("short CJK evidence unexpectedly altered or invalid: len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+
+	// 450 CJK runes: must truncate to 400 runes + ellipsis without splitting UTF-8.
+	longCJK := strings.Repeat("中", 450)
+	got := evidence("cmd", longCJK, "")
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated CJK evidence produced invalid UTF-8: %q", got)
+	}
+	want := "cmd: " + strings.Repeat("中", 400) + "…"
+	if got != want {
+		t.Fatalf("truncated CJK evidence runes = %d, want %d", utf8.RuneCountInString(got), utf8.RuneCountInString(want))
 	}
 }

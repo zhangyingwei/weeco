@@ -44,6 +44,7 @@ type Workflow struct {
 	Prototype        string   `json:"prototype"`
 	Workspace        string   `json:"workspace"`
 	IndependentCheck string   `json:"independent_check"`
+	CodeGC           string   `json:"code_gc"`
 	DefaultLevel     string   `json:"default_level"`
 	MaxMembers       int      `json:"max_members"`
 	Language         string   `json:"language"`
@@ -60,6 +61,7 @@ func DefaultWorkflow() Workflow {
 		Prototype:        "ask",
 		Workspace:        "ask",
 		IndependentCheck: "risky",
+		CodeGC:           "major",
 		DefaultLevel:     DefaultLevel,
 		MaxMembers:       0,
 		Language:         "zh-CN",
@@ -74,6 +76,7 @@ var (
 	validPrototypes        = map[string]bool{"ask": true, "always": true, "never": true}
 	validWorkspaces        = map[string]bool{"ask": true, "worktree": true, "current": true}
 	validIndependentChecks = map[string]bool{"risky": true, "always": true, "never": true}
+	validCodeGCs           = map[string]bool{"major": true, "ask": true, "always": true, "never": true}
 )
 
 // effortPattern accepts the shape of a CLI reasoning level. The set is not
@@ -371,6 +374,9 @@ func validateFile(path string, fc *fileConfig) error {
 		if workflow.IndependentCheck != "" && !validIndependentChecks[workflow.IndependentCheck] {
 			return fmt.Errorf("%s: workflow.independent_check must be risky, always or never", path)
 		}
+		if workflow.CodeGC != "" && !validCodeGCs[workflow.CodeGC] {
+			return fmt.Errorf("%s: workflow.code_gc must be major, ask, always or never", path)
+		}
 		if workflow.DefaultLevel != "" && !validLevel(workflow.DefaultLevel) {
 			return fmt.Errorf("%s: workflow.default_level must be %s", path, strings.Join(LevelNames, ", "))
 		}
@@ -455,6 +461,9 @@ func mergeWorkflow(base, override Workflow) Workflow {
 	if override.IndependentCheck != "" {
 		base.IndependentCheck = override.IndependentCheck
 	}
+	if override.CodeGC != "" {
+		base.CodeGC = override.CodeGC
+	}
 	if override.DefaultLevel != "" {
 		base.DefaultLevel = override.DefaultLevel
 	}
@@ -481,6 +490,7 @@ func normalizeWorkflow(w Workflow) Workflow {
 	w.Prototype = strings.ToLower(strings.TrimSpace(w.Prototype))
 	w.Workspace = strings.ToLower(strings.TrimSpace(w.Workspace))
 	w.IndependentCheck = strings.ToLower(strings.TrimSpace(w.IndependentCheck))
+	w.CodeGC = strings.ToLower(strings.TrimSpace(w.CodeGC))
 	w.DefaultLevel = strings.ToLower(strings.TrimSpace(w.DefaultLevel))
 	w.Language = strings.TrimSpace(w.Language)
 	w.StopBefore = normalizeStopBefore(w.StopBefore)
@@ -536,8 +546,8 @@ func (w Workflow) Describe() string {
 	if w.MaxMembers > 0 {
 		maxMembers = fmt.Sprintf("%d", w.MaxMembers)
 	}
-	return fmt.Sprintf("execution_ceiling: %s\nprototype: %s\nworkspace: %s\nindependent_check: %s\ndefault_level: %s\nmax_members: %s\nlanguage: %s\nwait_timeout_s: %d\nready_timeout_ms: %d\nstop_before: %s\n",
-		w.ExecutionCeiling, w.Prototype, w.Workspace, w.IndependentCheck,
+	return fmt.Sprintf("execution_ceiling: %s\nprototype: %s\nworkspace: %s\nindependent_check: %s\ncode_gc: %s\ndefault_level: %s\nmax_members: %s\nlanguage: %s\nwait_timeout_s: %d\nready_timeout_ms: %d\nstop_before: %s\n",
+		w.ExecutionCeiling, w.Prototype, w.Workspace, w.IndependentCheck, w.CodeGC,
 		w.DefaultLevel, maxMembers, w.Language, w.WaitTimeoutS, w.ReadyTimeoutMS, stop)
 }
 
@@ -636,8 +646,8 @@ func (c *Config) Describe() string {
 		fmt.Fprintf(&b, "legacy: ignored fields: %s\n", strings.Join(c.Legacy, ", "))
 	}
 	wf := c.WorkflowPolicy()
-	fmt.Fprintf(&b, "workflow: execution_ceiling=%s prototype=%s workspace=%s independent_check=%s default_level=%s max_members=%d language=%s\n",
-		wf.ExecutionCeiling, wf.Prototype, wf.Workspace, wf.IndependentCheck, wf.DefaultLevel, wf.MaxMembers, wf.Language)
+	fmt.Fprintf(&b, "workflow: execution_ceiling=%s prototype=%s workspace=%s independent_check=%s code_gc=%s default_level=%s max_members=%d language=%s\n",
+		wf.ExecutionCeiling, wf.Prototype, wf.Workspace, wf.IndependentCheck, wf.CodeGC, wf.DefaultLevel, wf.MaxMembers, wf.Language)
 	for _, level := range LevelNames {
 		fmt.Fprintf(&b, "%-7s %s\n", level+":", FormatCandidates(c.Levels[level]))
 	}
@@ -671,6 +681,7 @@ const Example = `{
     "prototype": "ask",
     "workspace": "ask",
     "independent_check": "risky",
+    "code_gc": "major",
     "default_level": "mid",
     "max_members": 0,
     "language": "zh-CN",

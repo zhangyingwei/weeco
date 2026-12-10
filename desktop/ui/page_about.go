@@ -29,14 +29,12 @@ func (a *App) aboutPage() {
 	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).
 		TrackScroll(a.scrollFor(PageAbout)).Children(func() {
 		ui.Column().Style(
-			contentColumnStyle(),
-			s.Justify(s.Center),
+			s.Width(s.Fill), s.Align(s.Center),
 			s.Dynamic(func() s.Attr {
-				h := size.Get().Height - toolbarHeight
-				if h < 0 {
-					h = 0
+				if size.Get().Width < 820 {
+					return s.Padding(20, 20, 24, 20)
 				}
-				return s.MinHeight(h)
+				return s.Padding(36, 28, 32, 28)
 			}),
 		).Children(func() {
 			ui.Column().Style(contentInner, s.Gap(16), s.Align(s.Center)).Children(func() {

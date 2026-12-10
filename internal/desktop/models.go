@@ -179,11 +179,7 @@ func firstOutputLine(s string) string {
 		if line == "" {
 			continue
 		}
-		runes := []rune(line)
-		if len(runes) > 160 {
-			line = string(runes[:160]) + "…"
-		}
-		return line
+		return truncateRunes(line, 160)
 	}
 	return ""
 }

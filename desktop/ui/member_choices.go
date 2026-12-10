@@ -129,20 +129,24 @@ func effortIndex(choices []string, current string) int {
 }
 
 // currentEffortReactive is currentEffort for a binding: it follows the
-// choices and the chosen index.
+// choices, the chosen index, and any unsupported value loaded from disk.
 func currentEffortReactive(c *candidateState) string {
 	if c == nil {
 		return "none"
 	}
 	choices := c.efforts.Get()
+	index := c.effort.Get()
+	invalid := c.invalidEffort.Get()
+	if index >= 0 && index < len(choices) {
+		return choices[index]
+	}
+	if invalid != "" {
+		return invalid
+	}
 	if len(choices) == 0 {
 		return "none"
 	}
-	index := c.effort.Get()
-	if index < 0 || index >= len(choices) {
-		return choices[0]
-	}
-	return choices[index]
+	return choices[0]
 }
 
 func currentEffort(c *candidateState) string {
@@ -150,14 +154,18 @@ func currentEffort(c *candidateState) string {
 		return "none"
 	}
 	choices := c.efforts.Peek()
+	index := c.effort.Peek()
+	invalid := c.invalidEffort.Peek()
+	if index >= 0 && index < len(choices) {
+		return choices[index]
+	}
+	if invalid != "" {
+		return invalid
+	}
 	if len(choices) == 0 {
 		return "none"
 	}
-	index := c.effort.Peek()
-	if index < 0 || index >= len(choices) {
-		return choices[0]
-	}
-	return choices[index]
+	return choices[0]
 }
 
 func containsChoice(choices []string, want string) bool {
@@ -198,65 +206,73 @@ func uniqueEfforts(values []string) []string {
 }
 
 // effortChoices returns the levels to offer for the selected Agent and model,
-// plus the first reason the catalog could not answer. "none" is always
-// present: it means start passes no effort flag, not that the model thinks.
-func (a *App) effortChoices(agentLabel, model string) ([]string, string) {
+// the first reason the catalog could not answer, and whether the Agent's
+// catalog is available. Once catalogReady is true, choices strictly contains
+// only "none" plus what the model explicitly declares; never extra fallback
+// values.
+func (a *App) effortChoices(agentLabel, model string) ([]string, string, bool) {
 	choices := []string{"none"}
 	catalog := a.models.Peek()
 	if catalog.Error != "" {
-		return choices, catalog.Error
+		return choices, catalog.Error, false
 	}
 	agent := app.AgentID(agentLabel)
 	cat, ok := catalog.Agent(agent)
 	if !ok {
 		if !a.modelsLoaded.Peek() {
-			return choices, ""
+			return choices, "", false
 		}
-		return choices, "没有读取到 " + app.AgentLabel(agent) + " 的模型列表"
+		return choices, "没有读取到 " + app.AgentLabel(agent) + " 的模型列表", false
 	}
 	if cat.Error != "" {
-		return choices, cat.Error
+		return choices, cat.Error, false
 	}
 	model = strings.TrimSpace(model)
 	var efforts []string
 	known := false
+	// A model that lists no efforts simply offers 无; that is the normal
+	// state, not something to explain to the user.
 	notice := cat.Warning
 	if model == "" {
 		if cat.DefaultEffortsKnown {
 			known = true
 			efforts = cat.DefaultEfforts
-		} else if notice == "" {
-			notice = "CLI 默认模型没有列出思考强度"
 		}
 	} else {
 		option, found := catalog.Model(agent, model)
 		if !found {
-			return choices, fmt.Sprintf("模型 %q 不在 %s 的 CLI 列表中", model, app.AgentLabel(agent))
+			return choices, fmt.Sprintf("模型 %q 不在 %s 的 CLI 列表中", model, app.AgentLabel(agent)), true
 		}
 		if option.EffortsKnown {
 			known = true
 			efforts = option.Efforts
-		} else if notice == "" {
-			notice = "该模型没有列出思考强度"
 		}
 	}
 	if known {
 		choices = append(choices, uniqueEfforts(efforts)...)
 	}
-	return choices, notice
+	return choices, notice, true
 }
 
-// syncEfforts rebuilds one candidate's segmented choices from the catalog,
-// keeping its current value visible even when the new model does not list it.
-// The value is never changed silently; catalogNotice explains the mismatch.
-func (a *App) syncEfforts(c *candidateState) {
+// syncEfforts rebuilds one candidate's segmented choices strictly from what
+// the model supports — never appending an unsupported or unlisted option once
+// the Agent's catalog is ready. Only while the catalog is loading or errored
+// (!catalogReady) is baseEfforts(current) kept so a transient CLI failure does
+// not drop a saved effort.
+//
+// When the user actively edits (switching Agent/model or adding a candidate,
+// resetUnsupported=true), an unsupported effort resets to "none"; when loading
+// an existing config or reconciling a freshly landed catalog
+// (resetUnsupported=false), the raw value is preserved in invalidEffort with
+// index -1 without silently rewriting disk state or showing an invalid pill.
+func (a *App) syncEfforts(c *candidateState, resetUnsupported bool) {
 	if c == nil {
 		return
 	}
-	current := currentEffort(c)
-	choices, _ := a.effortChoices(c.agent.Peek(), c.model.Peek())
-	if current != "" && !containsChoice(choices, current) {
-		choices = append(choices, current)
+	current := strings.TrimSpace(currentEffort(c))
+	choices, _, catalogReady := a.effortChoices(c.agent.Peek(), c.model.Peek())
+	if !catalogReady {
+		choices = baseEfforts(current)
 	}
 	if len(choices) == 0 {
 		choices = []string{"none"}
@@ -264,9 +280,38 @@ func (a *App) syncEfforts(c *candidateState) {
 	if !sameChoices(choices, c.efforts.Peek()) {
 		c.efforts.Set(choices)
 	}
-	index := effortIndex(choices, current)
-	if index != c.effort.Peek() {
-		c.effort.Set(index)
+	if current == "" || current == "none" {
+		if c.invalidEffort.Peek() != "" {
+			c.invalidEffort.Set("")
+		}
+		if c.effort.Peek() != 0 {
+			c.effort.Set(0)
+		}
+		return
+	}
+	if containsChoice(choices, current) {
+		if c.invalidEffort.Peek() != "" {
+			c.invalidEffort.Set("")
+		}
+		if index := effortIndex(choices, current); index != c.effort.Peek() {
+			c.effort.Set(index)
+		}
+		return
+	}
+	if resetUnsupported {
+		if c.invalidEffort.Peek() != "" {
+			c.invalidEffort.Set("")
+		}
+		if c.effort.Peek() != 0 {
+			c.effort.Set(0)
+		}
+		return
+	}
+	if c.invalidEffort.Peek() != current {
+		c.invalidEffort.Set(current)
+	}
+	if c.effort.Peek() != -1 {
+		c.effort.Set(-1)
 	}
 }
 
@@ -275,10 +320,10 @@ func (a *App) syncEfforts(c *candidateState) {
 func (a *App) reconcileEfforts() {
 	for _, level := range a.levels {
 		for _, row := range level.rows.Peek() {
-			a.syncEfforts(row)
+			a.syncEfforts(row, false)
 		}
 	}
-	a.syncEfforts(a.artist)
+	a.syncEfforts(a.artist, false)
 }
 
 // catalogCanRefresh reports whether a candidate's per-Agent catalog notice is
@@ -337,8 +382,9 @@ func (a *App) modelsCanRefresh() bool {
 }
 
 // catalogNotice is the one line under a candidate group that explains a
-// missing or partial per-Agent model catalog. It never repeats a validation
-// problem for the same row unless the catalog itself is the cause.
+// missing or partial per-Agent model catalog, an unknown model, or a saved
+// effort the current model does not offer. A model that lists no efforts is
+// not announced: the segment simply shows 无.
 func (a *App) catalogNotice(c *candidateState) string {
 	if c == nil || a.svc.Models == nil {
 		return ""
@@ -352,6 +398,7 @@ func (a *App) catalogNotice(c *candidateState) string {
 	model := c.model.Get()
 	_ = c.efforts.Get()
 	_ = c.effort.Get()
+	invalid := c.invalidEffort.Get()
 	if !a.modelsLoaded.Peek() || a.modelsBusy.Peek() {
 		return ""
 	}
@@ -365,13 +412,16 @@ func (a *App) catalogNotice(c *candidateState) string {
 	if cat.Warning != "" {
 		return cat.Warning
 	}
-	choices, notice := a.effortChoices(agent, model)
-	if notice != "" {
-		return notice
+	_, notice, _ := a.effortChoices(agent, model)
+	stale := ""
+	if invalid != "" {
+		stale = fmt.Sprintf("当前思考强度为 %q，点击「无」可清除", invalid)
 	}
-	current := currentEffort(c)
-	if current != "" && current != "none" && !containsChoice(choices, current) {
-		return fmt.Sprintf("当前思考强度 %q 不在该模型的支持列表中", current)
+	switch {
+	case notice != "" && stale != "":
+		return notice + "（" + stale + "）"
+	case stale != "":
+		return stale
 	}
-	return ""
+	return notice
 }

@@ -181,7 +181,7 @@ func goVersionDefault(root string) (string, error) {
 	return string(m[1]), nil
 }
 
-func skillNames() []string { return []string{"SKILL.md", "member-prompt.md"} }
+func skillNames() []string { return []string{"SKILL.md", "member-prompt.md", "weeco-gc.md"} }
 
 // fontNames are the bundled faces the app registers: Inter for Latin,
 // Noto Sans SC for Chinese, and JetBrains Mono for code. They are optional

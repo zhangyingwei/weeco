@@ -343,7 +343,7 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 
 ### 用户可配的内容
 
-每个等级有一组模型候选；画师有单候选 `artist`；`workflow` 块配置执行上限、原型、工作区、独立检查、默认等级、团队人数、语言、停止条件和超时。未写的字段由内置默认值决定，`weeco policy show` 显示最终生效策略。
+每个等级有一组模型候选；画师有单候选 `artist`；`workflow` 块配置执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、默认等级、团队人数、语言、停止条件和超时。未写的字段由内置默认值决定，`weeco policy show` 显示最终生效策略。
 
 ```json
 {

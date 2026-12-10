@@ -206,6 +206,15 @@ func main() {
 		{"members-artist-menu", appui.PageMembers, false, 960, 700, func(tt *ui.Tester) {
 			clickShown(tt, "Agent，Codex")
 		}},
+		{"members-long-models", appui.PageMembers, false, 960, 700, func(tt *ui.Tester) {
+			tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+			clickShown(tt, "高级，1 个候选")
+		}},
+		// A saved effort the model does not list: the segment must show only
+		// 无, with no unlisted-effort notice (Windows feedback round).
+		{"members-no-effort", appui.PageMembers, false, 960, 700, func(tt *ui.Tester) {
+			tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+		}},
 		{"agents-light", appui.PageAgents, false, 960, 700, nil},
 		{"agents-dark", appui.PageAgents, true, 960, 700, nil},
 		{"agents-narrow", appui.PageAgents, false, 760, 580, nil},
@@ -247,7 +256,30 @@ func main() {
 		"agents-12-bottom": true,
 	}
 	for _, s := range shots {
-		svc := app.NewMock().Services()
+		m := app.NewMock()
+		if s.name == "members-long-models" {
+			cfg := m.Config()
+			cfg.Levels["senior"] = []app.Candidate{{Agent: "omp", Model: "magpie/remote-magpie/minimax-cn/MiniMax-M3", Effort: "high"}}
+			cfg.Levels["mid"] = []app.Candidate{{Agent: "omp", Model: "deepseek/deepseek-flash-reasoning-preview", Effort: "none"}}
+			cfg.Levels["junior"] = []app.Candidate{{Agent: "omp", Model: "magpie/remote-magpie/minimax-cn/MiniMax-M3", Effort: "high"}}
+			cfg.Levels["temp"] = []app.Candidate{{Agent: "omp", Model: "deepseek/deepseek-flash-reasoning-preview", Effort: "high"}}
+			cfg.Artist = app.Candidate{Agent: "omp", Model: "magpie/remote-magpie/minimax-cn/MiniMax-M3", Effort: "none"}
+			m.SetConfig(cfg)
+		}
+		if s.name == "members-no-effort" {
+			m.SetModelCatalog(app.ModelCatalog{
+				Agents: map[string]app.AgentModelCatalog{
+					"pi": {Agent: "pi", Models: []app.ModelOption{
+						{Value: "zai/glm-4.7", Label: "zai/glm-4.7", EffortsKnown: false},
+						{Value: "openai/gpt-5", Label: "openai/gpt-5", Efforts: []string{"low", "high"}, EffortsKnown: true},
+					}},
+				},
+			})
+			cfg := m.Config()
+			cfg.Levels["mid"] = []app.Candidate{{Agent: "pi", Model: "zai/glm-4.7", Effort: "high"}}
+			m.SetConfig(cfg)
+		}
+		svc := m.Services()
 		if twelve[s.name] {
 			svc.Detector = twelveDetector{base: svc.Detector}
 		}

@@ -3,12 +3,13 @@ package assets
 
 import "embed"
 
-//go:embed files/skills/weeco/SKILL.md files/skills/weeco/member-prompt.md
+//go:embed files/skills/weeco/SKILL.md files/skills/weeco/member-prompt.md files/skills/weeco/weeco-gc.md
 var FS embed.FS
 
 const (
 	WeecoSkill   = "files/skills/weeco/SKILL.md"
 	MemberPrompt = "files/skills/weeco/member-prompt.md"
+	WeecoGC      = "files/skills/weeco/weeco-gc.md"
 )
 
 func Read(name string) ([]byte, error) {

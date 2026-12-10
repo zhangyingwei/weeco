@@ -12,6 +12,7 @@ func skillFiles() ([]skillFile, error) {
 	for _, file := range []struct{ name, asset string }{
 		{"SKILL.md", assets.WeecoSkill},
 		{"member-prompt.md", assets.MemberPrompt},
+		{"weeco-gc.md", assets.WeecoGC},
 	} {
 		data, err := assets.Read(file.asset)
 		if err != nil {

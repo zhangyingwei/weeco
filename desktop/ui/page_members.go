@@ -45,6 +45,7 @@ var (
 		s.Width(s.Fill), s.MinHeight(122), s.Direction(s.Vertical),
 		s.Padding(10, 12), s.Gap(5), s.Radius(12),
 		s.Background(cardBG), s.BorderWidth(1), s.BorderColor(cardBorder),
+		s.Overflow(s.Clip),
 		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
 	)
 	levelCardOn = s.Of(
@@ -79,23 +80,26 @@ var (
 	)
 	positionCol   = s.Of(s.Width(52), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.NoShrink(true))
 	positionText  = s.Of(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
-	agentButton   = s.Of(s.Width(108), s.Height(26), s.Padding(0, 6), s.Radius(6), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5), s.NoShrink(true), s.BorderWidth(0), s.Background(s.Transparent), s.Hover(s.Background(hoverRow)))
-	agentButtonTn = s.Of(agentButton, s.Width(112))
+	agentButton   = s.Of(s.Width(92), s.Height(26), s.Padding(0, 6), s.Radius(6), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5), s.NoShrink(true), s.BorderWidth(0), s.Background(s.Transparent), s.Hover(s.Background(hoverRow)))
+	agentButtonTn = s.Of(agentButton, s.Width(96))
 	agentButtonTx = s.Of(s.FontSize(11.5), s.TextColor(s.Palette.Text), s.NoWrap(true))
 	smallIconBtn  = s.Of(s.Width(18), s.Height(18), s.Padding(0), s.Radius(4), s.Justify(s.Center), s.Background(s.Transparent), s.BorderWidth(0), s.NoShrink(true), s.Hover(s.Background(hoverRow)), s.Disabled(s.Opacity(0.3)))
 	actionGroup   = s.Of(s.Width(54), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(0), s.NoShrink(true))
 	noticeRow     = s.Of(s.Width(s.Fill), s.Padding(0, 12, 5, 64), s.Gap(5), s.Align(s.Center))
 
-	// The model combo's frame: the input reaches its right edge, with the
-	// clear and pull-down controls over its padding.
+	// The model combo's frame: the input and its trailing clear/pull-down
+	// controls sit side by side so long model names clip strictly before the
+	// buttons instead of painting underneath them.
 	fieldBox = s.Of(
 		s.Direction(s.Horizontal), s.Align(s.Center),
-		s.Height(28), s.Radius(6), s.Padding(0),
+		s.Height(28), s.Radius(6), s.Padding(0, 2, 0, 0),
+		s.Overflow(s.Clip),
 		s.Background(fieldBG),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 	)
 	modelField = s.Of(
-		s.Height(26), s.Grow(1), s.MinWidth(0), s.Padding(0, 46, 0, 8),
+		s.Height(26), s.Grow(1), s.MinWidth(0), s.Padding(0, 4, 0, 8),
+		s.Overflow(s.Clip),
 		s.Background(s.Transparent), s.BorderWidth(0), s.Radius(5),
 		s.TextAlign(s.Start), s.FontSize(12), s.TextColor(s.Palette.Text),
 	)
@@ -106,7 +110,7 @@ var (
 		s.Pressed(s.Background(s.Palette.SurfacePressed)),
 	)
 	comboPanel = s.Of(
-		s.Padding(4), s.Radius(8), s.MinWidth(200), s.MaxWidth(440), s.MaxHeight(360),
+		s.Padding(4), s.Radius(8), s.MinWidth(260), s.MaxWidth(440), s.MaxHeight(360),
 		s.Overflow(s.Scroll),
 		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.16)}),
@@ -280,7 +284,11 @@ func (a *App) levelCardView(level *levelState) {
 		card := ui.Column().Style(style, s.Grow(1), s.MinWidth(0))
 		card.Label(fmt.Sprintf("%s，%d 个候选", levelShort[level.name], k.count))
 		card.OnClick(func() { a.levelTab.Set(levelTabIndex(level.name)) })
-		card.Tooltip(levelScenes[level.name])
+		tip := levelScenes[level.name]
+		if k.count > 0 && k.model != "" {
+			tip += "\n" + k.agent + " · " + k.model
+		}
+		card.Tooltip(tip)
 		card.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
 				ui.Text(levelShort[level.name]).Style(levelName)
@@ -306,9 +314,9 @@ func (a *App) levelCardView(level *levelState) {
 					return
 				}
 				agentMark(k.agent, 24)
-				ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
-					ui.Text(k.model).Style(modelName, s.NoWrap(true))
-					ui.Text(k.agent + " · " + k.effort).Style(modelAgent)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+					ui.Text(k.model).Style(modelName, s.Width(s.Fill))
+					ui.Text(k.agent + " · " + k.effort).Style(modelAgent, s.Width(s.Fill))
 				})
 			})
 		})
@@ -475,7 +483,6 @@ func (a *App) candidateRow(level *levelState, c *candidateState) {
 					a.modelCombo(c, layout.narrow, layout.wide, false, "模型", func(m *ui.Menu) { a.candidateMenu(m, level, c) })
 					a.effortControl(c, layout.narrow)
 					if !layout.narrow {
-						ui.Spacer()
 						a.candidateActions(level, c, k.index, k.count)
 					}
 				})
@@ -583,7 +590,7 @@ func (a *App) agentPopup(c *candidateState, narrow bool) {
 				if !a.modelKnownFor(n, c.model.Peek()) {
 					c.model.Set("")
 				}
-				a.syncEfforts(c)
+				a.syncEfforts(c, true)
 				a.settleEdit()
 			})
 		}
@@ -594,29 +601,23 @@ func (a *App) agentPopup(c *candidateState, narrow bool) {
 // menu choice applies and persists once, and the clear button restores the
 // CLI's own default.
 func (a *App) modelCombo(c *candidateState, narrow, wide, flex bool, label string, menu func(*ui.Menu)) {
-	ui.Watch(func() string { return c.model.Get() }, func(_, _ string) {
-		a.syncEfforts(c)
-	})
 	focused := ui.NewSignal(false)
-	width := float32(260)
-	if wide {
-		width = 340
-	}
 	var frameStyle s.Attr
 	switch {
 	case flex && narrow:
 		// The artist's controls share one row even at 760: the model takes
 		// what is left, never enough to push the effort button out.
-		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(130), s.MaxWidth(220))
+		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(130))
 	case flex:
-		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(160), s.MaxWidth(320))
+		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(160))
 	case narrow:
-		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(140), s.MaxWidth(320))
+		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(140))
 	default:
-		// Shrink smoothly when a model lists 7 effort segments so the
-		// trailing reorder/delete buttons never clip on a 960px window.
-		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(150), s.MaxWidth(width))
+		// Fill the remaining row width so long provider/model IDs stay legible
+		// while still shrinking cleanly when a model lists 7 effort segments.
+		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(150))
 	}
+	_ = wide
 
 	var focusInput func()
 	box := ui.Box().Style(frameStyle, s.Dynamic(func() s.Attr {
@@ -643,21 +644,24 @@ func (a *App) modelCombo(c *candidateState, narrow, wide, flex bool, label strin
 			focused.Set(on)
 			if !on {
 				cb.Close()
+				a.syncEfforts(c, true)
 				a.settleEdit()
 			}
 		})
-		input.OnSubmit(func() { a.settleEdit() })
+		input.OnSubmit(func() {
+			a.syncEfforts(c, true)
+			a.settleEdit()
+		})
 		input.OnChange(a.emitState)
 		focusInput = func() { input.Focus() }
 		ui.Row().Style(
-			s.Position(s.Absolute), s.Right(2), s.Top(0), s.Bottom(0),
 			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(1), s.NoShrink(true),
 		).Children(func() {
 			ui.Show(func() bool { return c.model.Get() != "" }, func() {
 				clear := ui.Button("").Label("恢复默认模型").Style(fieldIconButton).KeepFocus().
 					OnClick(func() {
 						c.model.Set("")
-						a.syncEfforts(c)
+						a.syncEfforts(c, true)
 						a.settleEdit()
 					})
 				clear.Children(func() {
@@ -690,16 +694,16 @@ func (a *App) modelCombo(c *candidateState, narrow, wide, flex bool, label strin
 							})
 						})
 						ui.Image(modelBadge(choice.value)).Style(s.Width(15), s.Height(15), s.NoShrink(true))
-						ui.Text(choice.label).Style(s.FontSize(12), s.NoWrap(true), s.MaxLines(1))
+						ui.Text(choice.label).Style(s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					})
 					item.OnClick(func() {
 						c.model.Set(choice.value)
-						a.syncEfforts(c)
+						a.syncEfforts(c, true)
 						a.settleEdit()
 					})
 				}
 			})
-		}, ui.Placement{Align: s.End, Offset: 4, MatchWidth: true})
+		}, ui.Placement{Align: s.Start, Offset: 4})
 	})
 }
 
@@ -721,7 +725,10 @@ func (a *App) effortSegments(c *candidateState) {
 		}
 		parts := ui.SegmentedBase(c.effort)
 		parts.Group.Label("思考强度").Style(effortTrack)
-		parts.Group.OnChange(a.settleEdit)
+		parts.Group.OnChange(func() {
+			c.invalidEffort.Set("")
+			a.settleEdit()
+		})
 		parts.Group.Children(func() {
 			for _, value := range choices {
 				text := effortLabel(value)
@@ -755,6 +762,7 @@ func (a *App) effortPopup(c *candidateState, labelPrefix string) {
 		for i, value := range c.efforts.Peek() {
 			i, value := i, value
 			m.Item(effortLabel(value)).Checked(c.effort.Peek() == i).OnClick(func() {
+				c.invalidEffort.Set("")
 				c.effort.Set(i)
 				a.settleEdit()
 			})

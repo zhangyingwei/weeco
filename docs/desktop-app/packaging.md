@@ -48,6 +48,7 @@ desktop/resources/
   version.json                    # App/CLI/技能版本与技能哈希
   skills/weeco/SKILL.md           # 与 internal/assets/files/skills/weeco 逐字节一致
   skills/weeco/member-prompt.md
+  skills/weeco/weeco-gc.md
   darwin-arm64/cli/weeco/weeco
   darwin-amd64/cli/weeco/weeco
   windows-amd64/cli/weeco/weeco.exe
@@ -60,7 +61,7 @@ MyGo 的规则：`resources/<goos>-<goarch>/` 只进入该平台的 App，其中
 
 ```text
 <PathResources>/version.json
-<PathResources>/skills/weeco/{SKILL.md,member-prompt.md}
+<PathResources>/skills/weeco/{SKILL.md,member-prompt.md,weeco-gc.md}
 <PathResources>/cli/weeco/weeco    # Windows 为 weeco.exe
 ```
 
@@ -97,7 +98,7 @@ App 侧读取顺序固定：
 | App 版本 | `desktop/mygo.json` 的 `version` | `1.0.0`（App v1） |
 | CLI 版本 | 仓库根 `VERSION` 文件；同时必须等于 `internal/commands/root.go` 的默认 `Version` | `0.12.2` |
 | 技能版本 | 随 CLI 同一次提交发布，取 CLI 版本 | `0.12.2` |
-| 技能哈希 | `SKILL.md` + `member-prompt.md` 的确定性 SHA-256 | 构建时计算 |
+| 技能哈希 | `SKILL.md` + `member-prompt.md` + `weeco-gc.md` 的确定性 SHA-256 | 构建时计算 |
 
 `desktoppack check` 在以下任一情况失败：
 
@@ -109,7 +110,7 @@ App 侧读取顺序固定：
 - `resourcesExclude` 会排除 `weeco` 或 `skills`。
 - 仓库内出现私钥文件或私钥内容（`*.key`、`*.pfx`、`*.p12`、`*.pem`、`id_rsa` 等）。
 
-技能哈希算法（便于其他工具复现）：按 `SKILL.md`、`member-prompt.md` 排序，对每个文件写入一行 `<name> <size>\n`，再写入文件字节，全部送入 SHA-256。实现见 `scripts/desktoppack/main.go` 的 `hashSkills`。
+技能哈希算法（便于其他工具复现）：按 `SKILL.md`、`member-prompt.md`、`weeco-gc.md` 排序，对每个文件写入一行 `<name> <size>\n`，再写入文件字节，全部送入 SHA-256。实现见 `scripts/desktoppack/main.go` 的 `hashSkills`。
 
 `VERSION` 是 CLI 发布的唯一来源：`Makefile`、`desktoppack` 和 CI 都读它；修改版本时同时改 `internal/commands/root.go` 的默认值。App 版本升级只改 `desktop/mygo.json`。
 
