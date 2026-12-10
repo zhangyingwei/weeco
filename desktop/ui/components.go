@@ -29,102 +29,72 @@ func severityTone(sev app.Severity) tone {
 	return tone{label: "正常", fg: successFg, bg: successBG, icon: iconCheck}
 }
 
-func badge(label string, t tone) ui.Element {
-	return ui.Badge(label).Style(badgeStyle, s.Background(t.bg), s.TextColor(t.fg))
-}
-
-func statusDot(t tone) ui.Element {
-	return ui.Box().Style(dotStyle, s.Background(t.fg)).Label(t.label)
-}
-
-// The Settings surface: a page header card, section headings and inset
-// groups. These are the only content surfaces the redesigned pages use.
-var (
-	settingsGroupBG = s.LightDark(s.Hex("#F2F2F2"), s.Hex("#2C2C2E"))
-	settingsGroup   = s.Of(
-		s.Width(s.Fill), s.Direction(s.Vertical), s.Radius(12),
-		s.Background(settingsGroupBG), s.Overflow(s.Clip),
-	)
-	settingsRow = s.Of(
-		s.Width(s.Fill), s.MinHeight(52), s.Direction(s.Horizontal),
-		s.Align(s.Center), s.Padding(0, 16), s.Gap(12),
-		s.Hover(s.Background(hoverRow)),
-	)
-	settingsSectionTitleStyle = s.Of(
-		s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text),
-	)
-)
+var settingsSeparatorStyle = s.Of(s.Width(s.Fill), s.Padding(0, 14))
 
 func settingsSeparator() {
-	ui.Row().Style(s.Width(s.Fill), s.Padding(0, 16)).Children(func() {
+	ui.Row().Style(settingsSeparatorStyle).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(separator))
 	})
 }
 
-// settingsPageHeader is the System Settings root header: a centered icon
-// tile, the page title and one short description.
-func settingsPageHeader(icon *ui.SVG, title, description string) ui.Element {
-	return ui.Column().Style(
-		s.Width(s.Fill), s.Align(s.Center), s.Padding(24, 24, 22, 24), s.Gap(6),
-		s.Background(settingsGroupBG), s.Radius(12),
-	).Children(func() {
-		ui.Box().Style(
-			s.Width(56), s.Height(56), s.Radius(12), s.NoShrink(true),
-			s.Background(s.LightDark(s.Hex("#E5E5EA"), s.Hex("#3A3A3C"))),
-			s.Align(s.Center), s.Justify(s.Center),
-		).Children(func() {
-			ui.Icon(icon).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Text))
-		})
-		ui.Text(title).Style(
-			s.FontSize(22), s.FontWeight(s.Bold), s.TextAlign(s.Center),
-		)
-		if description != "" {
-			ui.Text(description).Style(
-				s.FontSize(13), s.TextColor(s.Palette.TextMuted),
-				s.TextAlign(s.Center), s.MaxWidth(460), s.LineHeight(1.4),
-			)
+// worstTone is the most severe tone among a check's findings: one red dot
+// is enough to paint the whole check's header red.
+func worstTone(findings []app.Finding) tone {
+	worst := tone{label: "提示", fg: infoFg, bg: infoBG, icon: iconInfo}
+	rank := -1
+	for _, f := range findings {
+		r := 1
+		t := severityTone(f.Severity)
+		switch f.Severity {
+		case app.SeverityBlocker:
+			r = 3
+		case app.SeverityWarning:
+			r = 2
+		case app.SeverityInfo:
+			r = 1
+		case app.SeverityOK:
+			continue
+		default:
+			// A newer detector may use a severity this build does not know.
+			// It is still a problem row, so never paint it as success.
+			t = tone{label: "提示", fg: infoFg, bg: infoBG, icon: iconInfo}
 		}
-	})
-}
-
-func settingsSectionTitle(title, hint string) ui.Element {
-	return ui.Column().Style(s.Gap(2)).Children(func() {
-		ui.Text(title).Style(settingsSectionTitleStyle)
-		if hint != "" {
-			ui.Text(hint).Style(secondaryStyle)
+		if r > rank {
+			rank = r
+			worst = t
 		}
-	})
-}
-
-// copyText writes text to the clipboard and says so.
-func copyText(text, message string) {
-	c := ui.Current()
-	c.WriteClipboard(text)
-	if message != "" {
-		c.Toast(message)
 	}
+	return worst
 }
 
-// detectionRow is the one row that states the last environment check and
-// runs it again: a title, a subtitle with the time and the page's summary,
-// and the recheck button at the trailing edge. Pages other than the overview
-// use it so the action sits with the state it refreshes instead of floating
-// in the toolbar away from it.
-func (a *App) detectionRow(title string, subtitle func() string, attrs ...s.Attr) ui.Element {
-	row := append([]s.Attr{settingsRow}, attrs...)
-	return ui.Row().Style(row...).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
-			ui.Text(title).Style(bodyStyle, s.FontWeight(s.Medium))
-			ui.Text(subtitle).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+// copyIconButton is the light icon control at the end of a path row. It
+// flips to a check mark in place for about a second and a half.
+func (a *App) copyIconButton(key string, text func() string, tooltip string) ui.Element {
+	b := ui.Button("").Label(tooltip).Style(iconButton).OnClick(func() { a.copyToClipboard(key, text()) })
+	b.Children(func() {
+		ui.Show(func() bool { return a.copied.Get() == key }, func() {
+			ui.Icon(iconCheckmark).Style(s.Width(13), s.Height(13), s.TextColor(successFg))
 		})
-		a.recheckButton()
+		ui.Show(func() bool { return a.copied.Get() != key }, func() {
+			ui.Icon(iconCopy).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
+		})
 	})
+	return b
 }
 
-// keyTextStyle is the face for a row value: monospace for paths, body otherwise.
-func keyTextStyle(mono bool) s.Attr {
-	if mono {
-		return monoStyle
-	}
-	return bodyStyle
+// revealIconButton opens a path in the platform's file manager.
+func (a *App) revealIconButton(path func() string, tooltip string) ui.Element {
+	b := ui.Button("").Label(tooltip).Style(iconButton).OnClick(func() { a.revealPath(path()) })
+	b.Children(func() {
+		ui.Icon(iconFolder).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
+	})
+	return b
 }
+
+var iconButton = s.Of(
+	s.Width(24), s.Height(24), s.Padding(0), s.Radius(5),
+	s.Background(s.Transparent), s.BorderWidth(0),
+	s.Justify(s.Center), s.NoShrink(true),
+	s.Hover(s.Background(hoverRow)),
+	s.Pressed(s.Background(s.Palette.SurfacePressed)),
+)

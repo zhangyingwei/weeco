@@ -16,11 +16,31 @@ import (
 // tokens are LightDark pairs, so they follow the appearance without bindings.
 var (
 	contentBG = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1E1E1E"))
-	sidebarBG = s.LightDark(s.Hex("#F5F5F7"), s.Hex("#252525"))
+	// sidebarBG is the thin tint over a native material on macOS/Windows;
+	// sidebarSolid is the same surface where no material exists, as on
+	// Linux and in the headless screenshots.
+	sidebarBG    = s.LightDark(s.RGBA(245, 245, 247, 0.45), s.RGBA(37, 37, 37, 0.45))
+	sidebarSolid = s.LightDark(s.Hex("#F5F5F7"), s.Hex("#252525"))
+	// fieldBG is the raised input and code surface: white on a light group,
+	// one step darker than the dark group so the frame reads there too.
+	fieldBG   = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1E1E1E"))
 	insetBG   = s.LightDark(s.Hex("#F5F5F7"), s.Hex("#252525"))
 	separator = s.LightDark(s.Hex("#00000012"), s.Hex("#FFFFFF14"))
-	hoverRow  = s.LightDark(s.Hex("#00000008"), s.Hex("#FFFFFF0F"))
-	subtle    = s.LightDark(s.Hex("#00000005"), s.Hex("#FFFFFF08"))
+	// cardBG is the raised group and card surface: white over the light
+	// content, one step above the dark content, as a Mac settings group.
+	cardBG     = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#2C2C2E"))
+	cardBorder = s.LightDark(s.Hex("#00000016"), s.Hex("#FFFFFF17"))
+	// canvasPaper and canvasDot draw the quick-start's dotted paper; the
+	// dots stay a quiet step off the surface in both appearances.
+	canvasPaper = s.LightDark(s.Hex("#FAFAF8"), s.Hex("#232325"))
+	canvasDot   = s.LightDark(s.Hex("#1C1C1E10"), s.Hex("#FFFFFF12"))
+	// terminalBG is the miniature Herdr pane: dark in both themes, because
+	// a terminal is the product's own ink, not a theme surface.
+	terminalBG    = s.Hex("#17171A")
+	terminalInk   = s.Hex("#F4F4F6")
+	terminalMuted = s.Hex("#9A9AA0")
+	hoverRow      = s.LightDark(s.Hex("#00000008"), s.Hex("#FFFFFF0F"))
+	subtle        = s.LightDark(s.Hex("#00000005"), s.Hex("#FFFFFF08"))
 
 	successFg = s.LightDark(s.Hex("#1D7A3D"), s.Hex("#4ADE80"))
 	successBG = s.LightDark(s.Hex("#E8F6EC"), s.Hex("#16351F"))
@@ -128,9 +148,23 @@ var (
 // The window is a System Settings window: a fixed sidebar and a toolbar
 // shared by all pages.
 const (
-	sidebarWidth  float32 = 200
+	sidebarWidth  float32 = 184
 	toolbarHeight float32 = 44
 )
+
+// contentColumnStyle is the page's own scroll column: 28 DIPs at a desktop
+// width, 20 on a window narrower than 820. It reads the window size through
+// a reader captured where the view is built, never through ui.Current in a
+// binding.
+func contentColumnStyle() s.Attr {
+	size := ui.Current().Size()
+	return s.Of(s.Width(s.Fill), s.Align(s.Center), s.Dynamic(func() s.Attr {
+		if size.Get().Width < 820 {
+			return s.Padding(14, 20, 24, 20)
+		}
+		return s.Padding(18, 28, 24, 28)
+	}))
+}
 
 // Layout and surfaces.
 var (
@@ -138,21 +172,30 @@ var (
 	appStyle       = s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Direction(s.Horizontal))
 	sidebarStyle   = s.Of(s.Width(sidebarWidth), s.Height(s.Fill), s.Direction(s.Vertical), s.Background(sidebarBG), s.BorderWidth(0, 1, 0, 0), s.BorderColor(separator))
 	mainStyle      = s.Of(s.Grow(1), s.Height(s.Fill), s.Direction(s.Vertical), s.Background(contentBG), s.MinWidth(0))
-	headerBar      = s.Of(s.Width(s.Fill), s.MinHeight(toolbarHeight), s.Padding(0, 24), s.Align(s.Center), s.Direction(s.Horizontal), s.Gap(8), s.Background(contentBG))
-	contentColumn  = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Padding(8, 24, 32, 24))
-	contentInner   = s.Of(s.Width(s.Fill), s.MaxWidth(760), s.Direction(s.Vertical), s.Gap(20))
-	saveBarStyle   = s.Of(s.Width(s.Fill), s.MinHeight(56), s.Padding(0, 24), s.Align(s.Center), s.Direction(s.Horizontal), s.Gap(10), s.Background(insetBG), s.BorderWidth(1, 0, 0, 0), s.BorderColor(separator))
+	headerBar      = s.Of(s.Width(s.Fill), s.MinHeight(toolbarHeight), s.Align(s.Center), s.Direction(s.Horizontal), s.Gap(8), s.Background(contentBG))
+	contentInner   = s.Of(s.Width(s.Fill), s.MaxWidth(1080), s.Direction(s.Vertical), s.Gap(16))
+	// innerMax is the toolbar's and the content column's shared width, so
+	// the title's left edge sits on the cards' left edge at every size.
+	innerMax       = s.Of(s.Width(s.Fill), s.MaxWidth(1080))
+	pageTitleStyle = s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.NoShrink(true))
+	compactButton  = s.Of(s.Height(26), s.Padding(0, 10), s.Radius(6), s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true))
 )
 
 // Controls.
 var (
 	buttonStyle = s.Of(s.Height(30), s.Padding(0, 14), s.Radius(7), s.FontSize(13), s.FontWeight(s.Medium))
 	badgeStyle  = s.Of(s.Padding(2, 8), s.Radius(6), s.FontSize(11), s.FontWeight(s.Medium))
-	dotStyle    = s.Of(s.Width(8), s.Height(8), s.Radius(999), s.NoShrink(true))
-	pageEnter   = s.Of(ui.Animate(&ui.Transition{
-		Animation: ui.Animation{Duration: 160_000_000, Ease: ui.EaseOut},
-		Opacity:   true, Pose: true,
-	}), s.Enter(s.Opacity(0), s.X(10)))
+	// levelCardMotion cross-fades the detail card under a level switch in
+	// place. The card's own top does not move.
+	levelCardMotion = s.Of(ui.Animate(&ui.Transition{
+		Animation:    ui.Animation{Duration: 140_000_000, Ease: ui.EaseOut},
+		Opacity:      true,
+		ExitDuration: 90_000_000,
+	}), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
+	pageEnter = s.Of(ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: 120_000_000, Ease: ui.EaseOut, NonMotion: true},
+		Opacity:   true,
+	}), s.Enter(s.Opacity(0)))
 	// levelPanelMotion cross-fades the editor under the level switch in
 	// place. Moving it up or down while the old content fades made the
 	// whole section look like it bounced on every switch.

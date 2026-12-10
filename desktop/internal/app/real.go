@@ -64,6 +64,7 @@ func RealServices(opts RealOptions) Services {
 		Config:       realConfig{},
 		Models:       realModels{opts: opts},
 		Updater:      realUpdater{},
+		RevealPath:   revealPath,
 		Info: Info{
 			Versions: versions,
 			Paths: Paths{

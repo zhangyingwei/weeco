@@ -76,8 +76,15 @@ func switchControl(on *ui.Signal[bool], pos *ui.Animated, label string) ui.Eleme
 		center := r.X + inset + d/2 + clampUnit(pos.Get())*travel
 		center = max(r.X+inset+d/2, min(center, r.X+r.W-inset-d/2))
 		knob := ui.Rect{X: center - width/2, Y: r.Y + inset, W: width, H: d}
+		knobColor := s.RGB(255, 255, 255)
+		if th.Dark {
+			// In dark mode the on-track is near-white (Accent); darken the knob
+			// to AccentText as the track fills so the thumb keeps crisp
+			// monochrome contrast against the bright track.
+			knobColor = knobColor.Mix(th.Resolve(th.AccentText), fill)
+		}
 		p.Shadow(knob, d/2, 0, 1, 3, 0, s.RGBA(0, 0, 0, 0.25))
-		p.Fill(knob, s.RGB(255, 255, 255), d/2)
+		p.Fill(knob, knobColor, d/2)
 		if el.FocusVisible() {
 			p.FocusRing(r, r.H/2)
 		}

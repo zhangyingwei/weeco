@@ -73,6 +73,9 @@ type Services struct {
 	// CheckUpdates, when set, opens the real updater's window instead of
 	// the in-page check. The MyGo app wires the updater plugin here.
 	CheckUpdates func()
+	// RevealPath shows any local file or directory in the OS file manager
+	// (Finder / Explorer / xdg-open).
+	RevealPath func(path string) error
 }
 
 // Mock is an in-memory Services implementation with data that exercises
@@ -86,12 +89,13 @@ type Mock struct {
 	path   string
 	models ModelCatalog
 
-	saves        int
-	links        int
-	unlinks      int
-	replacements int
-	reveals      int
-	updates      int
+	saves         int
+	links         int
+	unlinks       int
+	replacements  int
+	reveals       int
+	revealedPaths []string
+	updates       int
 	// integrationInstalls counts the Agent switch's automatic Herdr
 	// integration work.
 	integrationInstalls int
@@ -172,7 +176,7 @@ func NewMockGood() *Mock {
 
 // Services returns the bindings the UI uses.
 func (m *Mock) Services() Services {
-	return Services{Detector: m, Skills: skillBinding{m: m}, Integrations: m, Config: m, Models: m, Updater: m, Info: Info{
+	return Services{Detector: m, Skills: skillBinding{m: m}, Integrations: m, Config: m, Models: m, Updater: m, RevealPath: m.RevealPath, Info: Info{
 		Versions: Versions{App: "1.0.0", CLI: "0.12.2", Skills: "0.12.2"},
 		Paths: Paths{
 			CLIBinary: "~/.weeco/bin/weeco",
@@ -498,6 +502,22 @@ func (m *Mock) SetIntegrationDelay(d time.Duration) {
 
 // RevealCalls counts reveals.
 func (m *Mock) RevealCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.reveals }
+
+// RevealPath records that the file manager would reveal path.
+func (m *Mock) RevealPath(path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reveals++
+	m.revealedPaths = append(m.revealedPaths, path)
+	return nil
+}
+
+// RevealedPaths returns a copy of paths revealed through Services.RevealPath.
+func (m *Mock) RevealedPaths() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.revealedPaths...)
+}
 
 // UpdateCalls counts version checks.
 func (m *Mock) UpdateCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.updates }

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -64,6 +65,44 @@ func agentBadge(name string) *ui.SVG {
 		return ompBadge
 	}
 	return customBadge
+}
+
+// agentMark is the tile a row shows for an Agent: its official mark for the
+// four Agents this build knows, and a deterministic colored initial for one
+// a newer report names, so a longer list stays readable.
+func agentMark(name string, size float32) ui.Element {
+	switch name {
+	case "Claude", "Codex", "Pi", "OMP":
+		return ui.Image(agentBadge(name)).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+	}
+	initial := "?"
+	if runes := []rune(strings.TrimSpace(name)); len(runes) > 0 {
+		initial = strings.ToUpper(string(runes[0]))
+	}
+	return ui.Box().Style(
+		s.Width(size), s.Height(size), s.Radius(size*0.25), s.NoShrink(true),
+		s.Background(initialTileColor(name)), s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		ui.Text(initial).Style(
+			s.FontSize(size*0.46), s.FontWeight(s.Semibold),
+			s.TextColor(s.RGB(255, 255, 255)), s.NoWrap(true),
+		)
+	})
+}
+
+// initialTileColor spreads extension Agents over a small fixed palette; the
+// color identifies the row, it is not a vendor's brand.
+func initialTileColor(name string) s.Color {
+	palette := []s.Color{
+		s.Hex("#3B6FD4"), s.Hex("#2F8F6B"), s.Hex("#B8622A"),
+		s.Hex("#7A52C7"), s.Hex("#2C7F8F"), s.Hex("#A94A73"),
+	}
+	var h uint32 = 2166136261
+	for _, r := range name {
+		h ^= uint32(r)
+		h *= 16777619
+	}
+	return palette[int(h)%len(palette)]
 }
 
 // modelBadge is the mark of the vendor a model comes from. Magpie selectors

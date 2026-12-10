@@ -1,37 +1,86 @@
 package appui
 
 import (
-	"fmt"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"weeco/desktop/internal/app"
 )
 
+var (
+	aboutPanel = s.Of(
+		s.Width(s.Fill), s.MaxWidth(620), s.Direction(s.Vertical), s.Radius(12),
+		s.Background(cardBG), s.BorderWidth(1), s.BorderColor(cardBorder),
+		s.Overflow(s.Clip),
+	)
+	aboutVersionCell = s.Of(s.Direction(s.Vertical), s.Align(s.Center), s.Gap(3), s.Grow(1), s.MinWidth(0))
+	aboutVersionName = s.Of(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+	aboutVersionVal  = s.Of(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.NoWrap(true))
+	aboutPathRow     = s.Of(
+		s.Width(s.Fill), s.Height(34), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Padding(0, 14), s.Gap(6),
+	)
+	aboutPathLabel = s.Of(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.NoShrink(true))
+	aboutPathValue = s.Of(s.FontSize(10.5), s.Font(monoFamily()), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.TextAlign(s.End))
+)
+
 func (a *App) aboutPage() {
-	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
-		ui.Column().Style(contentColumn).Children(func() {
-			ui.Column().Style(contentInner).Children(func() {
-				settingsPageHeader(brandMark, "Weeco", "版本 "+a.version()+" · 配置与诊断中心")
-				aboutGroup("组件", func() {
-					aboutValueRow("CLI", func() string { return a.svc.Info.Versions.CLI }, true)
+	size := ui.Current().Size()
+	ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill)).
+		TrackScroll(a.scrollFor(PageAbout)).Children(func() {
+		ui.Column().Style(
+			contentColumnStyle(),
+			s.Justify(s.Center),
+			s.Dynamic(func() s.Attr {
+				h := size.Get().Height - toolbarHeight
+				if h < 0 {
+					h = 0
+				}
+				return s.MinHeight(h)
+			}),
+		).Children(func() {
+			ui.Column().Style(contentInner, s.Gap(16), s.Align(s.Center)).Children(func() {
+				a.aboutHeader()
+				ui.Column().Style(aboutPanel).Children(func() {
+					a.aboutVersions()
 					settingsSeparator()
-					aboutValueRow("技能源", func() string { return a.svc.Info.Versions.Skills }, true)
+					a.aboutPathRowView("配置文件", "config", func() string { return a.cfgPath.Get() })
+					settingsSeparator()
+					a.aboutPathRowView("技能源", "skills", func() string { return a.svc.Info.Paths.SkillDir })
+					settingsSeparator()
+					a.aboutPathRowView("可执行文件", "cli", func() string { return a.svc.Info.Paths.CLIBinary })
+					settingsSeparator()
+					a.aboutActions()
 				})
-				aboutGroup("路径", func() {
-					aboutValueRow("CLI", func() string { return app.DisplayPath(a.svc.Info.Paths.CLIBinary) }, true)
-					settingsSeparator()
-					aboutValueRow("技能源", func() string { return app.DisplayPath(a.svc.Info.Paths.SkillDir) }, true)
-					settingsSeparator()
-					aboutValueRow("配置", func() string { return app.DisplayPath(a.cfgPath.Get()) }, true)
-				})
-				a.aboutActions()
 			})
 		})
 	})
 }
 
+// aboutHeader is the centered About identity: the black-and-white app tile,
+// the name and the version, with no supporting sentence.
+func (a *App) aboutHeader() {
+	ui.Column().Style(
+		s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+		s.Padding(8, 24, 2, 24), s.Gap(6),
+	).Children(func() {
+		ui.Box().Style(
+			s.Width(52), s.Height(52), s.Radius(12), s.NoShrink(true),
+			s.Background(s.Palette.Text), s.Align(s.Center), s.Justify(s.Center),
+			s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: s.RGBA(0, 0, 0, 0.16)}),
+		).Children(func() {
+			ui.Icon(brandMark).Style(s.Width(36), s.Height(36), s.TextColor(s.Palette.Background))
+		})
+		ui.Text("Weeco").Style(s.FontSize(17), s.FontWeight(s.Semibold), s.TextAlign(s.Center))
+		ui.Text("v"+a.version()).Style(
+			s.FontSize(10.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted),
+			s.Background(subtle), s.Padding(2, 8), s.Radius(999),
+		)
+	})
+}
+
+// aboutVersions is the three equal component versions, the only thing the
+// card says above the paths.
 func (a *App) version() string {
 	if v := a.svc.Info.Versions.App; v != "" {
 		return v
@@ -39,87 +88,81 @@ func (a *App) version() string {
 	return "1.0.0"
 }
 
-// aboutGroup is one section of the About page: a small title over one inset
-// group of 52pt rows, as System Settings lays out read-only values.
-func aboutGroup(title string, rows func()) ui.Element {
-	return ui.Column().Style(s.Gap(8)).Children(func() {
-		settingsSectionTitle(title, "")
-		ui.Column().Style(settingsGroup).Children(rows)
+func (a *App) aboutVersions() {
+	ui.Row().Style(s.Width(s.Fill), s.Padding(13, 14), s.Gap(10), s.Align(s.Center)).Children(func() {
+		aboutVersion("weeco CLI", func() string { return a.svc.Info.Versions.CLI })
+		aboutVersion("技能源", func() string { return a.svc.Info.Versions.Skills })
+		aboutVersion("Herdr", func() string { return a.reportValue().Herdr.Version })
 	})
 }
 
-// aboutValueRow is a read-only label and value. Long paths wrap inside the
-// row instead of pushing the value out of the group.
-func aboutValueRow(label string, value func() string, mono bool) ui.Element {
-	return ui.Row().Style(settingsRow).Children(func() {
-		ui.Text(label).Style(bodyStyle, s.TextColor(s.Palette.TextMuted), s.Width(96), s.NoShrink(true))
-		ui.Text(value).Style(keyTextStyle(mono), s.Grow(1), s.MinWidth(0)).Selectable()
+func aboutVersion(label string, value func() string) {
+	ui.Column().Style(aboutVersionCell).Children(func() {
+		ui.Text(label).Style(aboutVersionName)
+		ui.Text(func() string { return versionTag(value()) }).Style(aboutVersionVal)
 	})
 }
 
-// aboutActions is the page's action group: the environment check, Software
-// Update and the diagnostics export. Each row states its last result and
-// carries the control that runs it again, so no action floats in the
-// toolbar away from the page it belongs to.
+// aboutPathRowView is one path: a label, the monospace path aligned to the
+// right edge, and the two light actions in place. The row's context menu
+// carries the same two actions.
+func (a *App) aboutPathRowView(label, key string, path func() string) {
+	row := ui.Row().Style(aboutPathRow)
+	row.ContextMenu(func(m *ui.Menu) {
+		m.Item("复制路径").OnClick(func() { a.copyToClipboard("about-"+key, path()) })
+		m.Item(revealLabel()).OnClick(func() { a.revealPath(path()) })
+	})
+	row.Children(func() {
+		ui.Text(label).Style(aboutPathLabel)
+		ui.Text(func() string { return app.DisplayPath(path()) }).Style(
+			aboutPathValue, s.Grow(1), s.MinWidth(0), s.TextAlign(s.End),
+		).Selectable().TooltipTruncated()
+		a.copyIconButton("about-"+key, path, "复制"+label+"路径")
+		a.revealIconButton(path, revealLabel()+" "+label)
+	})
+}
+
+// aboutActions is the card's last row: the update state on the left, the
+// two actions on the right. The solid one copies the diagnostics.
 func (a *App) aboutActions() {
-	ui.Column().Style(s.Gap(8)).Children(func() {
-		settingsSectionTitle("操作", "")
-		ui.Column().Style(settingsGroup).Children(func() {
-			a.detectionRow("环境检测", a.aboutDetection)
-			settingsSeparator()
-			a.aboutUpdateRow()
-			settingsSeparator()
-			aboutActionRow("诊断信息", func() string {
-				return "环境、版本与路径，不含配置内容。"
-			}, func() {
-				ui.Button("复制诊断信息").Style(buttonStyle).OnClick(a.copyDiagnostics)
+	ui.Row().Style(
+		s.Width(s.Fill), s.MinHeight(50), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Padding(6, 14), s.Gap(8),
+	).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
+			ui.Text("软件更新").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+			ui.Show(func() bool { return a.updateStatus() != "" }, func() {
+				ui.Text(func() string { return a.updateStatus() }).Style(
+					s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
+				).TooltipTruncated()
 			})
 		})
-		a.aboutUpdateNotes()
-	})
-}
-
-// aboutDetection is the environment-check row's subtitle: when the probe
-// last ran and the basic environment's one-word result, the same summary
-// the overview shows. Agent and integration findings belong to the Agents
-// page and are not counted here.
-func (a *App) aboutDetection() string {
-	if a.checking() {
-		return "检查中…"
-	}
-	summary := "一切正常"
-	if n := len(overviewFindings(a.reportValue())); n > 0 {
-		summary = fmt.Sprintf("%d 项需要处理", n)
-	}
-	return formatTime(a.reportValue().GeneratedAt) + " · " + summary
-}
-
-// aboutUpdateRow is Software Update: the row's subtitle is the result of the
-// last check, and its trailing button runs the same check the updater plugin
-// or the built-in updater provides.
-func (a *App) aboutUpdateRow() {
-	aboutActionRow("软件更新", a.updateStatus, func() {
-		b := ui.Button("").Label("检查更新").Style(buttonStyle).Disabled(a.updateBusy).OnClick(a.checkUpdate)
-		b.Children(func() {
+		check := ui.Button("").Label("检查更新").Style(compactButton, s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		check.Disabled(a.updateBusy)
+		check.OnClick(a.checkUpdate)
+		check.Children(func() {
 			ui.Text(func() string {
 				if a.updateBusy.Get() {
 					return "检查中…"
 				}
 				return "检查更新"
-			}).Style(s.NoWrap(true))
+			}).Style(s.FontSize(11), s.NoWrap(true))
 		})
-	})
-}
-
-func aboutActionRow(title string, subtitle func() string, control func()) ui.Element {
-	return ui.Row().Style(settingsRow).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(0)).Children(func() {
-			ui.Text(title).Style(bodyStyle, s.FontWeight(s.Medium))
-			ui.Show(func() bool { return subtitle() != "" }, func() {
-				ui.Text(subtitle).Style(captionStyle, s.SingleLine(true)).TooltipTruncated()
+		copyDiag := ui.Button("").Label("复制诊断信息").Style(
+			s.Height(26), s.Padding(0, 11), s.Radius(6), s.FontSize(11), s.FontWeight(s.Medium),
+			s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
+			s.Hover(s.Background(s.Palette.AccentHover)),
+			s.Pressed(s.Background(s.Palette.AccentPressed)),
+		)
+		copyDiag.OnClick(a.copyDiagnostics)
+		copyDiag.Children(func() {
+			ui.Show(func() bool { return a.copied.Get() == "diagnostics" }, func() {
+				ui.Text("已复制").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.AccentText), s.NoWrap(true))
+			})
+			ui.Show(func() bool { return a.copied.Get() != "diagnostics" }, func() {
+				ui.Text("复制诊断信息").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.AccentText), s.NoWrap(true))
 			})
 		})
-		control()
 	})
 }
 
@@ -143,24 +186,4 @@ func (a *App) updateStatus() string {
 		return "已是最新版本 " + res.Latest
 	}
 	return ""
-}
-
-// aboutUpdateNotes keeps the updater's release notes and the explanation of
-// an unconfigured update source, as plain text under the action group.
-func (a *App) aboutUpdateNotes() {
-	ui.Show(func() bool {
-		return a.svc.CheckUpdates == nil && !a.update.Get().Configured && a.update.Get().Notes != ""
-	}, func() {
-		ui.Column().Style(s.Gap(4)).Children(func() {
-			ui.Text("未配置更新源").Style(sectionStyle)
-			ui.Text(func() string { return a.update.Get().Notes }).Style(secondaryStyle, s.LineHeight(1.45))
-		})
-	})
-	ui.Show(func() bool { return a.update.Get().Available && a.update.Get().Notes != "" }, func() {
-		ui.Column().Style(s.Gap(4)).Children(func() {
-			ui.Text(func() string { return "新版本 " + a.update.Get().Latest }).Style(sectionStyle)
-			ui.Text(func() string { return a.update.Get().Notes }).Style(secondaryStyle, s.LineHeight(1.45))
-			ui.Text(fmt.Sprintf("当前 v%s", a.version())).Style(captionStyle)
-		})
-	})
 }

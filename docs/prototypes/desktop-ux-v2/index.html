@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-size="md" data-page="overview">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Weeco 桌面端 · 交互原型 v2</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231C1C1E'/%3E%3Cpath fill='%23fff' d='M26 19.2c0 .7-.6 1.3-1.3 1.3s-1.3-.6-1.3-1.3c0-1.9.4-3.7.8-5.1.3-1.4.2-2.8-.2-4.1a9 9 0 0 0-2.1-3.6V6h-.1A8.4 8.4 0 0 0 16 3.6 8.4 8.4 0 0 0 9.9 6h-.1v.4a8.7 8.7 0 0 0-2.1 3.6c-.5 1.3-.5 2.7-.2 4.1.3 1.4.8 3.2.8 5.1 0 .7-.6 1.3-1.3 1.3s-1.3-.6-1.3-1.3v-1.3H3.1v.8c0 .8.2 1.7.6 2.4 1.4 2.2 4.1 2.2 5.7 1.2.7-.5 1.5-.8 2.2-1.1-1.4 4.2-7 4.3-7.3 4.3v2.5c2.7 0 7.3-1.1 9.2-4.9.4-.8 1.2-1.4 2.1-1.4s1.7.6 2.1 1.4c.8 1.7 2.3 3 4.3 3.9 2.4 1 4.8 1 4.9 1v-2.5c-.3 0-5.8-.1-7.2-4.2.7.3 1.5.6 2.2 1.1 1.6 1 4.3 1 5.7-1.2.4-.7.6-1.5.6-2.4v-.8H26v1.3Z'/%3E%3Ccircle cx='12.5' cy='14.5' r='1.1' fill='%231C1C1E'/%3E%3Ccircle cx='19.5' cy='14.5' r='1.1' fill='%231C1C1E'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="brand-octo" viewBox="0 0 24 24">
+      <path fill="currentColor" d="M20 15c0 .55-.45 1-1 1s-1-.45-1-1c0-1.48.35-2.89.62-4.02c.07-.3.14-.59.2-.85c.23-1.06.18-2.17-.14-3.21a7.1 7.1 0 0 0-1.69-2.83V4h-.1c-1.28-1.25-3.01-2-4.9-2s-3.63.75-4.9 2h-.1v.09c-.76.77-1.35 1.73-1.69 2.83a6.36 6.36 0 0 0-.14 3.21c.06.26.13.54.2.85c.28 1.13.62 2.54.62 4.02c0 .55-.45 1-1 1s-1-.45-1-1v-1h-2v.66c0 .66.16 1.32.5 1.88c1.07 1.73 3.2 1.75 4.5.94c.58-.36 1.16-.64 1.75-.86C7.63 19.94 3.19 20 2.98 20v2c2.16 0 5.82-.9 7.32-3.92c.32-.65.95-1.08 1.68-1.08s1.36.44 1.68 1.09c.67 1.35 1.82 2.39 3.43 3.08c1.92.82 3.81.83 3.89.83v-2c-.21 0-4.66-.07-5.76-3.38c.59.23 1.18.5 1.76.87c1.3.81 3.43.79 4.5-.94c.35-.56.5-1.22.5-1.88v-.66h-2v1Zm-10-3c-.55 0-1-.45-1-1s.45-1 1-1s1 .45 1 1s-.45 1-1 1m4 0c-.55 0-1-.45-1-1s.45-1 1-1s1 .45 1 1s-.45 1-1 1"/>
+      <path d="M10.4 14.05 Q12 15.15 13.6 14.05" fill="none" stroke="currentColor" stroke-width="0.55" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="octo-mascot" viewBox="0 0 24 24">
+      <path fill="currentColor" d="M20 15c0 .55-.45 1-1 1s-1-.45-1-1c0-1.48.35-2.89.62-4.02c.07-.3.14-.59.2-.85c.23-1.06.18-2.17-.14-3.21a7.1 7.1 0 0 0-1.69-2.83V4h-.1c-1.28-1.25-3.01-2-4.9-2s-3.63.75-4.9 2h-.1v.09c-.76.77-1.35 1.73-1.69 2.83a6.36 6.36 0 0 0-.14 3.21c.06.26.13.54.2.85c.28 1.13.62 2.54.62 4.02c0 .55-.45 1-1 1s-1-.45-1-1v-1h-2v.66c0 .66.16 1.32.5 1.88c1.07 1.73 3.2 1.75 4.5.94c.58-.36 1.16-.64 1.75-.86C7.63 19.94 3.19 20 2.98 20v2c2.16 0 5.82-.9 7.32-3.92c.32-.65.95-1.08 1.68-1.08s1.36.44 1.68 1.09c.67 1.35 1.82 2.39 3.43 3.08c1.92.82 3.81.83 3.89.83v-2c-.21 0-4.66-.07-5.76-3.38c.59.23 1.18.5 1.76.87c1.3.81 3.43.79 4.5-.94c.35-.56.5-1.22.5-1.88v-.66h-2v1Zm-10-3c-.55 0-1-.45-1-1s.45-1 1-1s1 .45 1 1s-.45 1-1 1m4 0c-.55 0-1-.45-1-1s.45-1 1-1s1 .45 1 1s-.45 1-1 1"/>
+      <path class="octo-smile" d="M10.35 14.0 Q12 15.25 13.65 14.0" fill="none" stroke-width="0.95" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></symbol>
+    <symbol id="i-right" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+    <symbol id="i-overview" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></symbol>
+    <symbol id="i-members" viewBox="0 0 16 16"><circle cx="6" cy="5" r="2.5"/><path d="M1.8 13.8v-1.2A3.4 3.4 0 0 1 5.2 9.2h1.6a3.4 3.4 0 0 1 3.4 3.4v1.2"/><path d="M10.7 2.9a2.4 2.4 0 0 1 0 4.4M11.6 9.4a3.1 3.1 0 0 1 2.6 3.1v1.3"/></symbol>
+    <symbol id="i-agents" viewBox="0 0 16 16"><path d="M6.2 2.4v2.2M9.8 2.4v2.2"/><rect x="3.4" y="4.6" width="9.2" height="8.8" rx="2.6"/><circle cx="6.4" cy="8.4" r=".75" fill="currentColor" stroke="none"/><circle cx="9.6" cy="8.4" r=".75" fill="currentColor" stroke="none"/><path d="M6.4 10.9h3.2"/></symbol>
+    <symbol id="i-about" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v4M8 4.9h.01"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 16 16"><circle cx="6" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="10" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="6" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="10" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="6" cy="11" r="1" fill="currentColor" stroke="none"/><circle cx="10" cy="11" r="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.2v9.6M3.2 8h9.6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.4 4.4 7.2 7.2M11.6 4.4l-7.2 7.2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.2 8.3 3.1 3.1 6.5-6.8"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.4 14.2 13H1.8z"/><path d="M8 6.2v3.2M8 11.3h.01"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.2 7.4a5.3 5.3 0 1 0-.9 3.6"/><path d="M13.4 3.6v3.9h-3.9"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.4" y="5.4" width="8.2" height="8.2" rx="1.6"/><path d="M10.6 5.4V3.8A1.6 1.6 0 0 0 9 2.2H3.8A1.6 1.6 0 0 0 2.2 3.8V9a1.6 1.6 0 0 0 1.6 1.6h1.6"/></symbol>
+    <symbol id="i-reveal" viewBox="0 0 16 16"><path d="M2.2 5.2A1.2 1.2 0 0 1 3.4 4h2.3l1.5 1.7h5.4a1.2 1.2 0 0 1 1.2 1.2v5.2a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2z"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 16 16"><path d="M9.2 2.4h4.4v4.4M13.6 2.4 8 8"/><path d="M12 9.6v2.8a1.4 1.4 0 0 1-1.4 1.4H3.8a1.4 1.4 0 0 1-1.4-1.4V5.6a1.4 1.4 0 0 1 1.4-1.4H6.4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.2 3.2"/></symbol>
+    <symbol id="i-brush" viewBox="0 0 16 16"><path d="M10.7 2.3a1.7 1.7 0 0 1 2.4 2.4L7.7 10.1 5.3 7.7z"/><path d="M4.8 8.6c-1.4.4-2.2 1.4-2.4 2.7-.1.7-.5 1.3-1.1 1.7 1.7.5 3.3.2 4.2-.8.5-.6.7-1.4.4-2.1"/><path d="m9.2 8.6 1.6 1.6"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 16 16"><path d="M8 1.8a6.2 6.2 0 0 0 0 12.4c1 0 1.6-.6 1.6-1.4 0-.5-.2-.8-.2-1.2 0-.7.5-1.1 1.3-1.1h1.1c1.4 0 2.4-1 2.4-2.5A6.2 6.2 0 0 0 8 1.8Z"/><circle cx="5.2" cy="6" r=".8" fill="currentColor" stroke="none"/><circle cx="8" cy="4.4" r=".8" fill="currentColor" stroke="none"/><circle cx="10.8" cy="6" r=".8" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 12.8V3.4M4 7.2 8 3.2l4 4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 3.2v9.4M4 8.8l4 4 4-4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.8 4.4h10.4M6.2 4.4V2.8h3.6v1.6M4.2 4.4l.6 8.2a1.2 1.2 0 0 0 1.2 1.1h4a1.2 1.2 0 0 0 1.2-1.1l.6-8.2M6.6 7v4M9.4 7v4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.4v3.9M8 5.1h.01"/></symbol>
+  </defs>
+</svg>
+
+<div class="stage">
+  <header class="debugbar" aria-label="原型调试栏">
+    <div class="db-top">
+      <div class="db-brand">
+        <svg class="db-octo" aria-hidden="true"><use href="#brand-octo"/></svg>
+        <span>weeco</span>
+        <span class="db-slash">/</span>
+        <span class="db-name">桌面端 v2 交互原型</span>
+        <span class="db-tag">静态 · 不接真实配置</span>
+      </div>
+      <div class="db-mode" id="db-mode" aria-live="polite">浅色 · 960×700 · 概览 · 一切正常</div>
+      <button type="button" class="db-reset" id="db-reset">重置</button>
+    </div>
+    <div class="db-controls">
+      <div class="db-group" role="group" aria-label="外观">
+        <span class="db-label">外观</span>
+        <div class="db-seg" data-seg="theme">
+          <button type="button" data-value="light" class="is-on">浅色</button>
+          <button type="button" data-value="dark">深色</button>
+        </div>
+      </div>
+      <div class="db-group" role="group" aria-label="窗口尺寸">
+        <span class="db-label">窗口</span>
+        <div class="db-seg" data-seg="size">
+          <button type="button" data-value="sm">760×580</button>
+          <button type="button" data-value="md" class="is-on">960×700</button>
+          <button type="button" data-value="lg">1200×760</button>
+        </div>
+      </div>
+      <div class="db-group" role="group" aria-label="概览模拟状态">
+        <span class="db-label">概览</span>
+        <div class="db-seg" data-seg="overview">
+          <button type="button" data-value="ok" class="is-on">一切正常</button>
+          <button type="button" data-value="blocked">Herdr 阻塞故障</button>
+        </div>
+      </div>
+      <div class="db-group" role="group" aria-label="成员模拟状态">
+        <span class="db-label">成员</span>
+        <div class="db-seg" data-seg="members">
+          <button type="button" data-value="default" class="is-on">默认配置</button>
+          <button type="button" data-value="conflict">含校验冲突</button>
+        </div>
+      </div>
+      <div class="db-group" role="group" aria-label="集成规模">
+        <span class="db-label">规模</span>
+        <div class="db-seg" data-seg="agents">
+          <button type="button" data-value="4" class="is-on">4 个</button>
+          <button type="button" data-value="12">12 个</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="window" id="window" role="application" aria-label="Weeco 桌面端原型窗口">
+    <div class="titlebar-drag" aria-hidden="true"></div>
+    <aside class="sidebar" aria-label="页面导航">
+      <div class="traffic" aria-hidden="true">
+        <span class="tl tl-red"></span><span class="tl tl-yellow"></span><span class="tl tl-green"></span>
+      </div>
+      <nav class="nav" id="nav">
+        <button type="button" class="nav-item" data-page="overview" aria-current="page">
+          <svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg><span>概览</span>
+        </button>
+        <button type="button" class="nav-item" data-page="members">
+          <svg class="icon" aria-hidden="true"><use href="#i-members"/></svg><span>成员</span>
+        </button>
+        <button type="button" class="nav-item" data-page="agents">
+          <svg class="icon" aria-hidden="true"><use href="#i-agents"/></svg><span>集成</span>
+        </button>
+        <button type="button" class="nav-item" data-page="about">
+          <svg class="icon" aria-hidden="true"><use href="#i-about"/></svg><span>关于</span>
+        </button>
+      </nav>
+    </aside>
+    <main class="main" id="main">
+      <header class="topbar">
+        <h1 id="page-title">概览</h1>
+        <div class="toolbar-meta" id="toolbar-meta"></div>
+      </header>
+      <div class="scroller" id="scroller">
+        <div class="content" id="content"></div>
+      </div>
+    </main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <p class="stage-note">双击 <code>index.html</code> 即可离线打开 · 全部数据仅存在于本页内存 · 改动演示即时生效与 ⌘Z 撤销</p>
+</div>
+
+<div id="popover-root"></div>
+</body>
+</html>

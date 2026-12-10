@@ -128,6 +128,23 @@ func effortIndex(choices []string, current string) int {
 	return 0
 }
 
+// currentEffortReactive is currentEffort for a binding: it follows the
+// choices and the chosen index.
+func currentEffortReactive(c *candidateState) string {
+	if c == nil {
+		return "none"
+	}
+	choices := c.efforts.Get()
+	if len(choices) == 0 {
+		return "none"
+	}
+	index := c.effort.Get()
+	if index < 0 || index >= len(choices) {
+		return choices[0]
+	}
+	return choices[index]
+}
+
 func currentEffort(c *candidateState) string {
 	if c == nil {
 		return "none"

@@ -3,6 +3,7 @@ package appui
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -69,9 +70,10 @@ type App struct {
 
 	page       *ui.Signal[string]
 	report     *ui.Signal[app.Report]
-	detectKey  *ui.Signal[int]
-	detection  *ui.Async[app.Report]
-	rechecking bool
+	detectErr  *ui.Signal[string]
+	detecting  bool
+	detectStop context.CancelFunc
+	started    bool
 	busy       *ui.Signal[bool]
 	levels     []*levelState
 	artist     *candidateState
@@ -82,6 +84,35 @@ type App struct {
 	cfgPath    *ui.Signal[string]
 	saved      *ui.Signal[app.Config]
 	cfgErr     *ui.Signal[string]
+	saveErr    *ui.Signal[string]
+	// histBase is the configuration as of the last undo step, and the two
+	// stacks hold snapshots for ⌘Z / ⇧⌘Z. Edits apply and persist at once,
+	// so the history exists only to take one back.
+	histBase  app.Config
+	undoStack []app.Config
+	redoStack []app.Config
+
+	// copied names the control whose clipboard write just succeeded, so one
+	// button can say 已复制 in place for a moment instead of a window toast.
+	copied *ui.Signal[string]
+	// expanded is the overview check whose inline details are open.
+	expanded *ui.Signal[string]
+	// diagnosticsOpen says the readiness strip's diagnostics card is shown;
+	// quickStartOpen says the three-act canvas is unfolded.
+	diagnosticsOpen *ui.Signal[bool]
+	quickStartOpen  *ui.Signal[bool]
+	// agentFilter, agentSearch and missingOpen are the integrations page's
+	// own view state: a filter, a live search, and whether the uninstalled
+	// group is open. None of it reaches the configuration.
+	agentFilter *ui.Signal[string]
+	agentSearch *ui.Signal[string]
+	missingOpen *ui.Signal[bool]
+	// focusSearch focuses the integrations page's search field; the page
+	// rewrites it on every build and ⌘F calls it only on that page.
+	focusSearch func()
+	// scrolls keeps where each page was scrolled, for the toolbar's
+	// separator and for coming back to a page where it was left.
+	scrolls map[string]*ui.ScrollState
 
 	models       *ui.Signal[app.ModelCatalog]
 	modelsKey    *ui.Signal[int]
@@ -89,15 +120,6 @@ type App struct {
 	modelsBusy   *ui.Signal[bool]
 	modelsLoaded *ui.Signal[bool]
 	modelsAsync  *ui.Async[app.ModelCatalog]
-
-	confirmDiscard *ui.Signal[bool]
-
-	// Close protection: closeRequest is the close confirmation; closeProceed
-	// is the close it runs once confirmed; closeAllowed lets that close
-	// through while it runs, so re-entry does not ask again.
-	closeRequest *ui.Signal[bool]
-	closeProceed func()
-	closeAllowed bool
 
 	agents []*agentState
 
@@ -108,6 +130,18 @@ type App struct {
 	agentOp  *ui.Signal[agentOp]
 	agentOps *ui.Async[agentOpResult]
 	agentRev int
+
+	onStateChange func(WindowState)
+}
+
+// WindowState is the subset of window state the desktop shell reflects in
+// native chrome: window title, document-edited indicator, and menu items.
+type WindowState struct {
+	Page             string
+	Title            string
+	HasPendingErrors bool
+	CanUndo          bool
+	CanRedo          bool
 }
 
 // New builds the app's state from the stored configuration. Detection starts
@@ -115,28 +149,38 @@ type App struct {
 // blocks the main thread.
 func New(svc app.Services) *App {
 	a := &App{
-		svc:            svc,
-		page:           ui.NewSignal(PageOverview),
-		report:         ui.NewSignalFunc(app.Report{}, nil),
-		detectKey:      ui.NewSignal(0),
-		busy:           ui.NewSignal(false),
-		levelTab:       ui.NewSignal(levelTabIndex(app.DefaultLevel)),
-		dragSource:     ui.NewSignal(0),
-		dropMark:       ui.NewSignal(dropMark{}),
-		cfgPath:        ui.NewSignal(""),
-		saved:          ui.NewSignalFunc(app.Config{}, app.Config.Equal),
-		cfgErr:         ui.NewSignal(""),
-		models:         ui.NewSignalFunc(app.ModelCatalog{}, modelCatalogEqual),
-		modelsKey:      ui.NewSignal(0),
-		modelsRev:      ui.NewSignal(0),
-		modelsBusy:     ui.NewSignal(true),
-		modelsLoaded:   ui.NewSignal(false),
-		confirmDiscard: ui.NewSignal(false),
-		closeRequest:   ui.NewSignal(false),
-		update:         ui.NewSignalFunc(app.UpdateResult{}, nil),
-		updateErr:      ui.NewSignal(""),
-		updateBusy:     ui.NewSignal(false),
-		agentOp:        ui.NewSignal(agentOp{}),
+		svc:             svc,
+		page:            ui.NewSignal(PageOverview),
+		report:          ui.NewSignalFunc(app.Report{}, nil),
+		detectErr:       ui.NewSignal(""),
+		busy:            ui.NewSignal(true),
+		levelTab:        ui.NewSignal(levelTabIndex(app.DefaultLevel)),
+		dragSource:      ui.NewSignal(0),
+		dropMark:        ui.NewSignal(dropMark{}),
+		cfgPath:         ui.NewSignal(""),
+		saved:           ui.NewSignalFunc(app.Config{}, app.Config.Equal),
+		cfgErr:          ui.NewSignal(""),
+		saveErr:         ui.NewSignal(""),
+		copied:          ui.NewSignal(""),
+		expanded:        ui.NewSignal(""),
+		diagnosticsOpen: ui.NewSignal(true),
+		quickStartOpen:  ui.NewSignal(true),
+		agentFilter:     ui.NewSignal(agentFilterAll),
+		agentSearch:     ui.NewSignal(""),
+		missingOpen:     ui.NewSignal(true),
+		scrolls:         map[string]*ui.ScrollState{},
+		models:          ui.NewSignalFunc(app.ModelCatalog{}, modelCatalogEqual),
+		modelsKey:       ui.NewSignal(0),
+		modelsRev:       ui.NewSignal(0),
+		modelsBusy:      ui.NewSignal(true),
+		modelsLoaded:    ui.NewSignal(false),
+		update:          ui.NewSignalFunc(app.UpdateResult{}, nil),
+		updateErr:       ui.NewSignal(""),
+		updateBusy:      ui.NewSignal(false),
+		agentOp:         ui.NewSignal(agentOp{}),
+	}
+	for _, page := range []string{PageOverview, PageMembers, PageAgents, PageAbout} {
+		a.scrolls[page] = ui.NewScrollState()
 	}
 
 	// Agent rows exist before the first report so linking has signals to
@@ -149,9 +193,14 @@ func New(svc app.Services) *App {
 		cfg = svc.Config.Defaults()
 	}
 	a.cfgPath.Set(path)
+	if svc.Models == nil {
+		a.modelsLoaded.Set(true)
+		a.modelsBusy.Set(false)
+	}
 	cfg = fillLevels(cfg.Normalize())
 	a.setSaved(cfg)
 	a.setDraft(cfg)
+	a.histBase = a.draftPeek()
 	return a
 }
 
@@ -181,18 +230,26 @@ func (a *App) setReport(rep app.Report) {
 }
 
 func (a *App) syncAgents(rep app.Report) {
+	known := make(map[string]bool, len(a.agents))
+	for _, st := range a.agents {
+		known[st.id] = true
+	}
 	if len(a.agents) == 0 {
 		for _, id := range app.AgentIDs {
 			ar, _ := rep.Agent(id)
-			a.agents = append(a.agents, &agentState{
-				id:      id,
-				report:  ui.NewSignalFunc(ar, nil),
-				enabled: ui.NewSignal(agentReady(ar)),
-				busy:    ui.NewSignal(false),
-				err:     ui.NewSignal(""),
-			})
+			a.agents = append(a.agents, newAgentState(id, ar))
+			known[id] = true
 		}
-		return
+	}
+	// A report may name Agents this build did not know when the window
+	// opened. The list follows the detection, so a newer CLI's Agent appears
+	// as soon as the probe finds it instead of being dropped.
+	for _, ar := range rep.Agents {
+		if ar.ID == "" || known[ar.ID] {
+			continue
+		}
+		a.agents = append(a.agents, newAgentState(ar.ID, ar))
+		known[ar.ID] = true
 	}
 	for _, st := range a.agents {
 		ar, _ := rep.Agent(st.id)
@@ -202,6 +259,16 @@ func (a *App) syncAgents(rep app.Report) {
 		if !st.busy.Peek() {
 			st.enabled.Set(agentReady(ar))
 		}
+	}
+}
+
+func newAgentState(id string, ar app.AgentReport) *agentState {
+	return &agentState{
+		id:      id,
+		report:  ui.NewSignalFunc(ar, nil),
+		enabled: ui.NewSignal(agentReady(ar)),
+		busy:    ui.NewSignal(false),
+		err:     ui.NewSignal(""),
 	}
 }
 
@@ -266,7 +333,8 @@ func candidatesEqual(x, y []*candidateState) bool {
 	return true
 }
 
-// draft reads every editable field as the configuration it would save.
+// draft reads every editable field as the configuration it would save. It
+// subscribes, so view bindings that show the draft follow an edit.
 func (a *App) draft() app.Config {
 	out := app.Config{Levels: make(map[string][]app.Candidate, len(app.LevelNames))}
 	for _, level := range a.levels {
@@ -280,6 +348,39 @@ func (a *App) draft() app.Config {
 		out.Artist = candidateValue(a.artist)
 	}
 	return out.Normalize()
+}
+
+// draftPeek is draft for a place that is not a binding: an edit handler, a
+// state snapshot, or a test. Reading outside a binding without subscribing
+// is what keeps those reads from waking the view they do not feed.
+func (a *App) draftPeek() app.Config {
+	out := app.Config{Levels: make(map[string][]app.Candidate, len(app.LevelNames))}
+	for _, level := range a.levels {
+		var candidates []app.Candidate
+		for _, row := range level.rows.Peek() {
+			candidates = append(candidates, candidateValuePeek(row))
+		}
+		out.Levels[level.name] = candidates
+	}
+	if a.artist != nil {
+		out.Artist = candidateValuePeek(a.artist)
+	}
+	return out.Normalize()
+}
+
+func candidateValuePeek(row *candidateState) app.Candidate {
+	effort := "none"
+	if choices := row.efforts.Peek(); len(choices) > 0 {
+		index := row.effort.Peek()
+		if index >= 0 && index < len(choices) {
+			effort = choices[index]
+		}
+	}
+	return app.Candidate{
+		Agent:  app.AgentID(row.agent.Peek()),
+		Model:  strings.TrimSpace(row.model.Peek()),
+		Effort: effort,
+	}
 }
 
 func candidateValue(row *candidateState) app.Candidate {
@@ -298,12 +399,20 @@ func candidateValue(row *candidateState) app.Candidate {
 }
 
 func (a *App) isDirty() bool {
-	return !a.draft().Equal(a.saved.Get().Normalize())
+	return !a.draftPeek().Equal(a.saved.Peek().Normalize())
 }
 
 func (a *App) problems() []app.Problem {
 	cfg := a.draft()
 	catalog := a.models.Get()
+	problems := a.svc.Config.Validate(cfg)
+	return append(problems, app.ValidateEfforts(cfg, catalog)...)
+}
+
+// problemsPeek is problems for event handlers, state snapshots and tests.
+func (a *App) problemsPeek() []app.Problem {
+	cfg := a.draftPeek()
+	catalog := a.models.Peek()
 	problems := a.svc.Config.Validate(cfg)
 	return append(problems, app.ValidateEfforts(cfg, catalog)...)
 }
@@ -320,16 +429,213 @@ func levelTabIndex(name string) int {
 
 // pageTitle is the toolbar's title.
 func (a *App) pageTitle() string {
-	switch a.page.Get() {
+	return pageTitleFor(a.page.Get())
+}
+
+func pageTitleFor(page string) string {
+	switch page {
 	case PageMembers:
-		return "成员配置"
+		return "成员"
 	case PageAgents:
-		return "Agent 集成"
+		return "集成"
 	case PageAbout:
 		return "关于"
 	}
 	return "概览"
 }
+
+// Page returns the current page ID without subscribing a signal tracker.
+func (a *App) Page() string { return a.page.Peek() }
+
+// PageTitle returns the current page display title without subscribing.
+func (a *App) PageTitle() string { return pageTitleFor(a.page.Peek()) }
+
+// Recheck triggers a fresh environment and model catalog detection.
+func (a *App) Recheck() { a.recheck() }
+
+// Undo reverses the last member configuration edit when available on the
+// Members page. Pressing ⌘Z on Overview, Agents or About never mutates or
+// writes ~/.weeco/config.json behind the user's back.
+func (a *App) Undo() {
+	if a.page.Peek() != PageMembers || len(a.undoStack) == 0 {
+		return
+	}
+	cur := a.draftPeek()
+	target := a.undoStack[len(a.undoStack)-1]
+	a.undoStack = a.undoStack[:len(a.undoStack)-1]
+	a.pushRedo(cur)
+	a.restoreDraft(target)
+}
+
+// Redo reapplies the last undone member configuration edit when available on
+// the Members page.
+func (a *App) Redo() {
+	if a.page.Peek() != PageMembers || len(a.redoStack) == 0 {
+		return
+	}
+	cur := a.draftPeek()
+	target := a.redoStack[len(a.redoStack)-1]
+	a.redoStack = a.redoStack[:len(a.redoStack)-1]
+	a.pushUndo(cur)
+	a.restoreDraft(target)
+}
+
+// CanUndo reports whether a member configuration edit can be undone on the
+// current page.
+func (a *App) CanUndo() bool { return a.page.Peek() == PageMembers && len(a.undoStack) > 0 }
+
+// CanRedo reports whether a member configuration edit can be redone on the
+// current page.
+func (a *App) CanRedo() bool { return a.page.Peek() == PageMembers && len(a.redoStack) > 0 }
+
+const maxHistory = 50
+
+func (a *App) pushUndo(cfg app.Config) {
+	a.undoStack = append(a.undoStack, cfg)
+	if len(a.undoStack) > maxHistory {
+		a.undoStack = a.undoStack[len(a.undoStack)-maxHistory:]
+	}
+}
+
+func (a *App) pushRedo(cfg app.Config) {
+	a.redoStack = append(a.redoStack, cfg)
+	if len(a.redoStack) > maxHistory {
+		a.redoStack = a.redoStack[len(a.redoStack)-maxHistory:]
+	}
+}
+
+// restoreDraft puts a history snapshot back into the mounted editor and
+// applies it the same way a user edit is applied: validate, then write the
+// file when the configuration is valid and differs from it.
+func (a *App) restoreDraft(cfg app.Config) {
+	a.setDraft(cfg)
+	a.histBase = a.draftPeek()
+	a.persist()
+	a.emitState()
+}
+
+// settleEdit closes one user edit: it records the previous configuration in
+// the undo history, applies the new one to disk when it is valid, and tells
+// the desktop shell what changed. Every member control calls it once, after
+// it wrote its signals, so a whole interaction is one undo step.
+func (a *App) settleEdit() {
+	after := a.draftPeek()
+	if after.Equal(a.histBase) {
+		a.emitState()
+		return
+	}
+	a.pushUndo(a.histBase)
+	a.histBase = after
+	a.redoStack = nil
+	a.persist()
+	a.emitState()
+}
+
+// persist writes the current configuration when it is valid and differs
+// from the file. An invalid configuration stays in the editor, red inline,
+// and never reaches the disk; a write failure stays on the page with a
+// retry until a later write succeeds.
+func (a *App) persist() {
+	if a.cfgErr.Peek() != "" {
+		return
+	}
+	if len(a.problemsPeek()) > 0 {
+		a.saveErr.Set("")
+		return
+	}
+	cfg := a.draftPeek()
+	if cfg.Equal(a.saved.Peek().Normalize()) {
+		a.saveErr.Set("")
+		return
+	}
+	if err := a.svc.Config.Save(cfg); err != nil {
+		a.saveErr.Set("保存失败：" + err.Error())
+		return
+	}
+	a.saved.Set(cfg.Normalize())
+	a.saveErr.Set("")
+}
+
+// retrySave is the retry action of the page's persistent save error.
+func (a *App) retrySave() {
+	a.persist()
+	a.emitState()
+}
+
+// emitState tells the desktop shell when the window chrome must follow the
+// app: the page title, the pending validation errors, or undo availability.
+func (a *App) emitState() {
+	if a.onStateChange != nil {
+		a.onStateChange(a.State())
+	}
+}
+
+// copyToClipboard writes text and lights the named control with 已复制 for
+// a moment. There is no window-level toast for a copy.
+func (a *App) copyToClipboard(key, text string) {
+	ui.Current().WriteClipboard(text)
+	a.copied.Set(key)
+	ui.Current().After(1500*time.Millisecond, func() {
+		if a.copied.Peek() == key {
+			a.copied.Set("")
+		}
+	})
+}
+
+// revealPath shows a local file or directory in the platform's file
+// manager, when the desktop shell provides that binding.
+func (a *App) revealPath(path string) {
+	if path == "" || a.svc.RevealPath == nil {
+		return
+	}
+	_ = a.svc.RevealPath(path)
+}
+
+// scrollFor is one page's scroll position.
+func (a *App) scrollFor(page string) *ui.ScrollState {
+	if s := a.scrolls[page]; s != nil {
+		return s
+	}
+	s := ui.NewScrollState()
+	a.scrolls[page] = s
+	return s
+}
+
+// checkOpen reports whether the overview check with id is expanded. It is
+// read by bindings, so it subscribes to the expanded signal.
+func (a *App) checkOpen(id string) bool { return a.expanded.Get() == id }
+
+// toggleCheck expands a check and closes the one that was open.
+func (a *App) toggleCheck(id string) {
+	if a.expanded.Peek() == id {
+		a.expanded.Set("")
+		return
+	}
+	a.expanded.Set(id)
+}
+
+// State snapshots the window chrome state for the desktop shell.
+func (a *App) State() WindowState {
+	page := a.page.Peek()
+	return WindowState{
+		Page:             page,
+		Title:            pageTitleFor(page),
+		HasPendingErrors: len(a.problemsPeek()) > 0,
+		CanUndo:          a.CanUndo(),
+		CanRedo:          a.CanRedo(),
+	}
+}
+
+// SetOnStateChange registers a callback fired when page, title, pending
+// validation error state, or undo/redo availability changes.
+func (a *App) SetOnStateChange(fn func(WindowState)) { a.onStateChange = fn }
+
+// Report returns the last applied detection report without subscribing.
+func (a *App) Report() app.Report { return a.report.Peek() }
+
+// SetReport applies a detection report, as the screenshot tool does to show
+// a specific failure state without changing the demo data.
+func (a *App) SetReport(rep app.Report) { a.setReport(rep) }
 
 // ReportTime is when the last applied detection ran, for tools that wait
 // for the first frame with data.
@@ -341,7 +647,10 @@ func (a *App) ModelsLoaded() bool { return a.modelsLoaded.Peek() }
 
 // SetPage shows a page. The screenshot tool and tests use it before the
 // first frame; the sidebar writes the same signal.
-func (a *App) SetPage(page string) { a.page.Set(page) }
+func (a *App) SetPage(page string) {
+	a.page.Set(page)
+	a.emitState()
+}
 
 // navigate switches pages, and is called from click handlers.
 func (a *App) navigate(page string) {
@@ -349,6 +658,7 @@ func (a *App) navigate(page string) {
 		return
 	}
 	a.page.Set(page)
+	a.emitState()
 }
 
 // reportValue is the latest applied report. It follows the report signal,
@@ -356,16 +666,51 @@ func (a *App) navigate(page string) {
 // Async themselves, so an error boundary handles a failed probe once.
 func (a *App) reportValue() app.Report { return a.report.Get() }
 
+// reportPeek is the latest report without subscribing, for work built inside
+// a branch or an edit handler.
+func (a *App) reportPeek() app.Report { return a.report.Peek() }
+
 // recheck asks for a new detection. The fetch runs off the main thread; the
-// Watch in View applies the result and says it is done.
+// result is posted back, so the window never stops drawing while it runs.
 func (a *App) recheck() {
 	if a.busy.Peek() {
 		return
 	}
-	a.busy.Set(true)
-	a.rechecking = true
-	a.detectKey.Update(func(n int) int { return n + 1 })
+	a.startDetection()
 	a.refreshModels()
+}
+
+// startDetection runs the environment probe in the background. Pages read
+// the last applied report and detections never hold the render: Members and
+// About show their local configuration and versions on the first frame.
+func (a *App) startDetection() {
+	if a.detecting {
+		return
+	}
+	a.detecting = true
+	a.busy.Set(true)
+	a.detectErr.Set("")
+	if a.detectStop != nil {
+		a.detectStop()
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	a.detectStop = stop
+	c := ui.Current()
+	go func() {
+		rep, err := a.svc.Detector.Detect(ctx)
+		c.Post(func() {
+			a.detecting = false
+			a.busy.Set(false)
+			if err != nil {
+				a.detectErr.Set(err.Error())
+				a.emitState()
+				return
+			}
+			a.detectErr.Set("")
+			a.setReport(rep)
+			a.emitState()
+		})
+	}()
 }
 
 // refreshModels asks every CLI for its current model list again. The old
@@ -379,74 +724,6 @@ func (a *App) refreshModels() {
 	a.modelsKey.Update(func(n int) int { return n + 1 })
 }
 
-func (a *App) save() {
-	if a.page.Peek() != PageMembers {
-		return
-	}
-	if !a.isDirty() {
-		ui.Current().Toast("没有需要保存的更改")
-		return
-	}
-	if a.cfgErr.Peek() != "" {
-		ui.Current().Toast("配置读取失败，未保存；请修复配置文件后重新打开 App")
-		return
-	}
-	problems := a.problems()
-	if len(problems) > 0 {
-		ui.Current().Toast(fmt.Sprintf("还有 %d 处问题需要修正", len(problems)))
-		return
-	}
-	cfg := a.draft()
-	if err := a.svc.Config.Save(cfg); err != nil {
-		ui.Current().Toast("保存失败：" + err.Error())
-		return
-	}
-	a.setSaved(cfg)
-	ui.Current().Toast("已保存到 " + a.cfgPath.Peek())
-}
-
-func (a *App) discard() {
-	a.setDraft(a.saved.Peek())
-	ui.Current().Toast("已放弃未保存的更改")
-}
-
-// ConfirmClose reports whether a window close or quit may go on now. A clean
-// draft may. A dirty one opens the close confirmation and keeps proceed for
-// its "放弃更改并关闭" button; the close that runs it is let through by
-// closeAllowed, so the window's own OnClose cannot ask a second time.
-//
-// The window's close button and ⌘Q can arrive together, and the discard
-// confirmation may already be up: a second request while any dialog is open
-// is refused rather than stacked.
-func (a *App) ConfirmClose(proceed func()) bool {
-	if a.closeAllowed || !a.isDirty() {
-		return true
-	}
-	if a.closeRequest.Peek() || a.confirmDiscard.Peek() {
-		return false
-	}
-	a.closeProceed = proceed
-	a.closeRequest.Set(true)
-	return false
-}
-
-// confirmClose runs the close the user just confirmed. The draft is dropped,
-// as the confirmation says, so the close it starts finds nothing left to ask
-// about; closeAllowed covers a close that runs on this thread.
-func (a *App) confirmClose() {
-	a.closeAllowed = true
-	proceed := a.closeProceed
-	a.closeProceed = nil
-	a.setDraft(a.saved.Peek())
-	if proceed != nil {
-		proceed()
-	}
-	a.closeAllowed = false
-}
-
-// cancelClose keeps editing: the pending close is dropped, not run later.
-func (a *App) cancelClose() { a.closeProceed = nil }
-
 func (a *App) addCandidate(level *levelState) {
 	// Start with an Agent this machine can actually run. Before detection
 	// lands the full list is available, so the first entry stays Claude.
@@ -457,12 +734,12 @@ func (a *App) addCandidate(level *levelState) {
 	c := app.Candidate{Agent: agent, Model: "", Effort: app.DefaultEfforts[level.name]}
 	rows := append(append([]*candidateState(nil), level.rows.Peek()...), a.newCandidate(level.name, c))
 	level.rows.Set(rows)
+	a.settleEdit()
 }
 
 func (a *App) removeCandidate(level *levelState, id int) {
 	rows := level.rows.Peek()
 	if len(rows) <= 1 {
-		ui.Current().Toast("每个等级至少保留一个候选")
 		return
 	}
 	out := make([]*candidateState, 0, len(rows)-1)
@@ -472,6 +749,7 @@ func (a *App) removeCandidate(level *levelState, id int) {
 		}
 	}
 	level.rows.Set(out)
+	a.settleEdit()
 }
 
 func (a *App) moveCandidate(level *levelState, id, by int) {
@@ -486,6 +764,7 @@ func (a *App) moveCandidate(level *levelState, id, by int) {
 		}
 		rows[i], rows[j] = rows[j], rows[i]
 		level.rows.Set(rows)
+		a.settleEdit()
 		return
 	}
 }
@@ -546,6 +825,7 @@ func (a *App) moveRelative(level *levelState, sourceID, targetID int, after bool
 	out = append(out, source)
 	out = append(out, rest[at:]...)
 	level.rows.Set(out)
+	a.settleEdit()
 }
 
 func (a *App) setSkill(st *agentState, status app.SkillStatus) {
@@ -619,11 +899,19 @@ func withoutFindingPrefix(findings []app.Finding, prefix string) []app.Finding {
 // and replaced by a spinner; the operation runs in agentOps and its result
 // is applied on the UI thread, so the switch changes only when it succeeds.
 func (a *App) toggleAgent(st *agentState) {
+	a.requestAgent(st, st.enabled.Peek())
+}
+
+// requestAgent applies one enable or disable request, from the switch or a
+// context menu. The switch keeps showing its previous state (with a spinner
+// in the thumb) until the work succeeds, and is corrected on failure.
+func (a *App) requestAgent(st *agentState, want bool) {
 	if st.busy.Peek() {
 		return
 	}
-	want := st.enabled.Peek()
-	st.enabled.Set(!want)
+	if st.enabled.Peek() != !want {
+		st.enabled.Set(!want)
+	}
 	st.err.Set("")
 	st.busy.Set(true)
 	a.agentRev++
@@ -723,16 +1011,10 @@ func (a *App) checkUpdate() {
 	a.updateBusy.Set(false)
 	if err != nil {
 		a.updateErr.Set("检查失败：" + err.Error())
-		ui.Current().Toast("检查更新失败")
 		return
 	}
 	a.updateErr.Set("")
 	a.update.Set(res)
-	if res.Available {
-		ui.Current().Toast("发现新版本 " + res.Latest)
-	} else {
-		ui.Current().Toast("已是最新版本")
-	}
 }
 
 // diagnostics is what "复制诊断信息" puts on the clipboard. It is text,
@@ -754,8 +1036,20 @@ func (a *App) diagnostics() string {
 }
 
 func (a *App) copyDiagnostics() {
-	ui.Current().WriteClipboard(a.diagnostics())
-	ui.Current().Toast("诊断信息已复制")
+	a.copyToClipboard("diagnostics", a.diagnostics())
+}
+
+// revealLabel is the platform's wording for showing an item in its file
+// manager.
+func revealLabel() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "在 Finder 中显示"
+	case "windows":
+		return "在文件资源管理器中显示"
+	default:
+		return "在文件管理器中显示"
+	}
 }
 
 func orDash(v string) string {
@@ -772,21 +1066,50 @@ func formatTime(t time.Time) string {
 	return t.Local().Format("2006-01-02 15:04:05")
 }
 
-// View makes the window: sidebar, toolbar, the page shown, and overlays.
+// View makes the window: sidebar, toolbar, the page shown, and the async
+// work that fills it. Detection never blocks the render: Members and About
+// paint their local configuration on the first frame.
 func (a *App) View() {
 	c := ui.Current()
 	c.SetThemes(newTheme(false), newTheme(true))
+	// A window with a native material (macOS sidebar vibrancy, Windows Mica)
+	// must let it show: the root goes transparent and the sidebar keeps only
+	// a thin tint. Without a material the same surfaces stay solid.
+	vibrant := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Background(contentBG)
+	}))
 
-	ui.Shortcut(ui.Cmd, ui.KeyS, a.save)
+	ui.Shortcut(ui.Cmd, ui.Key1, func() { a.navigate(PageOverview) })
+	ui.Shortcut(ui.Cmd, ui.Key2, func() { a.navigate(PageMembers) })
+	ui.Shortcut(ui.Cmd, ui.Key3, func() { a.navigate(PageAgents) })
+	ui.Shortcut(ui.Cmd, ui.Key4, func() { a.navigate(PageAbout) })
 	ui.Shortcut(ui.Cmd, ui.KeyR, a.recheck)
+	ui.Shortcut(ui.Cmd, ui.KeyZ, a.Undo)
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyZ, a.Redo)
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+		if a.page.Peek() == PageAgents && a.focusSearch != nil {
+			a.focusSearch()
+		}
+	})
 
-	a.detection = ui.NewAsync(func() int { return a.detectKey.Get() },
-		func(ctx context.Context, _ int) (app.Report, error) {
-			return a.svc.Detector.Detect(ctx)
-		})
+	if !a.started {
+		a.started = true
+		// Detection runs as a posted handler, so the first frame is laid
+		// out before the probe's goroutine starts.
+		c.Post(a.startDetection)
+	}
+	ui.OnCleanup(func() {
+		if a.detectStop != nil {
+			a.detectStop()
+		}
+	})
 
-	// Model catalogs are a second, independent async question: a slow CLI
-	// must not hold the pages behind the environment check.
+	// Model catalogs are an independent async question: a slow CLI must not
+	// hold any page, and its failure is shown per Agent.
 	a.modelsAsync = ui.NewAsync(func() int { return a.modelsKey.Get() },
 		func(ctx context.Context, _ int) (app.ModelCatalog, error) {
 			if a.svc.Models == nil {
@@ -805,6 +1128,7 @@ func (a *App) View() {
 			a.modelsBusy.Set(false)
 			a.modelsLoaded.Set(true)
 			a.reconcileEfforts()
+			a.emitState()
 		}, nil)
 
 	// Agent enable/disable is its own async question: a slow Herdr
@@ -830,131 +1154,45 @@ func (a *App) View() {
 				a.setIntegration(st, res.Integration)
 			}
 			st.busy.Set(false)
-			verb := "启用"
-			if !res.Want {
-				verb = "停用"
-			}
 			if res.Err != "" {
 				st.err.Set(res.Err)
-				ui.Current().Toast("无法" + verb + " " + app.AgentLabel(st.id) + "：" + res.Err)
+				st.enabled.Set(!res.Want)
+				a.emitState()
 				return
 			}
 			st.err.Set("")
 			st.enabled.Set(res.Want)
-			ui.Current().Toast("已" + verb + " " + app.AgentLabel(st.id))
+			a.emitState()
 		}, nil)
 
 	bar := c.TitleBar()
 	ui.Column().Style(appColumnStyle).Label("Weeco").Children(func() {
+		// Windows and most Linux desktops put the caption buttons at the
+		// top right. The title band then runs above both columns, so the
+		// sidebar and the content start on the same line.
+		a.titleBand(bar, vibrant)
 		ui.Row().Style(appStyle).Children(func() {
-			a.sidebar(bar)
+			a.sidebar(bar, vibrant)
 			ui.Column().Style(mainStyle).Children(func() {
-				// Only the content needs to clear the native caption
-				// buttons; the sidebar runs to the top of the window.
-				a.titleBand(bar)
 				a.toolbar()
 				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
-					ui.Errored(func(err error, reset func()) {
-						a.errorPane(err, reset)
-					}, func() {
-						ui.WatchFunc(func() app.Report { return a.detection.Get() },
-							func(rep app.Report, _ app.Report) {
-								a.setReport(rep)
-								a.busy.Set(false)
-								if a.rechecking {
-									a.rechecking = false
-									ui.Current().Toast("检测完成")
-								}
-							}, nil)
-						ui.Loading(func() {
-							a.loadingFallback()
-						}, func() {
-							// The only reader of the Async inside content: it makes
-							// Loading wait and hands a failure to Errored, while
-							// pages read the applied report signal.
-							ui.Text(func() string {
-								a.detection.Get()
-								return ""
-							}).Hidden(true)
-							ui.DynamicOn(a.page.Get, func(page string) {
-								ui.Column().Style(pageWrap).Children(func() {
-									switch page {
-									case PageMembers:
-										a.membersPage()
-									case PageAgents:
-										a.agentsPage()
-									case PageAbout:
-										a.aboutPage()
-									default:
-										a.overviewPage()
-									}
-								})
-							})
+					ui.DynamicOn(a.page.Get, func(page string) {
+						ui.Column().Style(pageWrap).Children(func() {
+							switch page {
+							case PageMembers:
+								a.membersPage()
+							case PageAgents:
+								a.agentsPage()
+							case PageAbout:
+								a.aboutPage()
+							default:
+								a.overviewPage()
+							}
 						})
 					})
 				})
-				ui.Show(func() bool { return a.page.Get() == PageMembers && a.isDirty() }, func() {
-					a.saveBar()
-				})
 			})
 		})
-	})
-
-	ui.AlertDialog(a.confirmDiscard, "放弃未保存的更改？",
-		"草稿会丢失，~/.weeco/config.json 保持原样。",
-		ui.AlertButton{Label: "继续编辑"},
-		ui.AlertButton{Label: "放弃更改", Destructive: true, OnClick: a.discard},
-	)
-
-	ui.AlertDialog(a.closeRequest, "放弃未保存的更改？",
-		"关闭后草稿会丢失，~/.weeco/config.json 保持原样。",
-		ui.AlertButton{Label: "继续编辑", OnClick: a.cancelClose},
-		ui.AlertButton{Label: "放弃更改并关闭", Destructive: true, OnClick: a.confirmClose},
-	)
-}
-
-// loadingPane is the first frame for pages without a useful skeleton: the
-// window is up, the probe is not.
-func (a *App) loadingPane() {
-	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
-		s.Gap(12), s.Padding(24),
-	).Children(func() {
-		ui.Spinner().Label("正在检测环境").Style(s.Width(26), s.Height(26))
-		ui.Text("正在检测环境…").Style(s.FontSize(14), s.FontWeight(s.Medium))
-		ui.Text("读取 Herdr、Agent、技能链接与全局配置").Style(captionStyle)
-	})
-}
-
-// loadingFallback gives the overview its own list with a loading line on
-// each check row; other pages keep the centered progress pane.
-func (a *App) loadingFallback() {
-	ui.DynamicOn(a.page.Get, func(page string) {
-		switch page {
-		case PageOverview:
-			a.overviewLoading()
-		case PageAgents:
-			a.agentsLoading()
-		default:
-			a.loadingPane()
-		}
-	})
-}
-
-// errorPane shows a failed probe and one way back: retry the same question.
-func (a *App) errorPane(err error, reset func()) {
-	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
-		s.Gap(12), s.Padding(24),
-	).Children(func() {
-		ui.Icon(iconWarning).Style(s.Width(30), s.Height(30), s.TextColor(dangerFg))
-		ui.Text("检测失败").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.TextAlign(s.Center))
-		ui.Text(err.Error()).Style(secondaryStyle, s.TextAlign(s.Center), s.MaxWidth(520), s.LineHeight(1.45))
-		ui.PrimaryButton("重试").Style(buttonStyle).OnClick(func() {
-			a.busy.Set(false)
-			reset()
-		})
-		ui.Text("检测失败不会修改任何配置。").Style(captionStyle)
 	})
 }
 
@@ -964,36 +1202,81 @@ var pageWrap = s.Of(
 	pageEnter,
 )
 
+// toolbar is the shared top line: the page title on the left, a drag region,
+// and the transient state that belongs to the window. A hairline appears
+// under it only while the page is scrolled, so the content has a boundary.
 func (a *App) toolbar() {
-	ui.Row().Style(headerBar).Children(func() {
-		// The empty part of the toolbar drags the window, as the title bar
-		// of a hidden-title-bar window does; controls keep their clicks.
-		ui.Row().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
-		ui.DynamicOn(a.page.Get, func(page string) {
-			// Page actions live in the pages themselves, in a row next to
-			// the state they act on. The toolbar carries only the model
-			// catalog's transient loading or failure, which belongs to the
-			// window rather than to one group on the Members page.
-			if page != PageMembers {
-				return
+	active := ui.Current().WindowActive()
+	size := ui.Current().Size()
+	ui.Row().Style(
+		headerBar,
+		s.Justify(s.Center),
+		s.Dynamic(func() s.Attr {
+			if size.Get().Width < 820 {
+				return s.Padding(0, 20)
 			}
-			ui.Show(func() bool { return a.modelsStatusNotice() != "" }, func() {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-					ui.Show(func() bool { return a.modelsLoading() }, func() {
-						ui.Spinner().Style(s.Width(13), s.Height(13))
-					})
-					ui.Show(func() bool { return !a.modelsLoading() }, func() {
-						ui.Icon(iconWarning).Style(
-							s.Width(13), s.Height(13), s.TextColor(warningFg),
-						)
-					})
-					ui.Text(func() string { return a.modelsStatusNotice() }).Style(
-						captionStyle, s.TextColor(s.Palette.TextMuted),
-						s.MaxWidth(420), s.SingleLine(true),
-						s.Grow(1), s.MinWidth(0),
-					).TooltipTruncated()
-					ui.Show(func() bool { return a.modelsCanRefresh() }, func() {
-						ui.Button("重新读取").Style(catalogRefreshButton, s.NoShrink(true)).OnClick(a.refreshModels)
+			return s.Padding(0, 28)
+		}),
+		s.BorderWidth(0, 0, 1, 0),
+		s.Dynamic(func() s.Attr {
+			if a.scrollFor(a.page.Get()).Y() > 0 {
+				return s.BorderColor(separator)
+			}
+			return s.BorderColor(s.Transparent)
+		}),
+	).DragWindow().Children(func() {
+		// The title and right-side status share the content column's own
+		// width and edges, so 700, 1024 and 1440 all line up with the cards.
+		ui.Row().Style(
+			innerMax, s.Height(s.Fill),
+			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8),
+		).Children(func() {
+			ui.Text(func() string { return a.pageTitle() }).Style(
+				pageTitleStyle,
+				s.Dynamic(func() s.Attr {
+					if active.Get() {
+						return s.TextColor(s.Palette.Text)
+					}
+					return s.TextColor(mutedFg)
+				}),
+			)
+			// The empty part of the toolbar drags the window, as the title
+			// bar of a hidden-title-bar window does; controls keep their
+			// clicks.
+			ui.Row().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
+			ui.Show(func() bool { return len(a.problems()) > 0 }, func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.NoShrink(true), s.Background(dangerFg))
+					ui.Text(func() string {
+						return fmt.Sprintf("%d 处问题未落盘", len(a.problems()))
+					}).Style(captionStyle, s.TextColor(dangerFg), s.NoShrink(true))
+					ui.Row().Style(s.Width(8), s.Height(1))
+				})
+			})
+			ui.DynamicOn(a.page.Get, func(page string) {
+				// The model catalog's transient loading or failure belongs
+				// to the window rather than to one group on the Members page.
+				if page != PageMembers {
+					return
+				}
+				ui.Show(func() bool { return a.modelsStatusNotice() != "" }, func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+						ui.Show(func() bool { return a.modelsLoading() }, func() {
+							ui.Spinner().Style(s.Width(13), s.Height(13))
+						})
+						ui.Show(func() bool { return !a.modelsLoading() }, func() {
+							ui.Icon(iconWarning).Style(
+								s.Width(13), s.Height(13), s.TextColor(warningFg),
+							)
+						})
+						ui.Text(func() string { return a.modelsStatusNotice() }).Style(
+							captionStyle, s.TextColor(s.Palette.TextMuted),
+							s.MaxWidth(420), s.SingleLine(true),
+							s.Grow(1), s.MinWidth(0),
+						).TooltipTruncated()
+						ui.Show(func() bool { return a.modelsCanRefresh() }, func() {
+							ui.Button("重新读取").Style(catalogRefreshButton, s.NoShrink(true)).OnClick(a.refreshModels)
+						})
 					})
 				})
 			})
@@ -1001,37 +1284,63 @@ func (a *App) toolbar() {
 	})
 }
 
-// recheckButton runs the same probe again. It sits at the trailing edge of
-// each page's detection row, next to the result it refreshes.
-func (a *App) recheckButton() {
-	b := ui.Button("").Label("重新检测").Style(buttonStyle, s.NoShrink(true)).Disabled(a.busy).OnClick(a.recheck)
-	b.Children(func() {
-		ui.Icon(iconRefresh).Style(s.Width(13), s.Height(13))
-		ui.Text(func() string {
-			if a.busy.Get() {
-				return "检测中…"
-			}
-			return "重新检测"
-		}).Style(s.NoWrap(true))
-	})
-}
-
 // titleBand reserves the native window controls on platforms that put them
-// at the top right (Windows and most Linux desktops). It covers the content
-// column only: the sidebar runs to the top of the window, and the toolbar
-// below the band never runs under the buttons. macOS has no right-side
-// controls, keeps its traffic lights over the sidebar, and gets no band.
-func (a *App) titleBand(bar ui.Reader[ui.TitleBar]) {
+// at the top right (Windows and most Linux desktops). It runs the full
+// window width above both columns: its left segment is the sidebar's own
+// surface with the app mark, and its right segment clears the caption
+// buttons. macOS has no right-side controls, keeps its traffic lights over
+// the sidebar, and gets no band.
+func (a *App) titleBand(bar ui.Reader[ui.TitleBar], vibrant ui.Reader[bool]) {
+	active := ui.Current().WindowActive()
 	ui.Show(func() bool { return bar.Get().Right > 0 }, func() {
 		ui.Row().Style(s.Dynamic(func() s.Attr {
 			b := bar.Get()
 			return s.Of(s.Width(s.Fill), s.Height(b.Height), s.Direction(s.Horizontal), s.Background(contentBG))
-		})).Label("窗口标题栏").DragWindow()
+		})).Label("窗口标题栏").DragWindow().Children(func() {
+			ui.Row().Style(
+				s.Width(sidebarWidth), s.Height(s.Fill), s.Direction(s.Horizontal),
+				s.Align(s.Center), s.Gap(7), s.Padding(0, 14),
+				s.Dynamic(func() s.Attr {
+					if vibrant.Get() {
+						return s.Background(sidebarBG)
+					}
+					return s.Background(sidebarSolid)
+				}),
+				s.BorderWidth(0, 1, 0, 0), s.BorderColor(separator),
+				s.NoShrink(true),
+			).Children(func() {
+				ui.Icon(brandMark).Style(
+					s.Width(16), s.Height(16), s.NoShrink(true),
+					s.Dynamic(func() s.Attr {
+						if active.Get() {
+							return s.TextColor(s.Palette.Text)
+						}
+						return s.TextColor(mutedFg)
+					}),
+				)
+				ui.Text("Weeco").Style(
+					s.FontSize(12), s.FontWeight(s.Semibold), s.NoWrap(true),
+					s.Dynamic(func() s.Attr {
+						if active.Get() {
+							return s.TextColor(s.Palette.Text)
+						}
+						return s.TextColor(mutedFg)
+					}),
+				)
+			}).DragWindow()
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).DragWindow()
+		})
 	})
 }
 
-func (a *App) sidebar(bar ui.Reader[ui.TitleBar]) {
-	ui.Column().Style(sidebarStyle).Children(func() {
+func (a *App) sidebar(bar ui.Reader[ui.TitleBar], vibrant ui.Reader[bool]) {
+	active := ui.Current().WindowActive()
+	ui.Column().Style(sidebarStyle, s.Dynamic(func() s.Attr {
+		if vibrant.Get() {
+			return s.Background(sidebarBG)
+		}
+		return s.Background(sidebarSolid)
+	})).Children(func() {
 		// With a hidden title bar the traffic lights sit over the sidebar
 		// top; reserve their room and let it drag the window. When the
 		// native controls are at the top right, titleBand already reserved
@@ -1046,24 +1355,23 @@ func (a *App) sidebar(bar ui.Reader[ui.TitleBar]) {
 			return s.Of(s.Width(s.Fill), s.Height(h))
 		})).DragWindow()
 		ui.Sidebar(a.page, func() {
-			// Every sidebar label is two Chinese characters, so the column
-			// keeps one rhythm. The accessible labels stay the full page
-			// names for assistive technology and tests.
 			ui.SidebarItem(PageOverview, iconOverview, "概览").Children(func() {
 				ui.Show(func() bool { return len(overviewFindings(a.reportValue())) > 0 }, func() {
 					ui.Badge(func() string { return fmt.Sprint(len(overviewFindings(a.reportValue()))) }).
 						Style(badgeStyle, s.Background(warningBG), s.TextColor(warningFg))
 				})
 			})
-			ui.SidebarItem(PageMembers, iconMembers, "成员").Label("成员配置").Children(func() {
-				ui.Show(func() bool { return a.isDirty() }, func() {
-					ui.Badge("未保存").Label("成员配置有未保存的更改").
-						Style(badgeStyle, s.Background(warningBG), s.TextColor(warningFg))
-				})
-			})
-			ui.SidebarItem(PageAgents, iconAgents, "集成").Label("Agent 集成")
+			ui.SidebarItem(PageMembers, iconMembers, "成员")
+			ui.SidebarItem(PageAgents, iconAgents, "集成")
 			ui.SidebarItem(PageAbout, iconAbout, "关于")
-		}).Label("页面").Style(s.Grow(1), s.Padding(12, 10), s.Background(s.Transparent))
+		}).Label("页面").
+			Style(s.Grow(1), s.Padding(12, 10), s.Background(s.Transparent), s.Dynamic(func() s.Attr {
+				if active.Get() {
+					return s.Opacity(1)
+				}
+				return s.Opacity(0.68)
+			})).
+			OnChange(a.emitState)
 	})
 }
 
@@ -1100,21 +1408,4 @@ func overviewFindings(rep app.Report) []app.Finding {
 		}
 	}
 	return out
-}
-
-func (a *App) saveBar() {
-	ui.Row().Style(saveBarStyle).Children(func() {
-		statusDot(tone{label: "未保存", fg: warningFg})
-		ui.Text("有未保存的更改").Style(bodyStyle, s.FontWeight(s.Medium))
-		ui.Show(func() bool { return len(a.problems()) > 0 }, func() {
-			ui.Text(func() string {
-				return fmt.Sprintf("%d 处问题需修正", len(a.problems()))
-			}).Style(captionStyle, s.TextColor(dangerFg))
-		})
-		ui.Spacer()
-		ui.Button("放弃").Style(buttonStyle).OnClick(func() { a.confirmDiscard.Set(true) })
-		ui.PrimaryButton("保存").Style(buttonStyle).
-			Disabled(func() bool { return len(a.problems()) > 0 }).
-			OnClick(a.save)
-	})
 }
