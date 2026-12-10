@@ -58,7 +58,7 @@ func switchControl(on *ui.Signal[bool], pos *ui.Animated, label string) ui.Eleme
 		th := p.Theme()
 		// The fill follows on, not the spring: a track that fades as slowly
 		// as the knob travels reads sluggish.
-		fill := clampUnit(tint.Get())
+		fill := clampUnit(tint.Peek())
 		off := th.Resolve(th.Border).Mix(th.Resolve(th.Text), 0.15)
 		p.Fill(r, off.Mix(th.Resolve(th.Accent), fill), r.H/2)
 
@@ -72,8 +72,8 @@ func switchControl(on *ui.Signal[bool], pos *ui.Animated, label string) ui.Eleme
 		if speed < 0 {
 			speed = -speed
 		}
-		width := d + clampUnit(press.Get())*1.8 + min(speed*0.35, 1.6)
-		center := r.X + inset + d/2 + clampUnit(pos.Get())*travel
+		width := d + clampUnit(press.Peek())*1.8 + min(speed*0.35, 1.6)
+		center := r.X + inset + d/2 + clampUnit(pos.Peek())*travel
 		center = max(r.X+inset+d/2, min(center, r.X+r.W-inset-d/2))
 		knob := ui.Rect{X: center - width/2, Y: r.Y + inset, W: width, H: d}
 		knobColor := s.RGB(255, 255, 255)
@@ -88,6 +88,14 @@ func switchControl(on *ui.Signal[bool], pos *ui.Animated, label string) ui.Eleme
 		if el.FocusVisible() {
 			p.FocusRing(r, r.H/2)
 		}
+	})
+	// Draw reads these values with Peek; the effect follows them and asks
+	// for the repaint each time one changes, as MyGo's Draw contract asks.
+	ui.Effect(func() {
+		tint.Get()
+		press.Get()
+		pos.Get()
+		el.Repaint()
 	})
 	return el
 }

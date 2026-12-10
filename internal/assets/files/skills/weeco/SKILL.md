@@ -17,13 +17,14 @@ disable-model-invocation: true
 
 ## 策略
 
-开工前运行 `weeco policy show --json`，按输出的 `policy` 执行（对应全局 `~/.weeco/config.json` 的 `workflow` 块；项目 `.weeco/config.json` 不生效）。旧 CLI 无该命令时取下表默认值；报配置错误时先修复或让用户决定，不静默忽略。用户当场指令、`$ARGUMENTS` 和任务文件中的明确要求优先于策略；策略只改变默认值和门禁，不放宽成员、报告、验收和 worktree 安全规则。
+开工前运行 `weeco policy show --json`，按输出的 `policy` 执行（对应全局 `~/.weeco/config.json` 的 `workflow` 块；项目 `.weeco/config.json` 不生效）。旧 CLI 无该命令时取下表默认值；报配置错误时先修复或让用户决定，不静默忽略。用户当场指令和任务文件中的明确要求优先于策略；策略只改变默认值和门禁，不放宽成员、报告、验收和 worktree 安全规则。
 
 ## CLI 定位
 
 App 安装成功后，唯一 CLI 固定在 `~/.weeco/bin/weeco`（Windows 为 `~/.weeco/bin/weeco.exe`；设置了 `WEECO_HOME` 时为 `$WEECO_HOME/bin/weeco`，Windows 加 `.exe`）。**不得要求用户配置 PATH，也不得把“weeco 不在 PATH”当成需要用户处理的问题。**
 
-- 执行任何 `weeco` 命令前，先尝试 `command -v weeco`；找不到就直接使用上述绝对路径（如 `"${WEECO_HOME:-$HOME/.weeco}/bin/weeco"`，Windows 在 Git Bash 中加 `.exe`）。
+- **绝对路径优先**：执行任何 `weeco` 命令时直接写绝对路径（如 `"${WEECO_HOME:-$HOME/.weeco}/bin/weeco"`，Windows 在 Git Bash 中加 `.exe`）。只有绝对路径不存在（手工部署或调试环境）时才回退到 `command -v weeco`。
+- 不要优先按 PATH 解析：PATH 中较早目录可能有同名的旧二进制或无关脚本，`command -v weeco` 会命中它并执行错误版本，导致命令行为与 App 内置 CLI 不一致。产品原则是 App 安装的 `~/.weeco/bin/weeco` 为唯一 CLI，PATH 只承担终端便利。
 - Bash 工具每次调用不保留变量；每条命令单独写绝对路径或重新解析，不要依赖上一条命令设置的变量。
 - 后文命令示例中的 `weeco` 均按此规则解析。
 
@@ -32,13 +33,17 @@ App 安装成功后，唯一 CLI 固定在 `~/.weeco/bin/weeco`（Windows 为 `~
 | `workspace` | `ask` | `ask` 按规模选 / `worktree` 默认隔离 / `current` 默认当前树 | 仅安全规则触发时 |
 | `execution_ceiling` | `ask` | 文档有 P0/P1/P2 时：`ask` 询问 / `P0`·`P1`·`P2`·`all` 直接执行 | 仅 `ask` |
 | `prototype` | `ask` | UI 任务：`ask` 询问 / `always` 先做原型 / `never` 跳过原型 | 仅 `ask`（原型成稿后必确认） |
-| `independent_check` | `risky` | 独立检查：`always` 每项 / `risky` 高价值项 / `never` 负责人自验 | 否 |
+| `independent_check` | `risky` | 独立检查：`always` 每项 / `risky` 高错误代价项（见「检查、清理与交付」）/ `never` 负责人自验 | 否 |
 | `code_gc` | `major` | 代码清理：`major` 大节点自治 / `always` 每次自治 / `ask` 交用户勾选 / `never` 关闭 | 仅 `ask` |
 | `default_level` | `mid` | 未显式指定 `--level` 时的默认等级 | 否 |
 | `language` | `zh-CN` | 文档、报告、提交信息与面向用户说明的语言 | 否 |
-| `stop_before` | `[]` | 命中列表中的操作前必须让用户确认（仅追加暂停点） | 命中时 |
+| `stop_before` | `[]` | 命中列表中的操作前必须让用户确认（仅追加暂停点；语义见下） | 命中时 |
 | `wait_timeout_s` | `120` | `status --wait` 默认等待秒数 | 否 |
 | `ready_timeout_ms` | `60000` | `start` 等待成员就绪的毫秒超时 | 否 |
+
+该表是旧 CLI（无 `policy show`）的回退来源：改 `internal/config/config.go` 的 `DefaultWorkflow()` 时必须同步此表，用 `weeco policy show --json` 的 `policy` 字段逐项对照即可。
+
+`stop_before` 的匹配与边界：每条按语义匹配即将执行的动作或产物（不区分大小写，允许中英文近义表述），最多 20 条、每条不超过 200 字符；典型值如 `发布`、`生产迁移`、`删除数据`、`force push`。命中时在动手前停一次、让用户确认；它只追加暂停点，不改变其他门禁，也不能用来绕过成员、报告、验收和 worktree 安全规则。成员 prompt 会收到同一份列表。
 
 ## 工作区选择
 
@@ -109,7 +114,7 @@ weeco start --name ... --role ... \
 - 等级：`senior` 用于需求模糊、跨模块、根因定位、方案设计、高风险验收与代码清理审计；`mid` 用于边界清晰的常规实现与审查；`junior` 用于机械、单文件、规则明确的修改；`temp` 用于一次性探查；未指定用 `policy.default_level`。
 - 画师：`--role artist`，只读全局 `artist` 配置（不用 `--agent`/`--level`/`--model`）；启动前确认其 Agent 已安装（`weeco agents`），未安装先改配置或说明阻塞。精确文字、二维码、图表交 `junior` 合成。
 - 语言：文档、报告、提交信息与面向用户说明用 `policy.language`；代码、命令和项目既有文档保持原语言。
-- 文件落盘：项目代码、文档、设计、原型放项目内；**任务文件、成员报告、验收备注、GC 日志与探针等过程文件放系统临时目录（如 `/tmp/weeco-<slug>/`）**，CLI 会自动快照保存至 `~/.weeco/runs/<id>/`，避免污染项目 Git 工作区。任务引用的共享材料须有可读副本。
+- 文件落盘：项目代码、文档、设计、原型放项目内；**任务文件、成员报告、验收备注、GC 日志与探针等过程文件放系统临时目录（如 `/tmp/weeco-<slug>/`）**，避免污染项目 Git 工作区。CLI 只自动快照 `--task` 指向的任务文件、`report` 提交的报告和 `accept` 的验收备注到 `~/.weeco/runs/<id>/`；GC 日志、探针、命令输出等其他过程文件不会被快照，需要留存时写进报告或自己保存。任务引用的共享材料须在项目或 run 目录有可读副本。
 - 任务文件必备项：目标、等级、边界、原始材料位置、负责产物或文件（共享工作区写明归属）、依赖、交付位置、执行上限、核验标准（UI 任务另写原型路径或 UI 验收标准）。
 - 运行与安全：成员须为真实 Herdr pane，缺 `herdr` 或 Agent CLI 时说明阻塞，不把单会话模拟成团队。成员以最大权限启动（Claude `bypassPermissions` + PreToolUse guard / PI·OMP 最大权限 + `tool_call` guard / Codex `workspace-write` 沙箱）；启动 Claude 前自动写工作目录与 worktree 主检出根信任记录。guard 仅覆盖 Bash 不覆盖文件写入工具，不得通过 `send` 要求成员绕过。
 
@@ -129,22 +134,23 @@ weeco config check
 weeco policy show
 ```
 
-- 首次 `start` 自动建 run，记录 run ID，跨 run 定位加 `--run ID`。普通成员推荐 `--level`/`--model` 在全局 `levels` 中选候选（只传 `--agent` 走兼容直选）；`--replace` 仅在明确替换同名成员时使用。
-- `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。`send` 时成员仍在 `working` 会被拒绝，先等报告或检查 tab。
-- **等待报告（硬性）**：`start`/`send` 之后，负责人必须用 `status --wait` 等到本轮所有预期报告或阻塞到齐。`status --wait` 默认超时取 `policy.wait_timeout_s`（可 `--timeout SEC` 临时覆盖），但超时只表示这一次没等到：核对状态后必须重新执行 `status --wait`，不能结束回合改为“等待成员主动汇报”。正常 `report` 不会通知负责人 pane，只有 `send lead` 会；`idle`、无输出、超时均不代表完成。
+- 首次 `start` 自动建 run，记录 run ID，跨 run 定位加 `--run ID`。普通成员推荐 `--level`/`--model` 在全局 `levels` 中选候选（只传 `--agent` 走兼容直选，允许 `claude|codex|pi|omp`）；`--replace` 仅在明确替换同名成员时使用。
+- **run 生命周期**：关闭 run 中最后一个未关闭成员会自动结束该 run（`close` 输出 `run closed; next start creates a new run` 并给出保留的 run 目录）；之后的 `start` 不会复用已结束的 run，而是新建 run。需要留在同一 run 内继续派活时，先 `start` 新成员再关闭已验收成员；worktree 场景的新 run 必须重新显式传入 `--dir` 和 `--team-pane`。若 owned workspace 清理失败，`close` 返回非零并提示 `close incomplete: ... workspace cleanup failed ... retry close`；run 保持未关闭并保留 layout，重试 `close` 即可继续清理。
+- `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。`send` 时成员仍在 `working` 会被拒绝，先等报告或检查 tab。发送后未确认进入新 turn 时，`send` 返回未确认错误并保留新 turn（不把旧完成当新完成），`status` 显示该成员 `delivery: pending`；重试前先检查成员 pane。
+- **等待报告（硬性）**：`start`/`send` 之后，负责人必须用 `status --wait` 等到本轮所有预期报告或阻塞到齐。`status --wait` 默认超时取 `policy.wait_timeout_s`（可 `--timeout SEC` 临时覆盖），但超时只表示这一次没等到：核对状态后必须重新执行 `status --wait`，不能结束回合改为“等待成员主动汇报”。正常 `report` 不会通知负责人 pane，只有 `send lead` 会；`idle`、无输出、超时均不代表完成。超时退出码保持 0，机器可读信号是 JSON 的 `reason: timeout`（文本输出的 `reason:` 行），不新增失败退出码或 flag。
 - 成员用 `report --turn N --file FILE` 提交（阻塞加 `--blocked`），必须用本轮收到的 N；`send lead --file FILE` 只通信，不等于授权。成员报告后等待返工或关闭，不自行验收、不自关团队、不用 `/weeco` 改角色。成员行为见 [member-prompt.md](member-prompt.md)，代码清理规范见 [weeco-gc.md](weeco-gc.md)。
 
 ## 检查、清理与交付
 
 - 核验实际交付物与原始来源，不只看完成声明：代码针对当前版本实测，文档/事实回查材料，方案核对约束与失败路径；有 P0/P1/P2 按确认上限逐级核对。
 - **等待到齐**：本轮所有预期报告/阻塞到齐前，负责人必须持续 `status --wait`；超时后重新挂起，不能把“等待成员主动汇报”当作结束状态。
-- **独立检查（`policy.independent_check`）**：`always` 每项交付都安排；`risky` 有独立检查价值时安排；`never` 不派成员，但负责人仍须亲自核验留证。独立检查须从原始要求与证据出发找反例，换角色签字或复述作者结论不算独立。
+- **独立检查（`policy.independent_check`）**：`always` 每项交付都安排；`risky` 在错误代价高、作者自查难以证伪时安排；`never` 不派成员，但负责人仍须亲自核验留证。`risky` 的典型触发：对外发布或公开说明、生产数据迁移/有损变更、安全与权限边界、跨模块根因、不可逆操作、验收依赖主观判断。例子：改公开 API 后要发布（独立回放调用与兼容性）；生产迁移脚本（独立核对对账、回滚与失败重跑）；沙箱/权限规则改动（独立构造绕过反例）。低风险、单文件、有完整测试覆盖的小改由负责人抽查实际产物即可。独立检查须从原始要求与证据出发找反例，换角色签字或复述作者结论不算独立。
 - **代码清理（`weeco-gc`，`policy.code_gc` 默认 `major`）**：
   - 顺序：代码类任务走「开发 → 独立检查（若启用）→ 功能测试全绿 → `weeco-gc` → 最终交付/合并」（纯文档、调研、画师任务不触发）。
   - **大节点判定**（命中任一条即触发；可用 `git diff --stat <base>` 结合未跟踪文件快速核对）：使用 worktree 的中大型任务；跨模块改动或改动文件 ≥ 5 个 / 净增代码 ≥ 200 行；同一模块经历 ≥ 2 轮返工或多轮补丁叠加；用户当场要求清理。
   - **策略分流**：`major`（默认）命中大节点时负责人自治完成闭环，不打断用户；`always` 每次代码任务结束负责人自治完成闭环；`ask` 命中大节点时自动跑只读 Turn 1（零风险），再把清单交用户勾选决定是否进入 Turn 2；`never` 关闭（除非用户当场指定）。
   - **两轮 Turn 闭环**：
-    - 注意 run 生命周期：关闭 run 中最后一个未关闭成员会自动结束该 run；若想留在同一 run 内，先 `start gc` 再关闭其他已验收成员；若旧 run 已结束再启 `gc`，会新建 run，worktree 场景必须重新显式传入 `--dir` 和 `--team-pane`。
+    - 注意 run 生命周期（见「组织成员与协作命令」）：若想留在同一 run 内，先 `start gc` 再关闭其他已验收成员；旧 run 已结束时启 `gc` 会新建 run，worktree 场景必须重新显式传入 `--dir` 和 `--team-pane`。
     - 派非主要作者的独立 `senior`（`weeco start --name gc --role "代码清理审计" --level senior`），任务文件写明范围（`branch` / `uncommitted` / `module`）、基线测试命令、规范绝对路径（缺省 `$WEECO_HOME/skills/weeco/weeco-gc.md`）以及过程文件写入临时目录。
     - **Turn 1（只读诊断）**：按 [weeco-gc.md](weeco-gc.md) 只读扫描（`branch` 覆盖该分支全部已提交 + 未提交 + 新增文件），严禁改源码或向仓库留临时文件，提交分级清单。
     - **裁决**：① **本次改动新引入的 P0 缺陷**属于功能返工（先补测再修），不得跳过交付；② **安全区条目**（范围内 + 有测试覆盖 + 纯内部不改公开契约与外部行为）在 `major`/`always` 下由负责人过滤误报后直接 `weeco send gc` 写入批准 ID 清单与必跑测试命令进入 Turn 2（无安全区条目则直接 `accept gc --turn 1 --result pass` 并 `close gc`），在 `ask` 下交用户勾选；③ **非安全区条目**（存量历史债、无测试高风险清理、涉及公开契约或命中 `stop_before`）默认跳过，汇总进交付报告的「待确认清理建议」，不中途阻断流程。

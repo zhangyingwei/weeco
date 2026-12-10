@@ -77,7 +77,7 @@ weeco config check
 
 动手前，负责人会先用简短要点说明：我理解的目标与交付物、不做什么、准备怎么分工、执行顺序、验收方式和关键假设。说明后直接开始，不等待确认；如果发现理解偏差，可以直接打断并提出修改。只有明确要求“先确认”、`policy.prototype=ask` 且涉及 UI 原型确认、或 `policy.execution_ceiling=ask` 且计划有分级需要确认执行上限时，负责人才会暂停等待。
 
-每个成员定一个等级（默认取 `policy.default_level`）：`senior` 处理模糊、跨模块、根因或高风险验收；`mid` 处理边界清晰的常规实现；`junior` 处理机械、单文件修改；`temp` 处理一次性探查。需要生成图片时直接派画师；画师内置默认 Codex，可在全局配置 `artist` 中调整。
+每个成员定一个等级，默认取 `policy.default_level`；定级标准与画师规则见[团队工作模型](weeco-team-model.md#2-等级)。需要生成图片时直接派画师；画师内置默认 Codex，可在全局配置 `artist` 中调整。
 
 只有缺失信息会改变行动时才询问。用户已允许事实缺项留空，就按该边界成稿；用户只要计划或方案，就以方案交付为止，不实施其中的真实操作。
 
@@ -93,7 +93,7 @@ herdr worktree create --cwd "$PROJECT" --branch "weeco/<slug>" --label "<task>" 
 weeco start --name coder --role "实现功能" --level mid \
   --dir "<worktree-path>" \
   --team-pane "<root-pane>" \
-  --task "<worktree-path>/.weeco/tasks/coder.md"
+  --task "/tmp/weeco-<slug>/coder.md"
 ```
 
 `--dir` 只在创建 run 时生效；已有 run 时传入不同目录会报错。`--team-pane` 指定 worktree 的 root pane，成员会在该 worktree workspace 中各自打开一个 tab；负责人仍留在原来的 pane/workspace。`status` 会显示实际目录、团队 workspace 和每个成员的 tab。worktree 必须在第一个 `weeco start` 前创建，之后不能切换。
@@ -124,26 +124,16 @@ git branch --show-current
 
 ## 计划分级先确认执行上限
 
-文档或计划里有 P0、P1、P2 等优先级章节时，默认（`workflow.execution_ceiling=ask`）由负责人开工前问一次“执行到 P 几”，确认后按该级别执行；策略设为 `P0`/`P1`/`P2`/`all` 时直接执行到该级别，不再询问。
-
-`ask` 时：
-
-- 用户明确说“执行到 P2”之类 → 直接执行，不再问。
-- 用户说“全部执行”“执行完” → 有歧义，继续问清是 P0 全部还是整体全部。
-- 用户说“你定” → 默认做到最后一个级别。
-- 确认结果写入成员任务文件；确认的级别没有全部完成，不算交付完成。
-
-普通步骤编号和依赖顺序不算分级。
+文档或计划里有 P0、P1、P2 等优先级章节时，`workflow.execution_ceiling` 决定默认行为：`ask`（默认）由负责人开工前问一次“执行到 P 几”；`P0`/`P1`/`P2`/`all` 直接执行到该级别。用户明确说级别就按用户；“全部执行/执行完”有歧义仍要问清，“你定”默认做到最后一级。确认结果写入成员任务文件，确认的级别没有全部完成不算交付完成；普通步骤编号和依赖顺序不算分级。完整规则见[团队工作模型](weeco-team-model.md#计划分级与执行上限)。
 
 ## UI 项目先确认原型
 
-默认（`workflow.prototype=ask`）涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，负责人必须先问用户是否需要原型；这是“说明后直接开始”的例外。策略设为 `always` 时直接做原型，设为 `never` 时跳过专门原型但仍写 UI 验收标准。纯后端、CLI、数据迁移和内部重构不需要。
+涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，`workflow.prototype` 决定默认行为：`ask`（默认）先问用户是否需要原型，`always` 直接做，`never` 跳过专门原型但仍写 UI 验收标准；纯后端、CLI、数据迁移和内部重构不需要。完整规则见[团队工作模型](weeco-team-model.md#ui-原型)。
 
 需要原型时，先启动原型成员：
 
 ```bash
-PROJECT=/absolute/path/to/project
-weeco start --name ui-proto --role "原型设计" --level senior --task "$PROJECT/.weeco/tasks/prototype-task.md"
+weeco start --name ui-proto --role "原型设计" --level senior --task "/tmp/weeco-<slug>/prototype-task.md"
 ```
 
 原型任务只写 `docs/prototypes/<feature>/`，产出可打开的静态原型、关键状态和交互、`notes.md`；不写生产 UI，不接真实后端。复杂流程用 `--level senior`，简单组件可用 `mid`。负责人检查后，由用户确认视觉方向、布局和关键交互，再用 `weeco accept <成员> --turn N --result pass --file <note>` 记录；UI 实现任务引用原型路径。后端等非 UI 工作可以并行，UI 实现等待原型确认。
@@ -152,7 +142,7 @@ weeco start --name ui-proto --role "原型设计" --level senior --task "$PROJEC
 
 ## 负责人启动成员
 
-通常由 `/weeco` 中的负责人代为调用命令。需要了解底层操作时，先在项目内写一份任务文件。下文用 `$PROJECT` 表示项目根目录，例如 `/absolute/path/to/project`；任务文件例如 `$PROJECT/.weeco/tasks/notice-check-task.md`：
+通常由 `/weeco` 中的负责人代为调用命令。需要了解底层操作时，先写一份任务文件。过程文件（任务、报告、验收备注）统一放 `/tmp/weeco-<slug>/`，任务文件例如 `/tmp/weeco-<slug>/notice-check-task.md`；下文的 `/absolute/path/to/project` 指项目根目录：
 
 ```text
 目标：核对负责人交付的活动通知。
@@ -166,17 +156,16 @@ weeco start --name ui-proto --role "原型设计" --level senior --task "$PROJEC
 示例中的路径说明须替换为实际材料位置，再执行：
 
 ```bash
-PROJECT=/absolute/path/to/project
-weeco start --name checker --role "核对材料与成稿" --level senior --task "$PROJECT/.weeco/tasks/notice-check-task.md"
-weeco start --name coder --role "实现后端" --level mid --task "$PROJECT/.weeco/tasks/backend-task.md"
-weeco start --name illustrator --role artist --task "$PROJECT/.weeco/tasks/poster-brief.md"
+weeco start --name checker --role "核对材料与成稿" --level senior --task "/tmp/weeco-<slug>/notice-check-task.md"
+weeco start --name coder --role "实现后端" --level mid --task "/tmp/weeco-<slug>/backend-task.md"
+weeco start --name illustrator --role artist --task "/tmp/weeco-<slug>/poster-brief.md"
 weeco status
 weeco status checker --wait
 ```
 
 `status --wait` 默认超时来自 `workflow.wait_timeout_s`；需要临时覆盖时加 `--timeout SEC`。
 
-任务文件、共享契约、报告和验收备注应放在项目内稳定路径（如 `.weeco/tasks/`、`.reports/`）；`/tmp` 只用于可丢弃的临时文件。`weeco start` 只复制 `--task` 指向的任务文件进 run 目录，任务里引用的共享材料必须在项目内或 run 目录有副本。
+任务文件、报告、验收备注、GC 日志和探针放 `/tmp/weeco-<slug>/`；项目文档、代码、设计、原型和需要长期保留的共享材料放项目内。CLI 只自动快照 `--task` 指向的任务文件、`report` 报告和 `accept` 备注到 `~/.weeco/runs/<id>/`，其他过程文件不会被快照，需要留存时写进报告或自己保存。`weeco start` 只复制单个任务文件进 run 目录，任务里引用的共享材料必须在项目内或 run 目录有副本。
 
 首名成员自动建立 run，记下输出中的 run ID。等级默认取 `workflow.default_level`（未配置时 `mid`）；`--model` 在等级候选里精确选择，用 `weeco config show` 查看可用候选。成员来自当前等级配置的候选；候选可以指定 `agent` 为 `claude`、`codex`、`pi` 或 `omp`。画师读取全局配置的 `artist` 候选（内置默认 Codex），不接受 `--agent`、`--level`、`--model`。成员是独立 tab 中的真实 Herdr Agent，不能用 Agent/Task 工具代替。共享文件需明确写入归属。需要替换同名成员时，先检查当前状态并保存必要成果，再使用 `start` 的 `--replace`。
 
@@ -184,14 +173,14 @@ weeco status checker --wait
 
 `start` 发送任务后会等待成员进入 `working`；如果未确认，会保留成员 tab 并报错，先检查成员 tab，再用 `send` 重试或 `close --cancel` 结束，不会把成员当作启动失败直接清理。
 
-`status [ALIAS] --json` 输出结构化状态。每次 `status --wait` 只进行一次等待：等新报告到达或到达超时时间后返回，不会持续替负责人跟进后续轮次。超时只表示这次没等到，必须核对状态后重新执行 `status --wait`，直到本轮所有预期报告/阻塞到齐；不要以“等待成员主动汇报”结束。正常 `report` 不会通知负责人 pane，只有 `send lead` 会。返回后读取实际报告和状态，idle、超时或没有输出都不能当作完成。
+`status [ALIAS] --json` 输出结构化状态。每次 `status --wait` 只进行一次等待：等新报告到达或到达超时时间后返回，不会持续替负责人跟进后续轮次。超时只表示这次没等到，必须核对状态后重新执行 `status --wait`，直到本轮所有预期报告/阻塞到齐；不要以“等待成员主动汇报”结束。超时退出码保持 `0`，机器可读信号是 JSON 的 `reason: timeout`（文本输出的 `reason:` 行），没有额外的失败退出码或 flag。正常 `report` 不会通知负责人 pane，只有 `send lead` 会。返回后读取实际报告和状态，idle、超时或没有输出都不能当作完成。
 
 ## 成员提交指定轮次
 
 CLI 为成员注入身份、原始任务、控制目录、当前 turn 及报告命令。`report` 必须显式提供 `--turn N`，不能省略或自动使用最新轮次。成员将实际结果与依据写入报告文件，报告开头先写 2–3 句结论摘要，再展开细节；`status` 会先回显这段摘要，再给完整报告路径。使用收到的明确轮次，例如当前收到的是第 1 轮：
 
 ```bash
-weeco report --turn 1 --file "$PROJECT/.reports/notice-check-report.md"
+weeco report --turn 1 --file "/tmp/weeco-<slug>/notice-check-report.md"
 ```
 
 成员会话在各自权限模型下运行：Claude/PI/OMP 有最大权限，Codex 使用 workspace-write 沙箱；测试目录之外的破坏性命令会被拦截。负责人必须在任务文件中写明可操作范围，不能依赖权限系统兜底。
@@ -201,13 +190,13 @@ weeco report --turn 1 --file "$PROJECT/.reports/notice-check-report.md"
 无法继续时，报告说明阻塞、证据、需要的决定和可继续部分：
 
 ```bash
-weeco report --turn 1 --file "$PROJECT/.reports/notice-check-blocked.md" --blocked
+weeco report --turn 1 --file "/tmp/weeco-<slug>/notice-check-blocked.md" --blocked
 ```
 
 需要向负责人通信可用：
 
 ```bash
-weeco send lead --file "$PROJECT/.reports/notice-question.md"
+weeco send lead --file "/tmp/weeco-<slug>/notice-question.md"
 ```
 
 `send lead` 只传递消息，不代表问题已经获批。成员不创建新的 Herdr 成员、不自行验收或关闭团队，报告后等待负责人返工或关闭。
@@ -217,18 +206,18 @@ weeco send lead --file "$PROJECT/.reports/notice-question.md"
 负责人读实际通知和原始材料，不能只读成员的完成声明。`status` 先给报告开头摘要，负责人据此判断是否需要打开全文；需要返工定位、核验细节或摘要不足以判断时再读完整报告，最终仍以实际产物和原始来源为准。发现问题时，将现象、期望、依据与修复边界写入补充文件，再执行：
 
 ```bash
-weeco send checker --file "$PROJECT/.reports/notice-follow-up.md"
+weeco send checker --file "/tmp/weeco-<slug>/notice-follow-up.md"
 weeco status checker --wait
 ```
 
-向成员 `send` 会开启新 turn，CLI 在消息中给出轮次。补充文件说明承接哪轮与要解决的问题，成员随后使用新轮次报告。`send` 发送后会等待成员真正进入工作状态；如果成员 tab 停在确认提示或模态向导上，命令会返回未确认错误，先检查并处理该 tab，再重试。
+向成员 `send` 会开启新 turn，CLI 在消息中给出轮次。补充文件说明承接哪轮与要解决的问题，成员随后使用新轮次报告。`send` 发送后会等待成员真正进入工作状态；如果成员 tab 停在确认提示或模态向导上，命令会返回未确认错误，先检查并处理该 tab，再重试。投递未被确认时 `send` 返回未确认错误并保留新 turn（不会退回旧完成），`status` 显示该成员 `delivery: pending`；重试前先检查成员 pane，不要把 pending 当作已送达。
 
-按实际任务选择证据：端口修改检查当前进程与新端口能否启动；通知检查事实、字数和缺项；迁移方案检查步骤、对账、回滚、失败重跑和未验证依赖。方案完整不能证明生产迁移已执行，模拟检查也不能冒称真实用户反馈。独立检查从原始目标和来源重新核验，并尝试找反例。
+验收按交付物类型选择证据，方案完整不能证明生产迁移已执行，模拟检查也不能冒称真实用户反馈；核验方式与独立检查要求见[团队工作模型](weeco-team-model.md#6-验收)。独立检查必须从原始目标和来源重新核验，并尝试找反例。
 
 检查完成后必须给出验收结论：
 
 ```bash
-weeco accept checker --turn 1 --result pass --file "$PROJECT/.reports/notice-accept.md"
+weeco accept checker --turn 1 --result pass --file "/tmp/weeco-<slug>/notice-accept.md"
 ```
 
 备注里写核验了哪些产物、实际执行的命令或观察、未验证项和剩余问题。`pass` 绑定当前 turn 和报告 revision；之后成员又提交了新 revision 或新 turn，`status` 会显示 `accepted: stale`，`close` 会拒绝，需要重新核验。
@@ -236,8 +225,8 @@ weeco accept checker --turn 1 --result pass --file "$PROJECT/.reports/notice-acc
 不通过时记录失败结论，再用 `send` 打回：
 
 ```bash
-weeco accept checker --turn 1 --result fail --file "$PROJECT/.reports/notice-rework.md"
-weeco send checker --file "$PROJECT/.reports/notice-rework.md"
+weeco accept checker --turn 1 --result fail --file "/tmp/weeco-<slug>/notice-rework.md"
+weeco send checker --file "/tmp/weeco-<slug>/notice-rework.md"
 ```
 
 `fail` 和 `pending`、`stale` 一样不能正常 `close`；只有匹配当前报告的 `pass` 才允许关闭。取消使用 `weeco close --cancel --reason "原因"`。
@@ -255,6 +244,8 @@ weeco close checker
 ```bash
 weeco close
 ```
+
+关闭 run 中最后一个未关闭成员时，输出 `run closed; next start creates a new run` 和保留的 run 目录；下一次 `start` 新建 run，不会复用已结束的 run。若 owned workspace 清理失败，`close` 返回非零并提示 `close incomplete: ... workspace cleanup failed ... retry close`；run 保持未关闭并保留 layout，重试 `close` 即可继续清理。
 
 仍待用户决定或需要返工时，先保留相关成员。取消用明确原因记录：
 
@@ -278,8 +269,8 @@ weeco status --run RUN_ID
 - 报告轮次不符：成员按自己收到的明确 turn 报告；过期结果不能改成最新轮次补报。
 - 需要用户决定：负责人只暂停依赖该决定的工作，保留相关成员，其余已授权工作可以继续。
 
-v0.12.3 已通过自动回归、race 检查、静态检查和构建。等级、候选失败转移、画师、`accept` 和报告摘要目前只在 fake Herdr 测试桩上验证，尚未在真实 Herdr 环境验证；画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。v0.11.0 的真实 Herdr 验证仍可作为基础参考：用 Python + Vue 记事本项目验证了 Claude 成员的主要协作流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复。前端成员当时因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是全部成员正常提交。
+v0.12.3 的自动回归、race 检查、静态检查与构建结果以根 README「开发与验证」和仓库 CI 记录为准，本页不重复声明。等级、候选失败转移、画师、`accept`、`send` 投递确认与 `close` 的 run 结束提示目前只在 fake Herdr 测试桩上验证，尚未在真实 Herdr 环境验证；`status --wait` 超时、多成员 close 和运行锁并发同样只有 fake Herdr 覆盖。画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。v0.11.0 的真实 Herdr 验证仍可作为基础参考：用 Python + Vue 记事本项目验证了 Claude 成员的主要协作流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复。前端成员当时因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是全部成员正常提交。以上为文档自述：日期、机器、命令与原始输出未留存，仓库内无法复核。
 
 真实测试暴露并修复了两个审批相关问题：成员上报曾被 auto 分类器判为缺少授权；成员 pane 停在模态提示时 herdr 仍报告 prompt 成功。现在 Claude 成员以 `bypassPermissions` 启动并挂 PreToolUse guard，Codex 使用 `workspace-write` 沙箱，PI 使用 `tool_call` guard；`send` 会等待成员真正进入 `working`。Claude/PI/OMP 的 guard 是护栏，脚本混淆或解释器内删除仍可能绕过；Codex 的沙箱限制写入范围。测试时必须写清成员可操作范围；小样本也不代表所有任务质量已获证明。
 
-另外做了针对三种 agent 的定向真实验证：Claude 进程在 `bypassPermissions` 和生成的 settings 下，PreToolUse guard 拦截了工作目录外删除并放行目录内删除；PI 与 Codex 都能作为真实 Herdr 成员启动并通过 `weeco report` 上报，PI 的 `tool_call` guard 拦截目录外删除，Codex 的 workspace-write 沙箱拒绝工作区外写入。这验证的是启动、栅栏与上报链路，不是完整多人协作 e2e。
+另外做了针对三种 agent 的定向真实验证：Claude 进程在 `bypassPermissions` 和生成的 settings 下，PreToolUse guard 拦截了工作目录外删除并放行目录内删除；PI 与 Codex 都能作为真实 Herdr 成员启动并通过 `weeco report` 上报，PI 的 `tool_call` guard 拦截目录外删除，Codex 的 workspace-write 沙箱拒绝工作区外写入。这验证的是启动、栅栏与上报链路，不是完整多人协作 e2e。以上同为文档自述：日期、机器、命令与原始输出未留存，仓库内无法复核。

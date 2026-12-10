@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"os"
+	"runtime"
 )
 
 // Version is overridden by the build.
@@ -36,7 +37,10 @@ func Run(args []string) int {
 		fmt.Print(usageText)
 		return 1
 	}
-	if args[0] == "version" || args[0] == "--version" {
+	if args[0] == "version" {
+		return cmdVersion(args[1:])
+	}
+	if args[0] == "--version" {
 		fmt.Printf("weeco %s\n", Version)
 		return 0
 	}
@@ -80,3 +84,37 @@ func Run(args []string) int {
 
 func fail(err error) int             { fmt.Fprintf(os.Stderr, "weeco: error: %v\n", err); return 1 }
 func helpRequested(fs *flagSet) bool { return fs.bool("help") }
+
+type versionReport struct {
+	SchemaVersion int    `json:"schema_version"`
+	Version       string `json:"version"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+}
+
+// cmdVersion keeps the default output exactly "weeco <version>" because the
+// packaging check parses it; --json adds the machine-readable shape.
+func cmdVersion(args []string) int {
+	jsonOut := jsonRequested(args)
+	fs, err := parseFlags(args, nil)
+	if err != nil {
+		return failJSONIf(jsonOut, err)
+	}
+	if helpRequested(fs) {
+		fmt.Println("usage: weeco version [--json]")
+		return 0
+	}
+	for name := range fs.bools {
+		if name != "json" && name != "help" {
+			return failJSONIf(jsonOut, fmt.Errorf("unknown flag --%s", name))
+		}
+	}
+	if len(fs.positionals) > 0 {
+		return failJSONIf(jsonOut, fmt.Errorf("version takes no arguments"))
+	}
+	if jsonOut {
+		return writeJSON(versionReport{SchemaVersion: commandSchemaVersion, Version: Version, OS: runtime.GOOS, Arch: runtime.GOARCH})
+	}
+	fmt.Printf("weeco %s\n", Version)
+	return 0
+}

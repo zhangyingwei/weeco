@@ -37,11 +37,12 @@ type levelState struct {
 }
 
 type agentState struct {
-	id      string
-	report  *ui.Signal[app.AgentReport]
-	enabled *ui.Signal[bool] // switch state: the weeco skill is linked
-	busy    *ui.Signal[bool] // an enable/disable request is running
-	err     *ui.Signal[string]
+	id        string
+	report    *ui.Signal[app.AgentReport]
+	enabled   *ui.Signal[bool]   // switch state: the weeco skill is linked
+	busy      *ui.Signal[bool]   // an enable/disable request is running
+	err       *ui.Signal[string] // Chinese summary shown in the row
+	errDetail *ui.Signal[string] // original error, kept for the tooltip/copy
 }
 
 // agentOp is one enable/disable request; it is the async key, so it holds
@@ -62,6 +63,7 @@ type agentOpResult struct {
 	Integration    app.IntegrationStatus
 	HasIntegration bool
 	Err            string
+	ErrDetail      string
 }
 
 // App is one window's state and view. Signals outlive a page: switching
@@ -69,23 +71,28 @@ type agentOpResult struct {
 type App struct {
 	svc app.Services
 
-	page       *ui.Signal[string]
-	report     *ui.Signal[app.Report]
-	detectErr  *ui.Signal[string]
-	detecting  bool
-	detectStop context.CancelFunc
-	started    bool
-	busy       *ui.Signal[bool]
-	levels     []*levelState
-	artist     *candidateState
-	levelTab   *ui.Signal[int]
-	dragSource *ui.Signal[int]
-	dropMark   *ui.Signal[dropMark]
-	nextID     int
-	cfgPath    *ui.Signal[string]
-	saved      *ui.Signal[app.Config]
-	cfgErr     *ui.Signal[string]
-	saveErr    *ui.Signal[string]
+	page      *ui.Signal[string]
+	report    *ui.Signal[app.Report]
+	detectErr *ui.Signal[string]
+	// detectErrDetail, cfgErrDetail and saveErrDetail keep the original
+	// error for the tooltip/copy evidence; the row text stays Chinese.
+	detectErrDetail *ui.Signal[string]
+	detecting       bool
+	detectStop      context.CancelFunc
+	started         bool
+	busy            *ui.Signal[bool]
+	levels          []*levelState
+	artist          *candidateState
+	levelTab        *ui.Signal[int]
+	dragSource      *ui.Signal[int]
+	dropMark        *ui.Signal[dropMark]
+	nextID          int
+	cfgPath         *ui.Signal[string]
+	saved           *ui.Signal[app.Config]
+	cfgErr          *ui.Signal[string]
+	cfgErrDetail    *ui.Signal[string]
+	saveErr         *ui.Signal[string]
+	saveErrDetail   *ui.Signal[string]
 	// histBase is the configuration as of the last undo step, and the two
 	// stacks hold snapshots for ⌘Z / ⇧⌘Z. Edits apply and persist at once,
 	// so the history exists only to take one back.
@@ -154,6 +161,7 @@ func New(svc app.Services) *App {
 		page:            ui.NewSignal(PageOverview),
 		report:          ui.NewSignalFunc(app.Report{}, nil),
 		detectErr:       ui.NewSignal(""),
+		detectErrDetail: ui.NewSignal(""),
 		busy:            ui.NewSignal(true),
 		levelTab:        ui.NewSignal(levelTabIndex(app.DefaultLevel)),
 		dragSource:      ui.NewSignal(0),
@@ -161,7 +169,9 @@ func New(svc app.Services) *App {
 		cfgPath:         ui.NewSignal(""),
 		saved:           ui.NewSignalFunc(app.Config{}, app.Config.Equal),
 		cfgErr:          ui.NewSignal(""),
+		cfgErrDetail:    ui.NewSignal(""),
 		saveErr:         ui.NewSignal(""),
+		saveErrDetail:   ui.NewSignal(""),
 		copied:          ui.NewSignal(""),
 		expanded:        ui.NewSignal(""),
 		diagnosticsOpen: ui.NewSignal(true),
@@ -190,7 +200,8 @@ func New(svc app.Services) *App {
 
 	cfg, path, err := svc.Config.Load()
 	if err != nil {
-		a.cfgErr.Set("读取失败：" + err.Error())
+		a.cfgErr.Set("读取配置失败；当前显示内置默认值。请检查配置文件权限与格式，修复后重新打开 App。")
+		a.cfgErrDetail.Set(err.Error())
 		cfg = svc.Config.Defaults()
 	}
 	a.cfgPath.Set(path)
@@ -265,11 +276,12 @@ func (a *App) syncAgents(rep app.Report) {
 
 func newAgentState(id string, ar app.AgentReport) *agentState {
 	return &agentState{
-		id:      id,
-		report:  ui.NewSignalFunc(ar, nil),
-		enabled: ui.NewSignal(agentReady(ar)),
-		busy:    ui.NewSignal(false),
-		err:     ui.NewSignal(""),
+		id:        id,
+		report:    ui.NewSignalFunc(ar, nil),
+		enabled:   ui.NewSignal(agentReady(ar)),
+		busy:      ui.NewSignal(false),
+		err:       ui.NewSignal(""),
+		errDetail: ui.NewSignal(""),
 	}
 }
 
@@ -530,19 +542,23 @@ func (a *App) persist() {
 	}
 	if len(a.problemsPeek()) > 0 {
 		a.saveErr.Set("")
+		a.saveErrDetail.Set("")
 		return
 	}
 	cfg := a.draftPeek()
 	if cfg.Equal(a.saved.Peek().Normalize()) {
 		a.saveErr.Set("")
+		a.saveErrDetail.Set("")
 		return
 	}
 	if err := a.svc.Config.Save(cfg); err != nil {
-		a.saveErr.Set("保存失败：" + err.Error())
+		a.saveErr.Set("保存失败：无法写入配置文件；请检查 " + a.cfgPath.Peek() + " 的权限后重试。")
+		a.saveErrDetail.Set(err.Error())
 		return
 	}
 	a.saved.Set(cfg.Normalize())
 	a.saveErr.Set("")
+	a.saveErrDetail.Set("")
 }
 
 // retrySave is the retry action of the page's persistent save error.
@@ -679,6 +695,7 @@ func (a *App) startDetection() {
 	a.detecting = true
 	a.busy.Set(true)
 	a.detectErr.Set("")
+	a.detectErrDetail.Set("")
 	if a.detectStop != nil {
 		a.detectStop()
 	}
@@ -691,11 +708,13 @@ func (a *App) startDetection() {
 			a.detecting = false
 			a.busy.Set(false)
 			if err != nil {
-				a.detectErr.Set(err.Error())
+				a.detectErr.Set("环境检测未完成；请确认 Herdr 与各 Agent CLI 已安装并可运行，然后重试。")
+				a.detectErrDetail.Set(err.Error())
 				a.emitState()
 				return
 			}
 			a.detectErr.Set("")
+			a.detectErrDetail.Set("")
 			a.setReport(rep)
 			a.emitState()
 		})
@@ -904,6 +923,7 @@ func (a *App) requestAgent(st *agentState, want bool) {
 		st.enabled.Set(!want)
 	}
 	st.err.Set("")
+	st.errDetail.Set("")
 	st.busy.Set(true)
 	a.agentRev++
 	a.agentOp.Set(agentOp{ID: st.id, Want: want, Rev: a.agentRev})
@@ -932,7 +952,7 @@ func (a *App) runAgentOp(ctx context.Context, op agentOp) agentOpResult {
 		}
 		status, err := a.svc.Skills.Unlink(op.ID)
 		if err != nil {
-			res.Err = err.Error()
+			res.Err, res.ErrDetail = agentOperationFailure(op.ID, "关闭", "技能链接", err)
 			return res
 		}
 		res.Skill, res.HasSkill = status, true
@@ -959,7 +979,7 @@ func (a *App) runAgentOp(ctx context.Context, op agentOp) agentOpResult {
 			status, err = a.svc.Skills.Link(op.ID)
 		}
 		if err != nil {
-			res.Err = err.Error()
+			res.Err, res.ErrDetail = agentOperationFailure(op.ID, "启用", "weeco 技能", err)
 			return res
 		}
 		res.Skill, res.HasSkill = status, true
@@ -970,7 +990,7 @@ func (a *App) runAgentOp(ctx context.Context, op agentOp) agentOpResult {
 			return res
 		}
 		if err := a.svc.Integrations.Install(ctx, op.ID); err != nil {
-			res.Err = err.Error()
+			res.Err, res.ErrDetail = agentOperationFailure(op.ID, "安装", "Herdr integration", err)
 			return res
 		}
 		integration := rep.HerdrIntegration
@@ -978,6 +998,17 @@ func (a *App) runAgentOp(ctx context.Context, op agentOp) agentOpResult {
 		res.Integration, res.HasIntegration = integration, true
 	}
 	return res
+}
+
+// agentOperationFailure puts the user's action and the next step first and
+// keeps the original error for the row's tooltip and copy action.
+func agentOperationFailure(id, verb, object string, err error) (string, string) {
+	name := app.AgentLabel(id)
+	summary := fmt.Sprintf("%s %s 的 %s 失败；请检查该技能目录与 ~/.herdr 的权限后重试。", verb, name, object)
+	if object == "Herdr integration" {
+		summary = fmt.Sprintf("%s %s 的 Herdr integration 失败；请确认 herdr 可用后重试。", verb, name)
+	}
+	return summary, err.Error()
 }
 
 func (a *App) agentByID(id string) *agentState {
@@ -1050,6 +1081,18 @@ func orDash(v string) string {
 	return v
 }
 
+// detailTooltip shows the original error when present and falls back to the
+// Chinese summary. The row keeps the summary; the full error stays reachable
+// through the tooltip (and a copy action where one exists).
+func detailTooltip(summary, detail *ui.Signal[string]) func() string {
+	return func() string {
+		if text := detail.Get(); text != "" {
+			return text
+		}
+		return summary.Get()
+	}
+}
+
 func formatTime(t time.Time) string {
 	if t.IsZero() {
 		return "尚未检测"
@@ -1108,7 +1151,7 @@ func (a *App) View() {
 			}
 			catalog, err := a.svc.Models.Catalogs(ctx)
 			if err != nil {
-				return app.ModelCatalog{Error: err.Error()}, nil
+				return app.ModelCatalog{Error: "无法读取模型目录；请确认对应 Agent CLI 已安装并可运行，然后点击「重新读取」。原始错误：" + err.Error()}, nil
 			}
 			return catalog, nil
 		})
@@ -1147,11 +1190,13 @@ func (a *App) View() {
 			st.busy.Set(false)
 			if res.Err != "" {
 				st.err.Set(res.Err)
+				st.errDetail.Set(res.ErrDetail)
 				st.enabled.Set(!res.Want)
 				a.emitState()
 				return
 			}
 			st.err.Set("")
+			st.errDetail.Set("")
 			st.enabled.Set(res.Want)
 			a.emitState()
 		}, nil)

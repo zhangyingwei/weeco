@@ -64,13 +64,28 @@ func cmdStart(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	// Probe the CLI version before creating or changing a run. The full doctor
+	// detection is not involved: one `herdr --version` call only.
+	if err := checkHerdrVersion(); err != nil {
+		return fail(err)
+	}
 	ctx, err := currentRuntime()
 	if err != nil {
 		return fail(err)
 	}
 
+	var run *store.Run
+	var m *store.Member
+	var candidates []config.Candidate
+	var workflow config.Workflow
+	var prompt []byte
+	var promptPath, exe string
+	var existing, newRun bool
+	// The registry lock covers resolution, validation and creation only. Slow
+	// Herdr work happens after it is released.
 	err = store.RuntimeLock(func() error {
-		run, alias, err := resolveRun(ctx, fs.value("run"))
+		var alias string
+		run, alias, err = resolveRun(ctx, fs.value("run"))
 		if errors.Is(err, errNoRun) && fs.value("run") == "" {
 			// A retired member pane must not become a recursive team lead.
 			runs, e := store.Runs()
@@ -78,8 +93,8 @@ func cmdStart(args []string) int {
 				return e
 			}
 			for _, prior := range runs {
-				for _, m := range prior.Members {
-					if sameMember(ctx, m) {
+				for _, member := range prior.Members {
+					if sameMember(ctx, member) {
 						return fmt.Errorf("member panes cannot recruit teams")
 					}
 				}
@@ -101,6 +116,7 @@ func cmdStart(args []string) int {
 			}
 			run = &store.Run{ID: id, LeadPane: ctx.Pane, LeadSession: ctx.Session, Workspace: ctx.Workspace, TabID: ctx.Tab, Dir: dir, TeamPane: teamPaneFlag, TeamWorkspace: teamWorkspace, TeamTab: teamTab, Members: map[string]*store.Member{}}
 			alias, err = "lead", nil
+			newRun = true
 		}
 		if err != nil {
 			return err
@@ -136,13 +152,17 @@ func cmdStart(args []string) int {
 			return err
 		}
 
-		candidates, level, workflow, err := resolveStartCandidates(run, artist, legacyAgent, levelFlag, modelFlag, agentFlag)
+		var level string
+		candidates, level, workflow, err = resolveStartCandidates(run, artist, legacyAgent, levelFlag, modelFlag, agentFlag)
 		if err != nil {
 			return err
 		}
 
 		old := run.Members[name]
 		if old != nil && !fs.bool("replace") {
+			if old.State == "starting" {
+				return fmt.Errorf("member %s is already starting; wait for `weeco status` to show it running", name)
+			}
 			if old.TaskSHA != sysutil.SHA256Bytes(task) || old.Role != role || !memberMatchesCandidates(old, candidates, level, artist) {
 				return fmt.Errorf("member %s already exists with different work, role, level or model; use send to change its work or --replace to change its agent", name)
 			}
@@ -153,6 +173,7 @@ func cmdStart(args []string) int {
 				return err
 			}
 			fmt.Printf("member: %s\nrun: %s\npane: %s\ntab: %s\nexisting: yes\nlevel: %s\nmodel: %s\ndir: %s\nteam_workspace: %s\n", name, run.ID, old.PaneID, displayDash(old.TabID), displayDash(old.Level), displayDash(old.Model), run.Dir, displayDash(run.TeamWorkspace))
+			existing = true
 			return nil
 		}
 		if fs.bool("replace") && old == nil {
@@ -188,7 +209,7 @@ func cmdStart(args []string) int {
 				}
 			}
 		}
-		m := &store.Member{Name: name, Kind: candidates[0].Agent, Role: role, TaskSHA: sysutil.SHA256Bytes(task), State: "starting", Turn: 1}
+		m = &store.Member{Name: name, Kind: candidates[0].Agent, Role: role, TaskSHA: sysutil.SHA256Bytes(task), State: "starting", Turn: 1}
 		if !artist && legacyAgent == "" {
 			m.Level = level
 		}
@@ -199,72 +220,125 @@ func cmdStart(args []string) int {
 		if err := sysutil.AtomicWrite(m.Task, task); err != nil {
 			return err
 		}
-		prompt, err := assets.Read(assets.MemberPrompt)
+		prompt, err = assets.Read(assets.MemberPrompt)
 		if err != nil {
 			return err
 		}
 		prompt = append(prompt, []byte(memberPolicyBlock(workflow, artist))...)
-		promptPath := filepath.Join(memberDir(run, m), "member-prompt.md")
+		promptPath = filepath.Join(memberDir(run, m), "member-prompt.md")
 		if err := sysutil.AtomicWrite(promptPath, prompt); err != nil {
 			return err
 		}
-		exe, err := os.Executable()
+		exe, err = os.Executable()
 		if err != nil || exe == "" {
 			exe = "weeco"
 		}
-		run.Members[name] = m
-		if err := store.SaveRun(run); err != nil {
-			return err
+		if newRun {
+			run.Members[name] = m
+			return store.SaveRun(run)
 		}
-
-		var failures []string
-		for _, candidate := range candidates {
-			attempt := store.Attempt{Agent: candidate.Agent, Model: candidate.Model, Effort: candidate.Effort, At: sysutil.NowISO()}
-			stop, startErr := tryStartMember(run, m, candidate, prompt, promptPath, exe, workflow.ReadyTimeoutMS)
-			if startErr != nil {
-				attempt.Error = startErr.Error()
-			}
-			m.Attempts = append(m.Attempts, attempt)
-			if startErr == nil {
-				if err := store.SaveRun(run); err != nil {
-					return err
-				}
-				fmt.Printf("run: %s\nmember: %s\nagent: %s\nkind: %s\nlevel: %s\nmodel: %s\neffort: %s\npane: %s\ntab: %s\nturn: %d\nattempts: %d\ndir: %s\nteam_workspace: %s\ntask: %s\n",
-					run.ID, m.Name, m.Agent, m.Kind, displayDash(m.Level), displayDash(m.Model), displayDash(m.Effort), m.PaneID, displayDash(m.TabID), m.Turn, len(m.Attempts), run.Dir, displayDash(run.TeamWorkspace), m.Task)
-				return nil
-			}
-			m.LastError = startErr.Error()
-			failures = append(failures, candidateLabel(candidate)+": "+startErr.Error())
-			if stop {
-				if m.State == "starting" {
-					m.State = "failed"
-				}
-				if err := store.SaveRun(run); err != nil {
-					return fmt.Errorf("%v; save failed: %w", startErr, err)
-				}
-				if m.PaneID != "" {
-					return fmt.Errorf("%v; member %s tab kept for inspection: %s", startErr, m.Name, m.TabID)
-				}
-				cleanupOwnedWorkspace(run)
-				return startErr
-			}
-			if err := store.SaveRun(run); err != nil {
-				return fmt.Errorf("%v; save failed: %w", startErr, err)
-			}
-		}
-		m.State = "failed"
-		m.PaneID, m.TabID, m.WorkspaceID, m.Session = "", "", "", ""
-		m.LastError = "all candidates failed: " + strings.Join(failures, "; ")
-		cleanupOwnedWorkspace(run)
-		if err := store.SaveRun(run); err != nil {
-			return fmt.Errorf("start failed: %s; save failed: %w", m.LastError, err)
-		}
-		return fmt.Errorf("start failed: %s", m.LastError)
+		// Add the member through the per-run lock so a concurrent status Seen
+		// update cannot overwrite a run record loaded before this member.
+		return addMemberToRun(run.ID, name, m)
 	})
 	if err != nil {
 		return fail(err)
 	}
-	return 0
+	if existing {
+		return 0
+	}
+
+	var failures []string
+	for _, candidate := range candidates {
+		attempt := store.Attempt{Agent: candidate.Agent, Model: candidate.Model, Effort: candidate.Effort}
+		stop, startErr := tryStartMember(run, m, candidate, prompt, promptPath, exe, workflow.ReadyTimeoutMS)
+		if startErr != nil {
+			attempt.Error = startErr.Error()
+		}
+		m.Attempts = append(m.Attempts, attempt)
+		if startErr == nil {
+			if err := commitStart(run, m); err != nil {
+				return fail(err)
+			}
+			fmt.Printf("run: %s\nmember: %s\nagent: %s\nkind: %s\nlevel: %s\nmodel: %s\neffort: %s\npane: %s\ntab: %s\nturn: %d\nattempts: %d\ndir: %s\nteam_workspace: %s\ntask: %s\n",
+				run.ID, m.Name, m.Agent, m.Kind, displayDash(m.Level), displayDash(m.Model), displayDash(m.Effort), m.PaneID, displayDash(m.TabID), m.Turn, len(m.Attempts), run.Dir, displayDash(run.TeamWorkspace), m.Task)
+			return 0
+		}
+		m.LastError = startErr.Error()
+		failures = append(failures, candidateLabel(candidate)+": "+startErr.Error())
+		if stop {
+			if m.State == "starting" {
+				m.State = "failed"
+			}
+			if err := commitStart(run, m); err != nil {
+				return fail(fmt.Errorf("%v; save failed: %w", startErr, err))
+			}
+			if m.PaneID != "" {
+				return fail(fmt.Errorf("%v; member %s tab kept for inspection: %s", startErr, m.Name, m.TabID))
+			}
+			if err := cleanupAndClearOwnedWorkspace(run.ID); err != nil {
+				return fail(fmt.Errorf("%v; cleanup: %w", startErr, err))
+			}
+			if err := commitStart(run, m); err != nil {
+				return fail(fmt.Errorf("%v; save failed: %w", startErr, err))
+			}
+			return fail(startErr)
+		}
+		if err := commitStart(run, m); err != nil {
+			return fail(fmt.Errorf("%v; save failed: %w", startErr, err))
+		}
+	}
+	m.State = "failed"
+	m.PaneID, m.TabID, m.WorkspaceID, m.Session = "", "", "", ""
+	m.LastError = "all candidates failed: " + strings.Join(failures, "; ")
+	if err := cleanupAndClearOwnedWorkspace(run.ID); err != nil {
+		return fail(fmt.Errorf("start failed: %s; cleanup: %w", m.LastError, err))
+	}
+	if err := commitStart(run, m); err != nil {
+		return fail(fmt.Errorf("start failed: %s; save failed: %w", m.LastError, err))
+	}
+	return fail(fmt.Errorf("start failed: %s", m.LastError))
+}
+
+// addMemberToRun inserts a member only while the run is open. The check and
+// the write share the per-run lock, so a concurrent close cannot leave a
+// starting member inside a closed run.
+func addMemberToRun(runID, name string, m *store.Member) error {
+	return store.UpdateRun(runID, func(latest *store.Run) error {
+		if latest.Closed {
+			return fmt.Errorf("run %s is closed", runID)
+		}
+		latest.Members[name] = m
+		return nil
+	})
+}
+
+// commitStart persists only the member fields start owns; the run-level team
+// layout is written solely by acquireMemberTab and the cleanup helper. The
+// record is reloaded under its lock first, so a concurrent status Seen update
+// or a report that already arrived is never overwritten. Member state fields
+// are applied only while the member is still starting or running.
+func commitStart(run *store.Run, m *store.Member) error {
+	return store.UpdateRun(run.ID, func(latest *store.Run) error {
+		if latest.Closed {
+			return fmt.Errorf("run %s is closed", run.ID)
+		}
+		target := latest.Members[m.Name]
+		if target == nil {
+			return fmt.Errorf("member %s disappeared", m.Name)
+		}
+		target.Agent, target.Kind, target.Model, target.Effort = m.Agent, m.Kind, m.Model, m.Effort
+		target.Attempts = append([]store.Attempt(nil), m.Attempts...)
+		// A member closed by a concurrent close --cancel must never have its
+		// pane identity revived; cleanup relies on these fields staying empty.
+		if target.State == "starting" || target.State == "running" {
+			target.PaneID, target.TabID, target.WorkspaceID, target.Session = m.PaneID, m.TabID, m.WorkspaceID, m.Session
+			target.State = m.State
+			target.LastError = m.LastError
+			target.Delivery = m.Delivery
+		}
+		return nil
+	})
 }
 
 func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, model, agent string) ([]config.Candidate, string, config.Workflow, error) {
@@ -360,7 +434,9 @@ func effortOrNone(effort string) string {
 }
 
 // tryStartMember performs one candidate attempt. stop means the pane must be
-// kept for inspection and no further candidate should be tried.
+// kept for inspection and no further candidate should be tried. Every Herdr
+// call below runs without holding the run lock; results are committed through
+// commitStart in short locked sections.
 func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate, prompt []byte, promptPath, exe string, readyTimeoutMS int) (stop bool, err error) {
 	m.Kind, m.Model, m.Effort = candidate.Agent, candidate.Model, candidate.Effort
 	if _, err := exec.LookPath(candidate.Agent); err != nil {
@@ -401,11 +477,8 @@ func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate,
 		return true, err
 	}
 	m.Agent = agentName
-	_, pane, err := openMemberTab(run, m)
+	pane, err := acquireMemberTab(run, m)
 	if err != nil {
-		return true, err
-	}
-	if err := store.SaveRun(run); err != nil {
 		return true, err
 	}
 	if err := herdr.AgentStart(m.Agent, pane, candidate.Agent, readyTimeoutMS, nativeArgs); err != nil {
@@ -416,12 +489,18 @@ func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate,
 		if closeErr := closeMemberTab(m); closeErr != nil {
 			return true, fmt.Errorf("%v; close tab: %w", err, closeErr)
 		}
+		if commitErr := commitStart(run, m); commitErr != nil {
+			return true, fmt.Errorf("%v; save: %w", err, commitErr)
+		}
 		return false, err
 	}
 	agents, err := herdr.List("agent", "")
 	if err != nil {
 		if closeErr := closeMemberTab(m); closeErr != nil {
 			return true, fmt.Errorf("%v; close tab: %w", err, closeErr)
+		}
+		if commitErr := commitStart(run, m); commitErr != nil {
+			return true, fmt.Errorf("%v; save: %w", err, commitErr)
 		}
 		return false, err
 	}
@@ -430,6 +509,9 @@ func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate,
 		if closeErr := closeMemberTab(m); closeErr != nil {
 			return true, fmt.Errorf("agent start returned without a matching live session; close tab: %w", closeErr)
 		}
+		if commitErr := commitStart(run, m); commitErr != nil {
+			return true, fmt.Errorf("agent start returned without a matching live session; save: %w", commitErr)
+		}
 		return false, fmt.Errorf("agent start returned without a matching live session")
 	}
 	session, agentNameLive := herdr.Session(a), herdr.String(a, "name")
@@ -437,16 +519,22 @@ func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate,
 		if closeErr := closeMemberTab(m); closeErr != nil {
 			return true, fmt.Errorf("agent start returned a different agent name; close tab: %w", closeErr)
 		}
+		if commitErr := commitStart(run, m); commitErr != nil {
+			return true, fmt.Errorf("agent start returned a different agent name; save: %w", commitErr)
+		}
 		return false, fmt.Errorf("agent start returned a different agent name")
 	}
 	if session == "" && (candidate.Agent == "claude" || agentNameLive == "") {
 		if closeErr := closeMemberTab(m); closeErr != nil {
 			return true, fmt.Errorf("agent start returned without a matching live session; close tab: %w", closeErr)
 		}
+		if commitErr := commitStart(run, m); commitErr != nil {
+			return true, fmt.Errorf("agent start returned without a matching live session; save: %w", commitErr)
+		}
 		return false, fmt.Errorf("agent start returned without a matching live session")
 	}
 	m.Session, m.State = session, "running"
-	if err := store.SaveRun(run); err != nil {
+	if err := commitStart(run, m); err != nil {
 		return true, err
 	}
 
@@ -459,10 +547,16 @@ func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate,
 		m.LastError = err.Error()
 		var commandErr *herdr.CommandError
 		if errors.As(err, &commandErr) && commandErr.Code == "agent_blocked" {
+			if commitErr := commitStart(run, m); commitErr != nil {
+				return true, fmt.Errorf("%v; save: %w", err, commitErr)
+			}
 			return true, err
 		}
 		if closeErr := closeMemberTab(m); closeErr != nil {
 			return true, fmt.Errorf("%v; close tab: %w", err, closeErr)
+		}
+		if commitErr := commitStart(run, m); commitErr != nil {
+			return true, fmt.Errorf("%v; save: %w", err, commitErr)
 		}
 		return true, err
 	}
@@ -473,9 +567,11 @@ func tryStartMember(run *store.Run, m *store.Member, candidate config.Candidate,
 	if err := herdr.AgentWait(pane, []string{"working"}, 15*time.Second); err != nil {
 		m.State = "running"
 		m.LastError = "task delivery not confirmed: " + err.Error()
+		m.Delivery = "pending"
 		return true, fmt.Errorf("task delivery not confirmed: %v", err)
 	}
 	m.LastError = ""
+	m.Delivery = ""
 	return false, nil
 }
 
@@ -487,6 +583,56 @@ func stopStartError(err error) bool {
 		}
 	}
 	return false
+}
+
+// acquireMemberTab reserves the run's team layout and opens this member's tab
+// under the run lock. Two concurrent starts therefore adopt the same owned
+// workspace instead of each creating one, and the member's pane identity is
+// saved together with the layout. AgentStart/AgentWait/AgentPrompt stay
+// outside the lock.
+func acquireMemberTab(run *store.Run, m *store.Member) (pane string, err error) {
+	err = store.RunLock(run.ID, func() error {
+		latest, err := store.LoadRun(run.ID)
+		if err != nil {
+			return err
+		}
+		if latest.Closed {
+			return fmt.Errorf("run %s is closed", run.ID)
+		}
+		if existing := latest.Members[m.Name]; existing != nil && existing.State == "closed" {
+			return fmt.Errorf("member %s is closed", m.Name)
+		}
+		// Adopt the layout from disk, not the start-time snapshot, so a
+		// concurrent start's workspace is reused.
+		run.TeamWorkspace, run.TeamWorkspaceOwned = latest.TeamWorkspace, latest.TeamWorkspaceOwned
+		run.TeamPane, run.TeamTab = latest.TeamPane, latest.TeamTab
+		_, openedPane, err := openMemberTab(run, m)
+		if err != nil {
+			// A workspace created before the failure has no member tab to use
+			// it; close it here because the layout was never persisted.
+			if run.TeamWorkspace != latest.TeamWorkspace && run.TeamWorkspaceOwned {
+				if closeErr := herdr.WorkspaceClose(run.TeamWorkspace); closeErr == nil || herdr.IsNotFound(closeErr) {
+					run.TeamWorkspace, run.TeamWorkspaceOwned = "", false
+					run.TeamPane, run.TeamTab = "", ""
+				}
+			}
+			return err
+		}
+		target := latest.Members[m.Name]
+		if target == nil {
+			return fmt.Errorf("member %s disappeared", m.Name)
+		}
+		target.Agent, target.Kind, target.Model, target.Effort = m.Agent, m.Kind, m.Model, m.Effort
+		target.PaneID, target.TabID, target.WorkspaceID, target.Session = m.PaneID, m.TabID, m.WorkspaceID, m.Session
+		latest.TeamWorkspace, latest.TeamWorkspaceOwned = run.TeamWorkspace, run.TeamWorkspaceOwned
+		latest.TeamPane, latest.TeamTab = run.TeamPane, run.TeamTab
+		if err := store.SaveRun(latest); err != nil {
+			return err
+		}
+		pane = openedPane
+		return nil
+	})
+	return pane, err
 }
 
 // openMemberTab gives a member a full-width tab. The first member of an owned
@@ -539,21 +685,34 @@ func closeMemberTab(m *store.Member) error {
 }
 
 // cleanupOwnedWorkspace removes a workspace weeco created when no member tab
-// remains. Borrowed (worktree) workspaces are never closed.
-func cleanupOwnedWorkspace(run *store.Run) {
+// remains. Borrowed (worktree) workspaces are never closed. A failed Herdr
+// close is returned so the caller can keep the run record and retry.
+func cleanupOwnedWorkspace(run *store.Run) error {
 	if !run.TeamWorkspaceOwned || run.TeamWorkspace == "" {
-		return
+		return nil
 	}
 	for _, m := range run.Members {
 		if m.TabID != "" {
-			return
+			return nil
 		}
 	}
 	if err := herdr.WorkspaceClose(run.TeamWorkspace); err != nil && !herdr.IsNotFound(err) {
-		return
+		return fmt.Errorf("close workspace %s: %w", run.TeamWorkspace, err)
 	}
 	run.TeamWorkspace, run.TeamWorkspaceOwned = "", false
 	run.TeamTab, run.TeamPane = "", ""
+	return nil
+}
+
+// cleanupAndClearOwnedWorkspace closes the owned workspace and clears the
+// recorded layout in one per-run critical section. A concurrent start either
+// waits here and creates a fresh workspace afterwards, or already holds the
+// lock; it can never open a tab inside a workspace being closed. A failed
+// Herdr close returns an error and leaves the layout on disk for retry.
+func cleanupAndClearOwnedWorkspace(runID string) error {
+	return store.UpdateRun(runID, func(run *store.Run) error {
+		return cleanupOwnedWorkspace(run)
+	})
 }
 
 func newAgentName() (string, error) {

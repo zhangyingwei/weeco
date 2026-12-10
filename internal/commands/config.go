@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"weeco/internal/config"
-	"weeco/internal/desktop"
 	"weeco/internal/sysutil"
 )
 
@@ -60,6 +60,9 @@ func configInit(args []string) int {
 			return fail(fmt.Errorf("unknown flag --%s", name))
 		}
 	}
+	if len(fs.positionals) > 0 {
+		return fail(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.positionals, " ")))
+	}
 	if fs.bool("project") {
 		return fail(fmt.Errorf("project configuration is not supported in v1; %s is ignored. Write the global file %s instead",
 			filepath.Join(".weeco", "config.json"), config.GlobalPath()))
@@ -67,6 +70,11 @@ func configInit(args []string) int {
 	path := config.GlobalPath()
 	if _, err := os.Stat(path); err == nil && !fs.bool("force") {
 		return fail(fmt.Errorf("%s already exists; use --force to replace it", path))
+	}
+	if fs.bool("force") {
+		if err := config.BackupFile(path); err != nil {
+			return fail(err)
+		}
 	}
 	if err := sysutil.AtomicWrite(path, config.Template()); err != nil {
 		return fail(err)
@@ -85,6 +93,9 @@ func configCheck(args []string) int {
 			return fail(fmt.Errorf("unknown flag --%s", name))
 		}
 	}
+	if len(fs.positionals) > 0 {
+		return fail(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.positionals, " ")))
+	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return fail(err)
@@ -99,7 +110,7 @@ func configCheck(args []string) int {
 }
 
 func configMigrate(args []string) int {
-	jsonOut := hasFlag(args, "--json")
+	jsonOut := jsonRequested(args)
 	fs, err := parseFlags(args, map[string]bool{"project": true})
 	if err != nil {
 		return failJSONIf(jsonOut, err)
@@ -113,6 +124,9 @@ func configMigrate(args []string) int {
 		fmt.Println("usage: weeco config migrate --project PATH [--json]")
 		return 0
 	}
+	if len(fs.positionals) > 0 {
+		return failJSONIf(jsonOut, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.positionals, " ")))
+	}
 	project := fs.value("project")
 	if project == "" {
 		return failJSONIf(jsonOut, fmt.Errorf("--project is required (project directory or .weeco/config.json)"))
@@ -125,7 +139,7 @@ func configMigrate(args []string) int {
 			SchemaVersion int    `json:"schema_version"`
 			Migrated      string `json:"migrated"`
 			Global        string `json:"global"`
-		}{desktop.SchemaVersion, project, config.GlobalPath()})
+		}{commandSchemaVersion, project, config.GlobalPath()})
 	}
 	fmt.Printf("migrated: %s -> %s\n", project, config.GlobalPath())
 	return 0

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"weeco/internal/config"
-	"weeco/internal/desktop"
 )
 
 func cmdPolicy(args []string) int {
@@ -28,7 +27,7 @@ func cmdPolicy(args []string) int {
 }
 
 func policyShow(args []string) int {
-	jsonOut := hasFlag(args, "--json")
+	jsonOut := jsonRequested(args)
 	fs, err := parseFlags(args, map[string]bool{})
 	if err != nil {
 		return failJSONIf(jsonOut, err)
@@ -41,6 +40,9 @@ func policyShow(args []string) int {
 	if helpRequested(fs) {
 		fmt.Println("usage: weeco policy show [--json]")
 		return 0
+	}
+	if len(fs.positionals) > 0 {
+		return failJSONIf(jsonOut, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.positionals, " ")))
 	}
 	cfg, err := config.LoadGlobal()
 	if err != nil {
@@ -56,7 +58,7 @@ func policyShow(args []string) int {
 			SchemaVersion int             `json:"schema_version"`
 			Source        []string        `json:"source"`
 			Policy        config.Workflow `json:"policy"`
-		}{desktop.SchemaVersion, source, workflow})
+		}{commandSchemaVersion, source, workflow})
 	}
 	fmt.Printf("source: %s\n", strings.Join(source, " + "))
 	fmt.Print(workflow.Describe())

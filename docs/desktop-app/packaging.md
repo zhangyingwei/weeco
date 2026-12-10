@@ -83,9 +83,9 @@ App 侧读取顺序固定：
 {
   "schema": 1,
   "appVersion": "1.0.2",
-  "cliVersion": "0.12.2",
-  "skillsVersion": "0.12.2",
-  "skillsHash": "1830ade02449..."
+  "cliVersion": "0.12.3",
+  "skillsVersion": "0.12.3",
+  "skillsHash": "<构建时计算的 64 位十六进制>"
 }
 ```
 
@@ -156,8 +156,8 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 - App 安装器调用 `weeco install` 时不传 `--bin-dir`，默认目录就是上者；`WEECO_BIN_DIR` 只作为显式覆盖。
 - App 首次启动的 `ensureInstall` 和 `weeco install` 会把默认 shim 目录追加到当前用户 Path（`HKCU\Environment\Path`）：只追加、不删除，保留 REG_SZ/REG_EXPAND_SZ 类型，广播 `WM_SETTINGCHANGE`，并同步当前进程 PATH，使重检立即生效。
 - NSIS 安装器通过 `windows.installerInclude: installer.nsh` 在 `customInstall` 运行内置 CLI 的 `install`，安装完成即写入 CLI、技能源和用户 Path，不依赖首次启动；CLI 安装失败时回退到 `Weeco.exe --register-path`。便携包和 App 升级由运行时安装步骤补上。
-- `WEECO_BIN_DIR`、`--bin-dir` 和 `--no-path` 不自动注册；注册失败时保留可复制命令。weeco 绝不写系统 Path，也不改 shell profile。
-- PATH 注册只是终端便利：App 的 `/weeco` 技能始终通过绝对路径（`~/.weeco/bin/weeco[.exe]`）调用 CLI，注册失败也不会阻断 App 工作流，App 不再显示“weeco 不在 PATH”告警。
+- `WEECO_BIN_DIR`、`--bin-dir` 和 `--no-path` 不自动注册；注册失败不阻断安装，只在诊断中显示“终端 PATH 未更新（不影响 App）”并保留原始错误。weeco 绝不写系统 Path，也不改 shell profile。
+- PATH 注册只是终端便利：App 的 `/weeco` 技能始终通过绝对路径（`~/.weeco/bin/weeco[.exe]`）调用 CLI，注册失败也不会阻断 App 工作流。App 不以“weeco 不在 PATH”要求用户处理；注册失败只显示一条“终端 PATH 未更新（不影响 App）”的诊断提示，原始错误放在详情里，重新检测会自动重试注册。
 - 卸载 App 不删除 `~/.weeco`、`%LOCALAPPDATA%\Weeco\bin` 或用户 Path 项：CLI 与技能源独立于 App 保留，仍可单独使用。
 
 ## 7. MyGo updater
@@ -182,10 +182,10 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 }
 ```
 
-- `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.0.2`，不与 CLI 的 `v0.12.3` 冲突；MyGo 通过 prefix 找最新的桌面 release。
+- `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.0.2`，不会与旧 CLI 标签（`v0.12.x`）混淆；MyGo 通过 prefix 找最新的桌面 release。独立 CLI release 已停发，CLI 随 App 发布。
 - **普通构建不需要私钥**：没有 `MYGO_UPDATER_PRIVATE_KEY`（或仓库外的 `updates.privateKey`）时，`mygo build` 输出 `Not signing an update: set MYGO_UPDATER_PRIVATE_KEY or updates.privateKey`，仍正常产出 App、DMG、Windows 安装包、Linux 包；只是不产签名更新归档。`make desktop-build` / `make desktop-dist` 因此可离线复现。
 - 发布构建：设置 `MYGO_UPDATER_PRIVATE_KEY`（CI secret）后执行 `go tool mygo build -platform ... -upload`，生成签名归档、`update-<target>.json`、delta，并上传到该版本 GitHub release（草稿）或 `updates.s3` 桶。
-- 首次发布前：仓库没有任何 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“还没有可用的桌面版本（UPD-404）”；发布 `desktop-v<app version>` 后才生效。
+- 历史条件（1.0.0 发布前）：仓库没有 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“还没有可用的桌面版本（UPD-404）”。`desktop-v1.0.0`、`desktop-v1.0.1`、`desktop-v1.0.2` 均已发布并带 `update-*.json`，当前读者不应再把 UPD-404 当成现状。
 - 更新发现不依赖 GitHub REST API：App 通过 `https://github.com/zhangyingwei/weeco/releases.atom` 找到最新的 `desktop-v*`（跳过含 `-` 的预发布标签），再下载该 release 的签名清单 `update-<target>.json`。这样不会触发未认证 REST API 的 60 次/小时限流。
 - 更新窗口固定简体中文；检查/下载失败统一输出「错误码 + 中文说明 + 截断后的原始错误」，码表见 `desktop/update_source.go`（`UPD-101` 网络、`UPD-102` 超时、`UPD-403` 访问被拒/限流、`UPD-404` 无桌面版本、`UPD-500` 服务异常、`UPD-901` 清单异常、`UPD-902` 下载失败、`UPD-903` 不安全地址）。
 - 顺序：先跑 `make desktop-check`/`make desktop-dist`，再改 `mygo.json` 的 app 版本并打 `desktop-v<app version>` 标签；App 与 CLI 的版本各自独立。
@@ -194,7 +194,7 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 
 ## 8. CI 草案
 
-`.github/workflows/desktop.yml` 在 macOS、Windows、Linux 上跑 `check` + 本机 `build`，并上传 `desktop/build/`。正式发布 job 未启用自动上传；需要时手动执行上面的 `-upload` 命令，密钥用仓库 secret 注入。
+`.github/workflows/desktop.yml` 在 `macos-15`、`ubuntu-24.04`、`windows-latest` 三个平台运行：三平台都跑根模块 `go vet ./...`、`cd desktop && go test ./...`、`cd desktop && go vet ./...`、`cd desktop && go tool mygo vet .`；根模块 `go test ./...` 只在 unix 运行（测试会构建 fake Herdr 二进制并依赖 POSIX shell）。随后 unix 跑 `make desktop-build`、Windows 跑 `scripts/desktop-build.ps1 build`，三平台都上传 `desktop/build/`。正式发布 job 未启用自动上传；需要时手动执行上面的 `-upload` 命令，密钥用仓库 secret 注入。
 
 CI 注意：
 
@@ -224,15 +224,18 @@ xvfb-run -a ./desktop/build/linux-amd64/weeco
 - 三个 family 都有各自的 OFL 文件；字体 README 记录来源和许可。`go test ./internal/appfont` 验证 family 已注册。
 - 未满足：没有做字体渲染的像素对比，也没有验证 Windows/Linux 实机上的字重观感。
 
-已做冒烟：Ubuntu 24.04（linux/amd64 容器，Rosetta 模拟）+ GTK 4.14.5 + Xvfb，挂载 `desktop/build/linux-amd64` 后运行 App，10 秒未退出（timeout 124），只有缺少 dbus session 的 Gtk-WARNING，没有致命错误。该次冒烟使用 16:5x 的 App 构建；最终构建复跑容器时，`apt-get update` 阶段被 SIGKILL（exit 137，宿主 Docker 2 核/7.8 GB），未触及 App 二进制，不能算作最终二进制的 Linux 冒烟。未验证：Wayland、真实桌面环境、linux/arm64 运行。
+已做冒烟（2026-12-08 记录，文档自述，未保存原始日志）：Ubuntu 24.04（linux/amd64 容器，Rosetta 模拟）+ GTK 4.14.5 + Xvfb，挂载 `desktop/build/linux-amd64` 后运行 App，10 秒未退出（timeout 124），只有缺少 dbus session 的 Gtk-WARNING，没有致命错误。该次冒烟使用 16:5x 的 App 构建；最终构建复跑容器时，`apt-get update` 阶段被 SIGKILL（exit 137，宿主 Docker 2 核/7.8 GB），未触及 App 二进制，不能算作最终二进制的 Linux 冒烟。未验证：Wayland、真实桌面环境、linux/arm64 运行。
 
 ## 10. Windows 验证状态
 
-目标机 `10.222.0.11` 是 Windows，但本机 SSH 公钥被拒绝（`Permission denied (publickey,password,keyboard-interactive)`），历史审计也记录该机没有可用 SSH。因此：
+Windows 涉及两台机器：`10.222.0.11` 的 SSH 公钥被拒绝（`Permission denied (publickey,password,keyboard-interactive)`），历史审计也记录该机没有可用 SSH；`10.222.1.86` 有旧包的人工实机记录。
 
-- 已完成：`windows/amd64`、`windows/arm64` 交叉编译，资源与版本检查，产物结构核验；本机安装 NSIS 3.13 后生成了 `weeco-setup-1.0.0-amd64.exe`（4.9 MB）与 `weeco-setup-1.0.0-arm64.exe`（4.2 MB）。
+以下是历史记录（文档自述，日期/命令/原始输出未留存），不代表当前包在对应平台已复验；当前开发机只在 macOS 构建/测试，CI 在三平台运行测试/构建（见 §8），但未在 Windows/Linux 启动 App 或实机复验。因此：
+
+- 已完成（历史记录，文档自述）：`windows/amd64`、`windows/arm64` 交叉编译，资源与版本检查，产物结构核验；本机安装 NSIS 3.13 后生成过 `weeco-setup-1.0.0-*.exe`。实际字节以 release 资产为准：`weeco-setup-1.0.0-amd64.exe` 16,758,325、`weeco-setup-1.0.0-arm64.exe` 15,424,206（`gh release view desktop-v1.0.0`，2026-12-10 查询）。
 - 探测结果：`ssh`（22 端口开放）返回 `Permission denied (publickey,password,keyboard-interactive)`；445 开放但 `smbutil view -N` 返回 authentication error；5985/3389 关闭或过滤。
-- 待复验：新版 App/CLI 在 Windows 安装时写入当前用户 Path 的注册表实现（旧包验证时 PATH 未自动写入）；启动 App、首次安装到 `%LOCALAPPDATA%\Weeco\bin`、junction 链接与 PATH 可见性已在 10.222.1.86 验证过旧包。
+- 另一台 Windows `10.222.1.86`（Windows 10.0.26200）有旧包的人工实机记录：安装/升级、首次安装到 `%LOCALAPPDATA%\Weeco\bin`、junction 链接/取消/重检、配置保存与重启持久化、CLI status/config、更新检查错误对话框（`architecture.md` 第 8 节，文档自述）。日期、命令与原始输出未留存；仅作历史记录，不代表当前包已验证。
+- 待复验：新版 App/CLI 在 Windows 安装时写入当前用户 Path 的注册表实现（旧包验证时 PATH 未自动写入）；新包在新 PATH 实现下的安装、junction 与更新路径都未在 Windows 复验。
 - 需要：可用的 SSH 账户/密钥（或远程桌面手工执行），以及 NSIS（或接受无安装包的绿色版验证）。
 
 拿到访问方式后执行：
@@ -242,7 +245,7 @@ xvfb-run -a ./desktop/build/linux-amd64/weeco
 git clone <repo>; cd <repo>
 go build -o weeco.exe ./cmd/weeco
 .\weeco.exe version
-# 或运行构建好的 Weeco.exe / weeco-setup-1.0.0-amd64.exe
+# 或运行构建好的 Weeco.exe / weeco-setup-<version>-amd64.exe
 # 验证：
 Test-Path "$env:LOCALAPPDATA\Weeco\bin\weeco.exe"
 Get-Command weeco
@@ -254,27 +257,38 @@ Get-Item "$env:USERPROFILE\.claude\skills\weeco" | Select-Object LinkType,Target
 - MyGo 仍是 beta.9，构建/资源/更新接口可能变化；升级版本需要重跑本文件的命令与 `check`。
 - 技能哈希算法由本仓库定义；`internal/skills` 的 `install.json` 若用不同算法，需要在 App/Install 合并时统一。
 - `verify` 不打开 DMG/安装包/`.deb` 逐个解包，只核对构建目录中的实际 App 资源。
-- Windows 无真机验证；Linux 只在 Xvfb/amd64 容器里做过启动冒烟，未在真实桌面与 arm64 上运行。见第 9、10 节。
+- Windows：`10.222.1.86` 只有旧包的人工实机记录；`10.222.0.11` 无可用 SSH，新实现未在 Windows 实机复验。Linux 只在 Xvfb/amd64 容器里做过启动冒烟（且最终构建复跑失败），未在真实桌面与 arm64 上运行。见第 9、10 节。
 
-## 12. 本机实测（2026-12-08，macOS 26.2 arm64，Go 1.27.3）
+## 12. 构建记录与产物尺寸
+
+### 历史 1.0.0 本机记录（2026-12-08，macOS 26.2 arm64，Go 1.27.3）
 
 ```bash
 make desktop-dist
 ```
 
-`desktoppack check` 通过：app=1.0.0，cli=0.12.2，skill=0.12.2（sha256 1830ade0…）；6 个平台目录的 build info 与侧车哈希一致；宿主 CLI 输出 `weeco 0.12.2`。`desktoppack verify` 通过 5 个构建目标（darwin/universal 的两个 slice 均在）。
+文档自述、未保存原始日志：`desktoppack check` 通过（app=1.0.0，cli=0.12.2，skill=0.12.2，sha256 `1830ade0…`）；6 个平台目录的 build info 与侧车哈希一致；宿主 CLI 输出 `weeco 0.12.2`；`desktoppack verify` 通过 5 个构建目标（darwin/universal 的两个 slice 均在）。App 启动冒烟：单实例逻辑会激活旧窗口并退出 0（不是崩溃）；`open -n Weeco.app` 强开新实例后 4 秒仍在运行，随后手动结束；App 首次运行安装的 CLI sha256 与 universal 资源一致；ad hoc 签名 `codesign --verify --deep --strict` 通过。重复 `stage` 两次 CLI 哈希相同（`-trimpath`，同一提交）。
 
-| 产物 | 字节 |
+该次本地 `desktop/build/` 已不存在，本地字节数无法复核。下面的尺寸来自 `desktop-v1.0.0` release 资产，不是构建目录：
+
+| `desktop-v1.0.0` 资产 | 字节 |
 |---|---|
-| `darwin-universal/Weeco.app`（主程序） | 35,749,008 |
-| `darwin-universal/weeco-1.0.0.dmg` | 13,634,048 |
-| `windows-amd64/Weeco.exe` | 19,011,584 |
-| `windows-amd64/weeco-setup-1.0.0-amd64.exe` | 7,246,997 |
-| `windows-arm64/weeco-setup-1.0.0-arm64.exe` | 6,127,353 |
-| `linux-amd64/weeco` | 18,055,431 |
-| `linux-amd64/weeco_1.0.0_amd64.deb` | 9,308,072 |
-| `linux-amd64/weeco-1.0.0-linux-amd64.tar.gz` | 9,313,615 |
+| `weeco-1.0.0.dmg` | 25,910,272 |
+| `weeco-setup-1.0.0-amd64.exe` | 16,758,325 |
+| `weeco-setup-1.0.0-arm64.exe` | 15,424,206 |
+| `weeco_1.0.0_amd64.deb` | 22,501,816 |
+| `weeco-1.0.0-linux-amd64.tar.gz` | 22,512,016 |
 
-App 启动冒烟：本机已有同 identifier 的实例时，直接运行会让单实例逻辑激活旧窗口并退出 0（不是崩溃）。用 `open -n Weeco.app` 强开新实例，universal App 4 秒后仍在运行，随后手动结束。App 首次运行把内置 CLI 安装到 `~/.weeco/bin/weeco`，其 sha256 为 `384a8331eaa4…`，与 universal 资源里的 CLI 完全一致；`~/.weeco/skills/weeco/` 也得到 12,051 与 2,649 字节的技能文件。ad hoc 签名 `codesign --verify --deep --strict` 通过；Gatekeeper 仍会拦截其他机器上的拷贝。
+查询方式：`gh release view desktop-v1.0.0 --json assets`（2026-12-10）。
 
-重复执行 `stage` 两次，CLI 哈希相同（`-trimpath`，同一提交）。
+### 当前 1.0.2 release 资产
+
+| `desktop-v1.0.2` 资产 | 字节 |
+|---|---|
+| `weeco-1.0.2.dmg` | 25,963,520 |
+| `weeco-setup-1.0.2-amd64.exe` | 16,788,128 |
+| `weeco-setup-1.0.2-arm64.exe` | 15,445,772 |
+| `weeco_1.0.2_amd64.deb` | 22,539,930 |
+| `weeco-1.0.2-linux-amd64.tar.gz` | 22,549,385 |
+
+查询方式：`gh release view desktop-v1.0.2 --json assets`（2026-12-10）。本地 `make desktop-dist` 的 1.0.2 产物字节未留存，不在此处声明。

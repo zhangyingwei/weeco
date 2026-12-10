@@ -142,6 +142,48 @@ func TestRealServicesInstallFailureIsBlocker(t *testing.T) {
 	if rep.Findings[0].Summary == "" {
 		t.Errorf("blocker has no reason")
 	}
+	if !strings.Contains(rep.Findings[0].Summary, "安装内置的 weeco CLI 与技能源失败") {
+		t.Errorf("blocker summary is not a Chinese, actionable sentence: %q", rep.Findings[0].Summary)
+	}
+	if strings.Contains(rep.Findings[0].Summary, "bundled version.json") {
+		t.Errorf("blocker summary leaks the raw error: %q", rep.Findings[0].Summary)
+	}
+	if !strings.Contains(rep.Findings[0].Detail, "bundled version.json") {
+		t.Errorf("blocker detail lost the original error: %q", rep.Findings[0].Detail)
+	}
+}
+
+func TestPathRegistrationFailureIsVisible(t *testing.T) {
+	isolateHome(t)
+	old := registerUserPath
+	t.Cleanup(func() { registerUserPath = old })
+	registerUserPath = func(string) (bool, error) {
+		return false, errors.New("access is denied")
+	}
+	svc := RealServices(RealOptions{
+		ResourcesDir: fixture(t, "9.9.9"),
+		AppVersion:   "1.0.0",
+		Runner:       fakeRunner{},
+	})
+	rep, err := svc.Detector.Detect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding := findFinding(rep.Findings, "install.path")
+	if finding == nil {
+		t.Fatalf("PATH registration failure is invisible: %+v", rep.Findings)
+	}
+	if finding.Severity != SeverityWarning || !strings.Contains(finding.Summary, "不影响 App") {
+		t.Errorf("PATH finding should be visible but non-blocking: %+v", finding)
+	}
+	for _, unwanted := range []string{"请手动", "weeco install", "手动把"} {
+		if strings.Contains(finding.Summary, unwanted) {
+			t.Errorf("PATH finding asks the user to configure PATH (%q): %+v", unwanted, finding)
+		}
+	}
+	if strings.Contains(finding.Summary, "access is denied") || !strings.Contains(finding.Detail, "access is denied") {
+		t.Errorf("raw error not kept in Detail only: summary %q detail %q", finding.Summary, finding.Detail)
+	}
 }
 
 func TestRealServicesSecondInstallIsUnchanged(t *testing.T) {
@@ -252,47 +294,13 @@ func TestRealDetectReinstallsMissingSource(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(source, "SKILL.md")); err != nil {
 		t.Fatalf("recheck did not reinstall the skill source: %v", err)
 	}
-	for _, status := range rep.Skills {
-		if status.State == SkillSourceMissing {
-			t.Errorf("%s still reports source_missing after reinstall", status.Agent)
+	for _, agent := range rep.Agents {
+		if agent.Skill.State == SkillSourceMissing {
+			t.Errorf("%s still reports source_missing after reinstall", agent.ID)
 		}
 	}
 	if hasFinding(rep.Findings, "install.path") {
 		t.Errorf("a reinstalled source must not bring back a PATH problem: %+v", rep.Findings)
-	}
-}
-
-func TestRealSkillsDiff(t *testing.T) {
-	isolateHome(t)
-	if _, err := ensureInstall(mustSource(t, fixture(t, "9.9.9"))); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(os.Getenv("HOME"), ".codex", "skills", "weeco")
-	if err := os.MkdirAll(link, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(link, "SKILL.md"), []byte("local\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(link, "local.txt"), []byte("mine\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	diff, err := realSkills{}.Diff("codex")
-	if err != nil {
-		t.Fatal(err)
-	}
-	states := map[string]SkillDiffState{}
-	for _, entry := range diff.Entries {
-		states[entry.Name] = entry.State
-	}
-	if states["SKILL.md"] != DiffDifferent {
-		t.Errorf("SKILL.md = %s", states["SKILL.md"])
-	}
-	if states["member-prompt.md"] != DiffOnlySource {
-		t.Errorf("member-prompt.md = %s", states["member-prompt.md"])
-	}
-	if states["local.txt"] != DiffOnlyLocal {
-		t.Errorf("local.txt = %s", states["local.txt"])
 	}
 }
 
@@ -324,10 +332,24 @@ func TestRealSkillsConflictBackupAndUnlink(t *testing.T) {
 	if linked.State != SkillLinked {
 		t.Errorf("replace state = %s", linked.State)
 	}
-	if len(linked.Backups) != 1 {
-		t.Errorf("backups = %+v", linked.Backups)
-	} else if _, err := os.Stat(linked.Backups[0]); err != nil {
-		t.Errorf("backup path %s: %v", linked.Backups[0], err)
+	backup := ""
+	err = filepath.Walk(skills.BackupRoot(), func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && info.Name() == "custom.txt" {
+			backup = path
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backup == "" {
+		t.Fatalf("no backup of the conflicting file under %s", skills.BackupRoot())
+	}
+	if data, err := os.ReadFile(backup); err != nil || string(data) != "mine" {
+		t.Errorf("backup %s = %q, %v", backup, data, err)
 	}
 	if _, err := skillsMgr.Unlink("codex"); err != nil {
 		t.Fatal(err)

@@ -49,16 +49,6 @@ var matrixPlatforms = []string{
 	"linux/arm64",
 }
 
-// stagedPlatforms are the resource directories those mygo platforms read.
-var stagedPlatforms = []string{
-	"darwin/arm64",
-	"darwin/amd64",
-	"windows/amd64",
-	"windows/arm64",
-	"linux/amd64",
-	"linux/arm64",
-}
-
 // meta is desktop/resources/version.json, read by the app at runtime
 // through mygo.PathResources.
 type meta struct {
@@ -122,7 +112,7 @@ func main() {
 }
 
 const usage = `usage:
-  desktoppack stage  [-root DIR] [-platforms LIST] [-go PATH] [-version V]
+  desktoppack stage  [-root DIR] [-platforms LIST] [-go PATH]
   desktoppack check  [-root DIR] [-require LIST] [-no-exec]
   desktoppack verify [-root DIR] [-dist DIR] [-platforms LIST]
 

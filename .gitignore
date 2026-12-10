@@ -24,5 +24,10 @@ mygo-update.key
 /weeco
 /weeco.exe
 
-# Generated mock screenshots (real screenshots are kept)
+# Generated mock screenshots (real-window screenshots are not committed)
 /desktop/screenshots/mock/
+
+# Process files: task/report scratch belongs in /tmp/weeco-<slug>/; the CLI
+# snapshots tasks, reports and accept notes under ~/.weeco/runs/<id>/.
+/.weeco/tasks/
+/.reports/

@@ -151,7 +151,7 @@ HERDR_PANE_ID 和 HERDR_WORKSPACE_ID 存在
    - 有 `TabID` → `tab close`；`tab_not_found` 视为已关闭。
    - 没有 `TabID`（pane 直接管理）→ 在成员 workspace 中找到 pane，核对团队 tab 后 `pane close`。
    - 标记 `State=closed`，清空 pane、tab、workspace 和 session 字段。
-4. 所有成员都关闭后，`Run.Closed=true`。
+4. 所有成员都关闭后，`Run.Closed=true`；本次关闭使 run 结束时输出 `run closed; next start creates a new run` 与保留的 run 目录。之后 `resolveRun` 自动跳过已结束的 run，`start` 新建 run。若 owned workspace 清理失败，`Run.Closed` 保持 false、layout 保留，`close` 返回 `close incomplete: ... workspace cleanup failed ... retry close`，重试即可继续清理。
 5. 没有关闭失败且团队 workspace 由 weeco 拥有时：
    - 关闭 workspace；
    - `workspace_not_found` 视为成功（最后一个 tab 关闭时 Herdr 会自动移除 workspace）；
@@ -221,6 +221,8 @@ team_workspace: w2
 dir: /path/to/run-dir
 reason: snapshot
 writer  state=submitted live=idle turn=2 level=mid model=... role=写作 tab=w2:t1 accept=pending attempts=1
+  digest: 3f9c1a2b7d4e
+  report: /home/u/.weeco/runs/r-.../members/writer/reports/turn-2-report-1.md
 ```
 
 验收后增加一行：
@@ -229,13 +231,14 @@ writer  state=submitted live=idle turn=2 level=mid model=... role=写作 tab=w2:
   accepted: pass (turn 2, 2026-11-21T10:00:00+08:00) note=/path/to/note
 ```
 
-`--json` 直接输出 `runtimeStatus`：
+`--json` 输出 `runtimeStatus`（带 `schema_version`），成员是显式视图而不是嵌入 `store.Member`：
 
-- `team_pane`、`team_tab`、`team_workspace`、`team_workspace_owned`；
-- `members[]` 嵌入 `store.Member`，包含 `tab_id`、`workspace_id` 和 `verdict`；
+- 顶层字段：`run`、`lead_pane`、`team_pane`、`team_tab`、`team_workspace`、`team_workspace_owned`、`dir`、`closed`、`reason`；
+- `members[]` 包含 `name`、`state`、`turn`、`revision`、`level`、`model`、`effort`、`pane_id`、`tab_id`、`workspace_id`、`report`、`report_digest`、`delivery`、`verdict`、`live`、`accept` 等；
+- `delivery` 仅在投递未确认时出现，值为 `pending`；
 - `accept` 为 `pending / pass / fail / stale`，`live` 为 `missing / replaced / blocked / idle / working / ...`。
 
-`status --wait` 等待新报告、阻塞或身份异常；idle 和超时不代表完成。
+`status --wait` 等待新报告、阻塞或身份异常；idle 和超时不代表完成。超时以退出码 `0` 返回，`reason` 为 `timeout`（JSON 字段或文本行），没有独立的失败退出码。
 
 ## 8. Agent、模型与权限参数
 
@@ -268,17 +271,17 @@ writer  state=submitted live=idle turn=2 level=mid model=... role=写作 tab=w2:
 
 ## 9. 等级与配置
 
-配置文件优先级：
+配置优先级：
 
 ```text
-内置默认 < ~/.weeco/config.json < <项目>/.weeco/config.json < 命令行参数
+内置默认 < ~/.weeco/config.json < 命令行参数
 ```
 
-路径：
+v1 只读全局配置。路径：
 
 - 全局：`store.Home()/config.json`，受 `WEECO_HOME` 影响。
-- 项目：`<项目>/.weeco/config.json`。
-- 新 run 的项目目录取当前工作目录；已有 run 取 `run.Dir`。
+- 项目：`<项目>/.weeco/config.json` 存在时只记录到 `Config.IgnoredProjectConfig` 并警告，不合并、不参与解析；`config migrate` 可把旧等级复制到全局。
+- 新 run 的项目目录取当前工作目录；已有 run 取 `run.Dir`，仅用于发现被忽略的项目配置。
 
 结构：
 
@@ -300,7 +303,7 @@ writer  state=submitted live=idle turn=2 level=mid model=... role=写作 tab=w2:
 
 | 字段 | 规则 |
 |---|---|
-| 顶层 | 只允许 `levels` |
+| 顶层 | `levels`、`artist`、`workflow`；兼容旧字段 `worktree_root`、`agent_kind`、`ready_timeout_ms`、`wait_timeout_s`、`team_lead_permission_mode` |
 | 等级 | `senior`、`mid`、`junior`、`temp` |
 | `agent` | 可省略，默认 `claude`；允许 `claude`、`codex`、`pi`、`omp` |
 | `model` | 可省略；省略或空字符串表示使用该 agent 的 CLI 默认模型 |
@@ -311,14 +314,14 @@ writer  state=submitted live=idle turn=2 level=mid model=... role=写作 tab=w2:
 
 内置默认：四个等级各一个 `{agent: claude, model: "", effort: "none"}`，不传模型参数。
 
-配置中的 `worktree_root`、`agent_kind`、`ready_timeout_ms`、`wait_timeout_s`、`team_lead_permission_mode` 会被读取但忽略；运行参数由代码默认值和命令行控制。
+旧顶层字段中，`ready_timeout_ms`/`wait_timeout_s` 在 `workflow` 缺省时作为回退读取；`worktree_root`、`agent_kind`、`team_lead_permission_mode` 只接受不报错，运行参数由代码默认值和命令行控制。
 
 `config init` / `config check`：
 
 ```bash
 weeco config init              # ~/.weeco/config.json
-weeco config init --project    # ./.weeco/config.json
-weeco config init --force
+weeco config init --force      # 先备份旧文件再重写
+weeco config init --project    # v1 明确报错：项目配置已停用
 weeco config check
 ```
 
@@ -333,6 +336,8 @@ weeco config check
 | 只有 `--agent` | 直接使用该 kind，不套等级配置，不传模型参数 |
 | 无选择参数 | `mid` 等级；内置默认 claude |
 
+决策：成员候选列表不增加筛选/搜索——当前没有真实规模证据，筛选属于新功能；如后续出现大规模真实使用再评估。
+
 ## 11. `accept`
 
 ```bash
@@ -346,7 +351,7 @@ weeco accept [ALIAS] --turn N --result pass|fail --file NOTE [--run ID]
 3. `--turn` 必须等于成员当前 `Turn`。
 4. `--result` 必填，只允许 `pass` 或 `fail`。
 5. 成员状态必须是 `submitted`；`blocked` 不接受。
-6. 备注写入 `members/<name>/accepts/turn-N-accept.md`。
+6. 备注写入该成员的 `accepts/` 目录（文件名含 turn，必要时含 revision，避免同 turn 覆盖）。
 7. 写入 `AcceptedTurn`、`AcceptedRev=Revision`、`Verdict`、`AcceptNote`、`AcceptedAt`。
 8. `fail` 时输出建议的 `send` 命令；后续同一轮出现新 revision 或新 turn，结论变为 `stale`。
 
@@ -400,7 +405,7 @@ make build
 - 第二个成员 tab 创建失败不影响已有成员和 workspace；
 - 没有 `TabID` 的成员仍可按 pane 关闭，负责人 pane 不受影响。
 
-真实 Herdr 冒烟：
+真实 Herdr 冒烟（历史文档自述，未保存原始日志；本轮未复跑）：
 
 - owned 模式：创建 `weeco <run-id>` workspace、1 个成员 tab、成员 pane 在指定目录；`status` 显示 `team_workspace_owned=true`；`close` 后 workspace 消失。
 - 借用模式：成员 tab 建在已有 workspace 中，root tab 和 workspace 在 `close` 后保留。

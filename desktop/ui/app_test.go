@@ -3,6 +3,7 @@ package appui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,8 +200,15 @@ func TestDetectionErrorOffersRetry(t *testing.T) {
 	waitFor(t, tt, "inline detection error", func() bool {
 		return strings.Contains(strings.Join(tt.Texts(), "\n"), "检测失败：")
 	})
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "herdr probe exploded") {
-		t.Errorf("error text missing; texts %q", tt.Texts())
+	texts := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(texts, "检测失败：") || !strings.Contains(texts, "请确认 Herdr 与各 Agent CLI 已安装并可运行") {
+		t.Errorf("detection error has no Chinese summary and next step; texts %q", tt.Texts())
+	}
+	if strings.Contains(texts, "herdr probe exploded") {
+		t.Errorf("raw detection error is still in the summary; texts %q", tt.Texts())
+	}
+	if got := a.detectErrDetail.Peek(); got != "herdr probe exploded" {
+		t.Errorf("original detection error not kept for the tooltip: %q", got)
 	}
 	if tt.HasText("检查中") {
 		t.Errorf("the skeleton still spins after a failed probe; texts %q", tt.Texts())
@@ -210,6 +218,9 @@ func TestDetectionErrorOffersRetry(t *testing.T) {
 	waitReady(t, a, tt)
 	if !tt.HasText("环境就绪") || !tt.HasText("全局配置") {
 		t.Errorf("retry did not recover; texts %q", tt.Texts())
+	}
+	if got := a.detectErrDetail.Peek(); got != "" {
+		t.Errorf("detection error detail stayed after recovery: %q", got)
 	}
 	noUntracked(t, tt)
 }
@@ -567,8 +578,15 @@ func TestAgentEnableReportsIntegrationFailure(t *testing.T) {
 	if tt.Checked(piSwitch) {
 		t.Errorf("switch stayed on although the integration is not ready")
 	}
-	if !tt.HasText("herdr failed") {
-		t.Errorf("the failure is not persisted in the row; texts %q", tt.Texts())
+	if got := a.agentByID("pi").err.Peek(); !strings.Contains(got, "安装 Pi 的 Herdr integration 失败") ||
+		!strings.Contains(got, "请确认 herdr 可用后重试") {
+		t.Errorf("row error is not a Chinese, actionable summary: %q", got)
+	}
+	if got := a.agentByID("pi").errDetail.Peek(); got != "herdr failed" {
+		t.Errorf("original error not kept for the tooltip: %q", got)
+	}
+	if tt.HasText("herdr failed") {
+		t.Errorf("the raw error is still in the row summary")
 	}
 	noUntracked(t, tt)
 }
@@ -1009,7 +1027,7 @@ func TestAboutVersionsDiagnosticsAndUpdate(t *testing.T) {
 	a, tt := open(t, m)
 
 	click(t, tt, "关于")
-	if !tt.HasText("1.0.0") || !tt.HasText("0.12.2") {
+	if !tt.HasText("1.0.2") || !tt.HasText("0.12.3") {
 		t.Errorf("versions missing; texts %q", tt.Texts())
 	}
 	if tt.HasText("环境检测") {
@@ -1057,6 +1075,9 @@ func TestAboutUsesUpdaterPluginWhenWired(t *testing.T) {
 	if tt.HasText("未配置更新源") {
 		t.Errorf("unconfigured message shown in plugin mode")
 	}
+	if !tt.HasText("点击「检查更新」打开更新窗口。") {
+		t.Errorf("plugin mode leaves the update row without a real explanation; texts %q", tt.Texts())
+	}
 	noUntracked(t, tt)
 }
 
@@ -1102,24 +1123,118 @@ func TestAgentsToolbarHoldsCountsAndRecheck(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestPagesRenderInDarkModeAndLessMotion(t *testing.T) {
-	m := app.NewMock()
-	_, tt := open(t, m)
-	tt.SetDark(true)
-	tt.SetReduceMotion(true)
-	for _, page := range []string{PageMembers, PageAgents, PageAbout, PageOverview} {
-		click(t, tt, map[string]string{
-			PageOverview: "概览",
-			PageMembers:  "成员",
-			PageAgents:   "集成",
-			PageAbout:    "关于",
-		}[page])
-		tt.Frame()
+func TestPagesHaveStructureInLightDarkAndNarrow(t *testing.T) {
+	pages := []struct {
+		page  string
+		label string
+		key   string
+	}{
+		{PageOverview, "概览", "环境就绪"},
+		{PageMembers, "成员", "等级梯队"},
+		{PageAgents, "集成", "Claude"},
+		{PageAbout, "关于", "Weeco"},
 	}
-	if img := tt.Image(); img == nil || img.Bounds().Dx() != 1024 {
-		t.Errorf("dark frame not drawn: %v", img)
+	cases := []struct {
+		name   string
+		dark   bool
+		reduce bool
+		width  float32
+		height float32
+	}{
+		{"light", false, false, 1024, 720},
+		{"dark", true, false, 1024, 720},
+		{"narrow", false, false, 760, 580},
+		{"narrow-dark", true, true, 760, 580},
 	}
-	noUntracked(t, tt)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := app.NewMock()
+			a := New(m.Services())
+			tt := ui.NewTester(a.View, c.width, c.height)
+			t.Cleanup(tt.Close)
+			tt.SetDark(c.dark)
+			if c.reduce {
+				tt.SetReduceMotion(true)
+			}
+			waitReady(t, a, tt)
+			waitFor(t, tt, "the model catalog", func() bool { return a.modelsLoaded.Peek() })
+			tt.Advance(250 * time.Millisecond)
+			for _, p := range pages {
+				click(t, tt, p.label)
+				tt.Frame()
+				if !tt.HasText(p.key) {
+					t.Errorf("%s: structure text %q missing; texts %q", p.page, p.key, tt.Texts())
+					continue
+				}
+				r, ok := tt.Find(p.key)
+				if !ok {
+					t.Errorf("%s: %q has no bounds", p.page, p.key)
+					continue
+				}
+				if r.X < -0.5 || r.Y < -0.5 || r.X+r.W > c.width+0.5 || r.Y+r.H > c.height+0.5 {
+					t.Errorf("%s: %q at %.1f,%.1f %.1fx%.1f overflows %.0fx%.0f",
+						p.page, p.key, r.X, r.Y, r.W, r.H, c.width, c.height)
+				}
+				if img := tt.Image(); img == nil || float32(img.Bounds().Dx()) != c.width {
+					t.Errorf("%s: frame not drawn at width %.0f: %v", p.page, c.width, img)
+				}
+			}
+			noUntracked(t, tt)
+		})
+	}
+}
+
+func TestDetectionErrorStateStructure(t *testing.T) {
+	cases := []struct {
+		width float32
+		dark  bool
+	}{
+		{1024, false},
+		{760, false},
+		{1024, true},
+		{760, true},
+	}
+	for _, c := range cases {
+		theme := "light"
+		if c.dark {
+			theme = "dark"
+		}
+		t.Run(fmt.Sprintf("%.0f-%s", c.width, theme), func(t *testing.T) {
+			m := app.NewMock()
+			m.SetDetectError(errors.New("herdr probe exploded"))
+			a := New(m.Services())
+			tt := ui.NewTester(a.View, c.width, 580)
+			t.Cleanup(tt.Close)
+			tt.SetDark(c.dark)
+			waitFor(t, tt, "the detection error", func() bool {
+				return strings.Contains(strings.Join(tt.Texts(), "\n"), "检测失败")
+			})
+			if !tt.HasText("检测失败") || !tt.HasText("请确认 Herdr 与各 Agent CLI 已安装并可运行") {
+				t.Errorf("error state lacks its Chinese summary; texts %q", tt.Texts())
+			}
+			if !tt.HasText("重试") {
+				t.Fatalf("error state has no retry action; texts %q", tt.Texts())
+			}
+			r, ok := tt.Find("重试")
+			if !ok {
+				t.Fatalf("retry has no bounds")
+			}
+			if r.X < 0 || r.Y < 0 || r.X+r.W > c.width || r.Y+r.H > 580 {
+				t.Errorf("retry overflows the window: %+v", r)
+			}
+			if img := tt.Image(); img == nil || float32(img.Bounds().Dx()) != c.width {
+				t.Errorf("frame not drawn at width %.0f: %v", c.width, img)
+			}
+			for _, label := range []string{"成员", "集成", "关于", "概览"} {
+				click(t, tt, label)
+				tt.Frame()
+				if img := tt.Image(); img == nil {
+					t.Errorf("%s did not render in the error state", label)
+				}
+			}
+			noUntracked(t, tt)
+		})
+	}
 }
 
 func TestNarrowWindowKeepsAllPages(t *testing.T) {
@@ -1307,8 +1422,11 @@ func TestMembersCatalogFailureIsExplicit(t *testing.T) {
 	_, tt := open(t, m)
 
 	click(t, tt, "成员")
+	if !tt.HasText("无法读取模型目录") || !tt.HasText("请确认对应 Agent CLI 已安装并可运行") {
+		t.Fatalf("catalog failure lacks a Chinese, actionable summary; texts %q", tt.Texts())
+	}
 	if !tt.HasText("claude 的模型命令超时") {
-		t.Fatalf("catalog failure missing; texts %q", tt.Texts())
+		t.Fatalf("catalog failure lost the original error; texts %q", tt.Texts())
 	}
 	if !tt.HasText("重新读取") {
 		t.Errorf("catalog refresh action missing; texts %q", tt.Texts())

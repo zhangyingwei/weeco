@@ -45,24 +45,29 @@ func cmdPrune(args []string) int {
 			continue
 		}
 		id := entry.Name()
-		run, err := store.LoadRun(id)
-		if err != nil {
+		if !store.ValidID(id) {
+			// The runs directory also holds .locks for per-run locks.
+			continue
+		}
+		// Load, Closed check and RemoveAll all happen under the run lock, so
+		// close/status cannot change the record between the check and the
+		// delete.
+		state, size, removeErr := pruneRun(id, dryRun)
+		switch state {
+		case pruneUnreadable:
 			skipped++
 			fmt.Fprintf(os.Stderr, "weeco: skip %s: unreadable run record\n", id)
 			continue
-		}
-		if !run.Closed {
+		case pruneOpen:
 			kept++
 			continue
-		}
-		size := dirSize(store.RunDir(id))
-		if dryRun {
+		case pruneWould:
 			fmt.Printf("would prune %s (%s)\n", id, humanSize(size))
-		} else if err := os.RemoveAll(store.RunDir(id)); err != nil {
+		case pruneFailed:
 			skipped++
-			fmt.Fprintf(os.Stderr, "weeco: skip %s: %v\n", id, err)
+			fmt.Fprintf(os.Stderr, "weeco: skip %s: %v\n", id, removeErr)
 			continue
-		} else {
+		case pruneDeleted:
 			fmt.Printf("pruned %s (%s)\n", id, humanSize(size))
 		}
 		pruned++
@@ -79,6 +84,60 @@ func cmdPrune(args []string) int {
 	}
 	fmt.Println()
 	return 0
+}
+
+type pruneState int
+
+const (
+	pruneUnreadable pruneState = iota
+	pruneOpen
+	pruneWould
+	pruneDeleted
+	pruneFailed
+)
+
+// pruneRun verifies the record and deletes it inside the per-run lock. A
+// dry run only reads: it intentionally takes no lock, so it creates no
+// runs/.locks entry and cannot change anything.
+func pruneRun(id string, dryRun bool) (pruneState, int64, error) {
+	if dryRun {
+		run, err := store.LoadRun(id)
+		if err != nil {
+			return pruneUnreadable, 0, nil
+		}
+		if !run.Closed {
+			return pruneOpen, 0, nil
+		}
+		return pruneWould, dirSize(store.RunDir(id)), nil
+	}
+	state := pruneUnreadable
+	var size int64
+	var removeErr error
+	err := store.RunLock(id, func() error {
+		run, err := store.LoadRun(id)
+		if err != nil {
+			state = pruneUnreadable
+			return nil
+		}
+		if !run.Closed {
+			state = pruneOpen
+			return nil
+		}
+		size = dirSize(store.RunDir(id))
+		if err := os.RemoveAll(store.RunDir(id)); err != nil {
+			state, removeErr = pruneFailed, err
+			return nil
+		}
+		state = pruneDeleted
+		return nil
+	})
+	if err != nil {
+		return pruneFailed, 0, err
+	}
+	if state == pruneDeleted {
+		_ = store.RemoveRunLock(id)
+	}
+	return state, size, removeErr
 }
 
 func count(n int, singular, plural string) string {

@@ -98,40 +98,15 @@ const (
 )
 
 // Applied reports whether the Agent has the canonical link. A copy is not a
-// link: it goes stale, and the UI asks before replacing it.
+// link: it goes stale, shows as not applied, and turning the switch on backs
+// it up and replaces it.
 func (s SkillState) Applied() bool { return s == SkillLinked }
-
-// SkillDiffState says how one file differs between the Agent's path and the
-// canonical skill source.
-type SkillDiffState string
-
-const (
-	DiffSame       SkillDiffState = "same"
-	DiffDifferent  SkillDiffState = "different"
-	DiffOnlyLocal  SkillDiffState = "only_local"
-	DiffOnlySource SkillDiffState = "only_source"
-)
-
-// SkillDiffEntry is one file of a skill comparison.
-type SkillDiffEntry struct {
-	Name  string
-	State SkillDiffState
-}
-
-// SkillDiff is the file-by-file comparison behind the conflict dialog.
-type SkillDiff struct {
-	Entries []SkillDiffEntry
-}
 
 // SkillStatus is the state of one Agent's link to the canonical skill source.
 type SkillStatus struct {
-	Agent      string
-	State      SkillState
-	Path       string
-	Target     string
-	Detail     string
-	Backups    []string
-	BackupRoot string
+	Agent string
+	State SkillState
+	Path  string
 }
 
 // AgentReport is the Agent half of a detection report.
@@ -141,7 +116,6 @@ type AgentReport struct {
 	Installed        bool
 	Version          string
 	Binary           string
-	Login            string
 	Supported        bool
 	HerdrIntegration IntegrationStatus
 	Skill            SkillStatus
@@ -165,7 +139,6 @@ type Versions struct {
 type Paths struct {
 	CLIBinary string
 	SkillDir  string
-	ConfigDir string
 }
 
 // UpdateResult is the answer of a check for a new App version.
@@ -174,7 +147,6 @@ type UpdateResult struct {
 	Latest     string
 	Available  bool
 	Configured bool
-	Notes      string
 }
 
 // Report is one detection run.
@@ -182,11 +154,9 @@ type Report struct {
 	GeneratedAt time.Time
 	Herdr       HerdrReport
 	Agents      []AgentReport
-	Skills      []SkillStatus
 	Config      ConfigReport
 	Findings    []Finding
 	Versions    Versions
-	Problems    []string
 }
 
 // Clone returns a report that shares no maps or slices with r.
@@ -200,13 +170,10 @@ func (r Report) Clone() Report {
 	out.Agents = make([]AgentReport, len(r.Agents))
 	for i, a := range r.Agents {
 		a.Findings = append([]Finding(nil), a.Findings...)
-		a.Skill.Backups = append([]string(nil), a.Skill.Backups...)
 		out.Agents[i] = a
 	}
-	out.Skills = append([]SkillStatus(nil), r.Skills...)
 	out.Config.Legacy = append([]string(nil), r.Config.Legacy...)
 	out.Findings = append([]Finding(nil), r.Findings...)
-	out.Problems = append([]string(nil), r.Problems...)
 	return out
 }
 

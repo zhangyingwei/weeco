@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -198,7 +199,7 @@ func IsNotFound(err error) bool {
 }
 
 func AgentStart(name, paneID, kind string, timeoutMS int, nativeArgs []string) error {
-	args := []string{"agent", "start", name, "--kind", kind, "--pane", paneID, "--timeout", sysutil.Itoa(timeoutMS)}
+	args := []string{"agent", "start", name, "--kind", kind, "--pane", paneID, "--timeout", strconv.Itoa(timeoutMS)}
 	if len(nativeArgs) > 0 {
 		args = append(args, "--")
 		args = append(args, nativeArgs...)
@@ -236,7 +237,7 @@ func AgentPrompt(target, text string, wait bool, timeoutS float64) error {
 	if wait {
 		args = append(args, "--wait")
 		if timeoutS > 0 {
-			args = append(args, "--timeout", sysutil.Itoa(int(timeoutS*1000)))
+			args = append(args, "--timeout", strconv.Itoa(int(timeoutS*1000)))
 			timeout = time.Duration(timeoutS)*time.Second + 15*time.Second
 		}
 	}
@@ -248,7 +249,7 @@ func AgentPrompt(target, text string, wait bool, timeoutS float64) error {
 // Herdr reports success for panes sitting on a modal prompt, so callers need
 // this check before trusting that a message was received.
 func AgentWait(target string, until []string, timeout time.Duration) error {
-	args := []string{"agent", "wait", target, "--timeout", sysutil.Itoa(int(timeout / time.Millisecond))}
+	args := []string{"agent", "wait", target, "--timeout", strconv.Itoa(int(timeout / time.Millisecond))}
 	for _, status := range until {
 		args = append(args, "--until", status)
 	}

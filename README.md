@@ -36,33 +36,26 @@ App 会创建终端 shim（macOS/Linux 为 `~/.local/bin`，Windows 为 `%LOCALA
 
 ## 桌面 App（v1）
 
-`desktop/` 是 MyGo 原生桌面 App：用户只安装/升级一个 App，它内置唯一一份 weeco CLI、技能源和 Agent 技能链接管理。macOS 已实机验证；Windows 11 已实机验证安装、junction 链接、配置保存与更新错误路径；Linux 已通过 CLI 端到端、Xvfb GUI 与 deb 安装验证。Wayland、真实 Linux 桌面、Windows 深色模式、更新下载/安装与 RPM 实装仍未验证。构建需要 Go 1.27.3：
+`desktop/` 是 MyGo 原生桌面 App：用户只安装/升级一个 App，它内置唯一一份 weeco CLI、技能源和 Agent 技能链接管理。平台验证记录统一写在 [architecture](docs/desktop-app/architecture.md) 第 8 节和 [packaging](docs/desktop-app/packaging.md) 第 9–12 节，三者口径一致：
 
-```bash
-make desktop-check     # 版本/资源/私钥检查（需先 stage）
-make desktop-build     # 本机平台构建
-make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
-```
+- macOS：本机（macOS 26.2 arm64，2026-12-08，`make desktop-dist`）有构建、ad hoc 签名与 4 秒启动记录，属文档自述，未保存原始日志。
+- Windows：机器 `10.222.1.86`（Windows 10.0.26200）有过旧包的人工实机记录（安装、junction、配置保存、更新错误对话框）。日期、命令与原始输出未留存；仅作历史记录，不代表当前包已验证。新 PATH 实现未在 Windows 复验。
+- Linux：Ubuntu 24.04 容器完成过 CLI 端到端检查、Xvfb 启动冒烟和 `dpkg -i` 安装记录；最终构建复跑容器时被 SIGKILL，未触及 App 二进制，不能算最终二进制的冒烟。
 
-构建脚本会把对应平台的 `weeco` CLI 与技能注入 `desktop/resources/`，App 再从 `PathResources` 安装到 `~/.weeco/`。平台矩阵、资源契约、签名与 updater 配置见 [构建与打包](docs/desktop-app/packaging.md)。
+Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装与 RPM 实装均未验证。构建入口、资源契约、签名与 updater 配置见 [构建与打包](docs/desktop-app/packaging.md)。
 
 ## 如何协作
 
-负责人读取已有材料、明确目标和交付边界，按依赖与能力分工。动手前先用简短要点说明理解的目标、分工、执行顺序、验收方式和关键假设，让用户能尽早发现偏差；说明后直接开始，用户可随时打断。只有用户明确要求先确认、`policy.prototype=ask` 且涉及 UI 原型确认、或 `policy.execution_ceiling=ask` 且需要确认执行上限时才暂停等待。只有会改变行动的缺口才问用户；既有授权内继续工作，不在每一轮重复问开工。项目文档、设计、计划和交付物写在项目内或任务约定位置；`/tmp` 只用于临时文件，任务引用的共享材料必须能在项目或 run 目录中保留。
+负责人读取已有材料、明确目标与交付边界，按依赖和能力分工；动手前用要点说明目标、分工、顺序、验收与关键假设，说明后直接开始，只有会改变行动的缺口才问用户。任务文件、报告、验收备注等过程文件放 `/tmp/weeco-<slug>/`；项目文档、设计和交付物写到项目内或任务约定位置。
 
-文档或计划里有 P0/P1/P2 优先级章节时，负责人必须在开工前问一次“执行到 P 几”。“全部执行”“执行完”有歧义，仍要问；用户说“你定”时默认做到最后一个级别。确认结果写入任务文件和验收标准，确认的级别没有全部完成不算交付完成。
+规则唯一来源：[团队工作模型](docs/weeco-team-model.md) 定义等级、拆分、派发、复核、验收与关闭；[快速开始](docs/weeco-quickstart.md) 给出可执行命令示例；执行上限、UI 原型、worktree、独立检查、代码清理和 `stop_before` 的默认值来自 `weeco policy show`。负责人 Skill 由 App 安装后在会话内自包含加载，不需要另读本页。
 
-涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，默认（`policy.prototype=ask`）负责人必须先确认是否需要原型；`always` 直接做原型，`never` 跳过专门原型但仍写 UI 验收标准。这是“说明后直接开始”的例外。需要原型时，先在项目 `docs/prototypes/<feature>/` 产出可查看的静态原型和关键状态，用户确认后再写生产 UI；后端等非 UI 工作可以并行，UI 实现等待原型确认。
+几条不能省的边界：
 
-开工前还要按问题规模选择工作区：小型任务直接在当前 checkout 修改；中大型任务用 Herdr worktree 隔离。worktree 必须在第一个 `weeco start` 之前创建，并通过 `--dir` 和 `--team-pane` 指定；`--dir` 是成员工作目录，`--team-pane` 是 worktree 的 root pane，成员会出现在该 worktree workspace 中，每人一个 tab，负责人仍留在原 pane/workspace。worktree 从 HEAD 创建，不会带上未提交改动，脏工作区要先和用户确认提交、stash 或直接在当前树做。交付前要在 worktree 内检查 `git status`，报告路径、分支、workspace 和未提交文件，由用户决定保留还是删除。删除使用 `herdr worktree remove --workspace <id>`；有未提交内容时不能自动 `--force`。`weeco close` 只关闭成员和 run，不删除 worktree，也不能用 `workspace close` 代替清理。
-
-用户只要计划、方案或草稿时，团队检查该产物后交付，不执行其中列出的操作。
-
-成员必须是真实 Herdr Agent/pane，不能用 Agent/Task 工具或会话里的角色扮演代替；成员也不能再创建新的 Herdr 成员。subagent 可用于成员本任务内的局部工作。共享目录中的写入先明确归属，避免相互覆盖。成员提交成果和核验依据后等待，负责人检查实际产物与原始来源，发现问题后让相应成员返工。
-
-成员来自当前等级配置的候选；`--level`/`--model` 用于筛选，只传 `--agent codex|pi|omp` 时直接指定该 Agent（兼容旧用法）。Claude 以 `bypassPermissions` 启动并挂 PreToolUse guard；Codex 以 `workspace-write` 沙箱和 `--ask-for-approval never` 启动，写入限定在工作区和 `~/.weeco/runs`（运行状态，用于加锁和上报），并开启 `network_access` 以便成员通过 Herdr socket 上报；PI 以最大权限启动并挂 `tool_call` guard；OMP 以 `--approval-mode yolo` 启动，复用 PI 的 `tool_call` guard 扩展。测试目录之外的破坏性命令会被拦截；Claude/PI/OMP 的 guard 是护栏，脚本混淆仍可能绕过，且只覆盖 Bash 命令，Claude/PI/OMP 的文件写入工具不受其检查；Codex 由原生沙箱限制写入范围。该设置只作用于 weeco 启动的成员，不修改你的当前会话或全局权限配置；负责人必须在任务文件中写明可操作范围和交付边界。
-
-独立检查需要独立读取原始要求和证据、尝试反例；换角色签字不能证明正确。检查深度随错误代价调整。idle、超时和“已完成”文字都不构成验收证据。验收必须给出 `pass` 或 `fail` 结论；`pass` 才允许正常关闭成员。
+- 成员必须是真实 Herdr Agent/pane，不能用 Agent/Task 工具或角色扮演代替；成员不能再招募成员。subagent 只用于成员本任务内的局部工作。
+- 每个成员一份任务文件，写清目标、等级、边界、原始材料、负责文件、依赖、交付位置、执行上限和核验标准；共享文件先定唯一写者。
+- 由 weeco 启动的成员默认获得最大授权：Claude `bypassPermissions` + PreToolUse guard，PI/OMP 最大权限 + `tool_call` guard，Codex `workspace-write` 沙箱（开启网络以访问 Herdr socket）。guard 只覆盖 Bash，不是完整沙箱；任务文件必须写明可操作范围。
+- 负责人必须核验实际产物和原始来源，`idle`、超时和“已完成”文字都不算证据；`pass` 之后才允许正常关闭，验收结论必须记录核验产物、实际执行、未验证项与剩余问题。
 
 ## 命令
 
@@ -82,14 +75,17 @@ make desktop-dist      # darwin/universal + Windows + Linux 全矩阵
 | `skill status [--agent ID] [--json]` / `skill link --agent ID [--backup] [--json]` / `skill unlink --agent ID [--json]` | 查看、创建或移除四个 Agent 的 weeco 技能链接；冲突目录需 `--backup` |
 | `doctor [--json]` | 汇总 Herdr、Agent、技能链接与全局配置的诊断报告 |
 | `agents [--json]` | 输出四个 Agent 的安装、版本与 weeco 技能链接状态 |
+| `version [--json]` | 默认输出 `weeco <version>`；`--json` 返回 schema、version、os、arch |
 
-`weeco doctor` 通过交互登录 shell（读取 `.zshrc`/`.bashrc` 等）解析 Herdr 与 Agent 的绝对路径，避免从 GUI 启动时 PATH 缺项导致误报；`weeco doctor` 以 Herdr `0.9.3` 为已验证的最低版本；更低版本报告为 blocker，无法解析的版本报告为 warning。`config check` 和 `start` 会警告被忽略的项目配置；`config show`、`doctor` 与桌面 APP 只读全局文件，不扫描当前目录。`doctor`、`agents` 和 `config show` 的 JSON 输出带 `schema_version`；出错时同样返回 JSON 和非零退出码。Herdr 与 Agent 的修复只给命令和文档（L1），weeco 不代为安装或修改 Agent 配置。
+`weeco doctor` 通过交互登录 shell（读取 `.zshrc`/`.bashrc` 等）解析 Herdr 与 Agent 的绝对路径，避免从 GUI 启动时 PATH 缺项导致误报；`weeco doctor` 以 Herdr `0.9.3` 为已验证的最低版本；更低版本报告为 blocker，无法解析的版本报告为 warning。`config check` 和 `start` 会警告被忽略的项目配置；`config show`、`doctor` 与桌面 APP 只读全局文件，不扫描当前目录。`doctor`、`agents`、`config show`、`status`、`policy show` 与 `version --json` 的 JSON 输出带 `schema_version`；出错时同样返回 JSON 和非零退出码。Herdr 与 Agent 的修复只给命令和文档（L1），weeco 不代为安装或修改 Agent 配置。
 
-以上命令均以 `weeco` 为前缀；`start`、`status`、`send`、`report`、`accept`、`close` 额外支持 `--run ID` 显式定位。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
+以上命令均以 `weeco` 为前缀；`start`、`status`、`send`、`report`、`accept`、`close` 额外支持 `--run ID` 显式定位。普通成员推荐用 `--level`/`--model` 在全局等级候选里选；只传 `--agent claude|codex|pi|omp` 时直接指定该 Agent（兼容旧用法）。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
 
 `send lead` 只通信，送达不等于取得决定或授权。负责人在交付边界内检查实际交付物后必须给出验收结论；待用户决定或仍需返工时保留相关成员 tab。`close` 保留负责人主 pane，关闭动作本身不证明成果通过；它也不会删除 worktree，worktree 的保留或删除要单独确认。`accept <alias> --turn N --result pass|fail --file NOTE` 记录结论和依据；`pass` 绑定当前 turn 和报告 revision，之后有新报告或新 turn 会过期，`fail` 后用 `send` 打回返工。正常 `close` 要求当前报告有匹配的 `pass`，`pending`、`fail`、`stale` 都会被拒绝；`close --cancel` 用于取消。`start` 会确认成员真正开始任务；未确认时保留成员 tab 并报错，负责人检查后用 `send` 重试或 `close --cancel` 结束。`send` 会等待成员真正开始新 turn；如果成员仍在 `working`，命令会拒绝，负责人应先等当前报告或检查成员 tab；如果 tab 停在确认提示或模态向导上，命令返回未确认错误，负责人需检查后重试。
 
 ## 运行记录与边界
+
+关闭 run 中最后一个未关闭成员即结束该 run（`close` 输出 `run closed; next start creates a new run`），下一次 `start` 新建 run；要留在同一 run 内继续派活，先 `start` 新成员再关闭已验收成员。
 
 最小运行记录保存在 `~/.weeco/runs/<id>/run.json`，并保留任务、报告快照。`status` 先返回报告开头摘要和完整报告路径；负责人按摘要决定是否打开全文，验收仍以实际产物与原始来源为准。CLI 管理成员与通信，成果仍由团队按实际任务交付；负责人核对当前版本、原始来源和实际观察，说明未验证项与剩余问题。已关闭 run 的本地记录用 `weeco prune` 删除（`--dry-run` 先预览）；未关闭的 run 一律保留，`prune` 不关闭成员、不删除 worktree。
 
@@ -103,12 +99,16 @@ go vet ./...
 make build
 ```
 
-自动回归覆盖成员生命周期、会话隔离、轮次检查、过期报告、阻塞、投递失败、等待、清理失败、栅栏规则以及 Claude/Codex/PI 三种启动参数，并通过 `go test -race ./...`。真实 Herdr 环境用 Python + Vue 记事本项目验证了 Claude 成员的主要流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立运行测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复；当时前端成员因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是所有成员都正常提交。
+修改技能源或 CLI 后，本地验证桌面资源前先运行 `go run ./scripts/desktoppack stage`（CI 的 build 会自动 stage），再运行 `go run ./scripts/desktoppack check -no-exec`；`desktop/resources` 是 gitignore 的生成物。
 
-v0.12.3 的等级、候选失败转移、画师、`accept` 和报告摘要目前只经过自动回归（fake Herdr），尚未在真实 Herdr 环境验证；画师默认使用 Codex 后能否稳定产出图片，也需要单独做真实冒烟。
+自动回归覆盖成员生命周期、会话隔离、轮次检查、过期报告、阻塞、投递失败、等待、清理失败、栅栏规则以及 Claude/Codex/PI 三种启动参数；0.12.2 基线的 `go test ./...`、`go test -race ./...` 与 `go vet ./...` 曾全绿（审计记录）。本轮改动后的全量测试与静态检查由负责人合并前执行，本页不预写结果。
+
+真实 Herdr 环境用 Python + Vue 记事本项目跑过 Claude 成员的主要流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立运行测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复；当时前端成员因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是所有成员都正常提交。这属于文档自述：日期、机器、命令与原始输出均未留存，仓库内无法复核。
+
+v0.12.3 的等级、候选失败转移、画师、`accept`、`send` 投递确认与 `close` 的 run 结束提示目前只经过自动回归（fake Herdr），尚未在真实 Herdr 环境验证；`status --wait` 超时、多成员 close、运行锁并发也只在 fake Herdr 测试中覆盖。画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。
 
 真实测试暴露并修复了两个审批相关问题：成员上报曾被 auto 分类器判为缺少授权；成员 pane 停在模态提示时 herdr 仍报告 prompt 成功。现在 Claude 成员以 `bypassPermissions` 启动并挂 PreToolUse guard，Codex 使用 `workspace-write` 沙箱，PI/OMP 使用 `tool_call` guard；`send` 会等待成员真正进入 `working`。Claude/PI/OMP 的 guard 是护栏，不是沙箱，脚本混淆或解释器内删除仍可能绕过；Codex 的沙箱限制写入范围。成员权限与栅栏边界必须在任务中写清；小样本也不能证明任意领域任务都可靠。
 
-另外做了针对三种 agent 的定向真实验证：Claude 进程在 `bypassPermissions` 和生成的 settings 下，PreToolUse guard 拦截了工作目录外删除并放行目录内删除；PI 与 Codex 都能作为真实 Herdr 成员启动并通过 `weeco report` 上报，PI 的 `tool_call` guard 拦截目录外删除，Codex 的 workspace-write 沙箱拒绝工作区外写入。这验证的是启动、栅栏与上报链路，不等于完整的多人协作端到端结论。
+另外做了针对三种 agent 的定向真实验证：Claude 进程在 `bypassPermissions` 和生成的 settings 下，PreToolUse guard 拦截了工作目录外删除并放行目录内删除；PI 与 Codex 都能作为真实 Herdr 成员启动并通过 `weeco report` 上报，PI 的 `tool_call` guard 拦截目录外删除，Codex 的 workspace-write 沙箱拒绝工作区外写入。这验证的是启动、栅栏与上报链路，不等于完整的多人协作端到端结论。以上同为文档自述：日期、机器、命令与原始输出未留存，仓库内无法复核。
 
 完整操作示例见 [快速开始](docs/weeco-quickstart.md)。

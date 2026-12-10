@@ -41,6 +41,26 @@ jobs:
           go-version: "1.27.3"
           cache-dependency-path: desktop/go.sum
 
+      # Root module tests cover the CLI contract, store locks and packaging.
+      # Root tests build a fake Herdr binary and use POSIX shells; gate them
+      # to the unix runners. The desktop module is tested on every OS.
+      - name: Test root module
+        if: matrix.mode == 'unix'
+        run: go test ./...
+
+      - name: Vet root module
+        run: go vet ./...
+
+      # The desktop app is a separate module; build stages the CLI first.
+      - name: Test desktop
+        run: cd desktop && go test ./...
+
+      - name: Vet desktop
+        run: cd desktop && go vet ./...
+
+      - name: MyGo vet desktop
+        run: cd desktop && go tool mygo vet .
+
       # MyGo's native UI uses purego, so building needs no GTK headers.
       # build stages the host CLI and skill first, then checks versions.
       - name: Build host app

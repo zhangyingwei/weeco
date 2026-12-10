@@ -188,9 +188,9 @@ func (a *App) configNotices() {
 			s.Align(s.Center), s.Background(dangerBG),
 		).Children(func() {
 			ui.Icon(iconWarning).Style(s.Width(13), s.Height(13), s.TextColor(dangerFg))
-			ui.Text(func() string {
-				return a.cfgErr.Get() + "；当前显示内置默认值，修复后重新打开 App。"
-			}).Style(captionStyle, s.TextColor(dangerFg), s.Grow(1), s.LineHeight(1.45))
+			ui.Text(func() string { return a.cfgErr.Get() }).
+				Style(captionStyle, s.TextColor(dangerFg), s.Grow(1), s.LineHeight(1.45)).
+				Tooltip(detailTooltip(a.cfgErr, a.cfgErrDetail))
 		})
 	})
 	ui.Show(func() bool { return a.saveErr.Get() != "" }, func() {
@@ -200,7 +200,8 @@ func (a *App) configNotices() {
 		).Children(func() {
 			ui.Icon(iconError).Style(s.Width(13), s.Height(13), s.TextColor(dangerFg), s.NoShrink(true))
 			ui.Text(func() string { return a.saveErr.Get() }).
-				Style(captionStyle, s.TextColor(dangerFg), s.Grow(1), s.LineHeight(1.45))
+				Style(captionStyle, s.TextColor(dangerFg), s.Grow(1), s.LineHeight(1.45)).
+				Tooltip(detailTooltip(a.saveErr, a.saveErrDetail))
 			ui.Button("重试").Style(compactButton).OnClick(a.retrySave)
 		})
 	})
@@ -316,7 +317,7 @@ func (a *App) levelCardView(level *levelState) {
 				agentMark(k.agent, 24)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 					ui.Text(k.model).Style(modelName, s.Width(s.Fill))
-					ui.Text(k.agent + " · " + k.effort).Style(modelAgent, s.Width(s.Fill))
+					ui.Text(k.agent+" · "+k.effort).Style(modelAgent, s.Width(s.Fill))
 				})
 			})
 		})

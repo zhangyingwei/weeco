@@ -51,6 +51,12 @@ const (
 	maxRawErrorRunes = 300
 	// maxRedirects is how many HTTPS hops a request may follow.
 	maxRedirects = 10
+	// updateAttempts bounds the atom/manifest GET retries: one retry covers a
+	// transient 5xx, connection reset or timeout. Archive downloads are never
+	// retried.
+	updateAttempts = 2
+	// updateRetryBackoff is the pause before the retry.
+	updateRetryBackoff = 200 * time.Millisecond
 )
 
 // Error codes and their Chinese explanations. The text is user facing and
@@ -244,8 +250,47 @@ func (s *updateSource) latestTag(ctx context.Context) (string, error) {
 	return "", newUpdateError(codeNotFound, errors.New("releases.atom 中没有 desktop 版本"))
 }
 
-// fetch GETs url, enforces limit bytes and returns the body.
+// fetch GETs url, enforces limit bytes and returns the body. The GET is
+// idempotent, so a transient failure is retried once with a short backoff.
 func (s *updateSource) fetch(ctx context.Context, rawURL, accept string, limit int64) ([]byte, error) {
+	var lastErr error
+	for attempt := 1; attempt <= updateAttempts; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(updateRetryBackoff):
+			}
+		}
+		data, err := s.fetchOnce(ctx, rawURL, accept, limit)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if !updateRetryable(err) {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+// updateRetryable reports whether a failed feed or manifest GET may be
+// retried. Connection failures, timeouts and 5xx are non-deterministic; 403,
+// 429, 404 and manifest validation failures are facts the retry cannot fix.
+func updateRetryable(err error) bool {
+	var ue *updateError
+	if !errors.As(err, &ue) {
+		return false
+	}
+	switch ue.Code {
+	case codeUnreachable, codeTimeout, codeServer:
+		return true
+	}
+	return false
+}
+
+// fetchOnce performs one GET, enforces limit bytes and returns the body.
+func (s *updateSource) fetchOnce(ctx context.Context, rawURL, accept string, limit int64) ([]byte, error) {
 	resp, err := s.do(ctx, s.manifestClient, rawURL, accept, false)
 	if err != nil {
 		return nil, err

@@ -64,11 +64,14 @@ func cmdReport(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	err = store.RuntimeLock(func() error {
-		run, alias, err := resolveRun(ctx, fs.value("run"))
-		if err != nil {
-			return err
-		}
+	run, alias, err := resolveRun(ctx, fs.value("run"))
+	if err != nil {
+		return fail(err)
+	}
+	runID := run.ID
+	var outName, outState, outPath, outDigest string
+	var outTurn int
+	err = store.UpdateRun(runID, func(run *store.Run) error {
 		if alias == "lead" {
 			return fmt.Errorf("only members submit reports; the lead verifies actual deliverables")
 		}
@@ -87,15 +90,19 @@ func cmdReport(args []string) int {
 		if fs.bool("blocked") {
 			m.State = "blocked"
 		}
-		m.Revision++
-		if err := store.SaveRun(run); err != nil {
-			return err
+		// A submitted report is proof the last delivery reached the member;
+		// the send/start pending markers must not outlive it.
+		if m.Delivery == "pending" {
+			m.Delivery = ""
+			m.LastError = ""
 		}
-		fmt.Printf("member: %s\nstate: %s\nturn: %d\nreport: %s\ndigest: %s\n", m.Name, m.State, m.Turn, path, m.ReportDigest)
+		m.Revision++
+		outName, outState, outTurn, outPath, outDigest = m.Name, m.State, m.Turn, path, m.ReportDigest
 		return nil
 	})
 	if err != nil {
 		return fail(err)
 	}
+	fmt.Printf("member: %s\nstate: %s\nturn: %d\nreport: %s\ndigest: %s\n", outName, outState, outTurn, outPath, outDigest)
 	return 0
 }

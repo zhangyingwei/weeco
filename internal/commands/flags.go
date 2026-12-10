@@ -55,14 +55,11 @@ func parseFlags(args []string, valueFlags map[string]bool) (*flagSet, error) {
 				continue
 			}
 			if hasValue {
-				switch strings.ToLower(value) {
-				case "1", "true", "yes", "on":
-					fs.bools[name] = true
-				case "0", "false", "no", "off":
-					fs.bools[name] = false
-				default:
+				parsed, ok := parseBoolValue(value)
+				if !ok {
 					return nil, fmt.Errorf("flag --%s does not take a value", name)
 				}
+				fs.bools[name] = parsed
 				continue
 			}
 			fs.bools[name] = true
@@ -73,6 +70,17 @@ func parseFlags(args []string, valueFlags map[string]bool) (*flagSet, error) {
 	return fs, nil
 }
 
+// parseBoolValue accepts the true/false spellings a boolean flag allows.
+func parseBoolValue(value string) (bool, bool) {
+	switch strings.ToLower(value) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	}
+	return false, false
+}
+
 func (f *flagSet) value(name string) string {
 	if vs := f.valuesMap[name]; len(vs) > 0 {
 		return vs[len(vs)-1]
@@ -80,14 +88,7 @@ func (f *flagSet) value(name string) string {
 	return ""
 }
 
-func (f *flagSet) values(name string) []string { return f.valuesMap[name] }
-
 func (f *flagSet) bool(name string) bool { return f.bools[name] }
-
-func (f *flagSet) has(name string) bool {
-	_, ok := f.bools[name]
-	return ok
-}
 
 func (f *flagSet) positional(i int, name string) (string, error) {
 	if i >= len(f.positionals) {

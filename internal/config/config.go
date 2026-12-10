@@ -282,20 +282,31 @@ func writeFileConfig(path string, fc *fileConfig) error {
 		return err
 	}
 	data = append(data, '\n')
+	if err := BackupFile(path); err != nil {
+		return err
+	}
+	if err := sysutil.AtomicWrite(path, data); err != nil {
+		return err
+	}
+	return nil
+}
+
+// BackupFile keeps the current content of path as path+".bak" before a
+// replacement. A missing file is fine; any other read or write failure is
+// returned so the caller never overwrites without its backup.
+func BackupFile(path string) error {
 	old, err := os.ReadFile(path)
 	switch {
 	case err == nil:
 		if err := sysutil.AtomicWrite(path+".bak", old); err != nil {
 			return fmt.Errorf("backup %s: %w", path+".bak", err)
 		}
+		return nil
 	case errors.Is(err, os.ErrNotExist):
+		return nil
 	default:
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	if err := sysutil.AtomicWrite(path, data); err != nil {
-		return err
-	}
-	return nil
 }
 
 func readFile(path string) (*fileConfig, error) {
@@ -600,13 +611,13 @@ func (c *Config) Resolve(level, agent, model string) ([]Candidate, error) {
 func FormatCandidates(candidates []Candidate) string {
 	parts := make([]string, 0, len(candidates))
 	for i, candidate := range candidates {
-		parts = append(parts, FormatCandidate(candidate, i > 0))
+		parts = append(parts, formatCandidate(candidate, i > 0))
 	}
 	return strings.Join(parts, " -> ")
 }
 
-// FormatCandidate renders one candidate. fallback marks non-first entries.
-func FormatCandidate(candidate Candidate, fallback bool) string {
+// formatCandidate renders one candidate. fallback marks non-first entries.
+func formatCandidate(candidate Candidate, fallback bool) string {
 	model := candidate.Model
 	if model == "" {
 		model = "<CLI default>"
@@ -639,7 +650,7 @@ func (c *Config) Describe() string {
 	for _, level := range LevelNames {
 		fmt.Fprintf(&b, "%-7s %s\n", level+":", FormatCandidates(c.Levels[level]))
 	}
-	fmt.Fprintf(&b, "%-7s %s\n", "artist:", FormatCandidate(c.Artist, false))
+	fmt.Fprintf(&b, "%-7s %s\n", "artist:", formatCandidate(c.Artist, false))
 	return b.String()
 }
 

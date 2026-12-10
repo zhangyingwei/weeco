@@ -2,7 +2,7 @@
 
 本文描述 weeco 组织团队、拆分任务、派发、开发和验收的操作规则。
 
-**实现状态**：v0.12.2 已实现 `--level`、等级模型候选、画师角色、`config init/check` 和 `accept`。自动回归覆盖这些路径；真实 Herdr 冒烟尚未执行，画师出图能力需要在真实环境单独确认。成员布局为团队 workspace + 每成员一个 tab；团队关闭时移除 weeco 创建的 workspace，worktree workspace 只移除成员 tab。UI 原型确认是 Skill 层约定，CLI 不会自动识别 UI 或强制询问。
+**实现状态**：v0.12.3 已实现 `--level`、等级模型候选、画师角色、`config init/check` 和 `accept`。自动回归覆盖这些路径；真实 Herdr 冒烟尚未执行（本文所述流程只有 fake Herdr 测试覆盖），画师出图能力需要在真实环境单独确认。成员布局为团队 workspace + 每成员一个 tab；团队关闭时移除 weeco 创建的 workspace，worktree workspace 只移除成员 tab。UI 原型确认是 Skill 层约定，CLI 不会自动识别 UI 或强制询问。
 
 ---
 
@@ -218,7 +218,7 @@ UI 范围：
 共享文件归属：
 ```
 
-任务文件和共享契约放在项目内稳定路径（例如 `.weeco/tasks/`）或任务指定位置。`/tmp` 只适合可丢弃的临时文件；多个任务共享的契约不能只引用 `/tmp`，必须能在项目目录或 run 目录中找到副本。`weeco start` 只会把 `--task` 指向的单个任务文件复制进 run 目录，不会自动复制任务里引用的共享文件。
+任务文件、成员报告、验收备注、GC 日志和探针等过程文件放系统临时目录（如 `/tmp/weeco-<slug>/`）；项目文档、代码、设计、原型和需要长期保留的共享材料放项目内。`weeco start` 只会把 `--task` 指向的单个任务文件复制进 run 目录，不会自动复制任务里引用的共享文件；CLI 也只快照任务、报告和验收备注，其他过程文件需要写进报告或自行保存。
 
 ### 负责人操作
 
@@ -233,8 +233,8 @@ weeco close
 
 - 首次 `start` 自动建立 run。记下 run ID；需要显式定位时加 `--run ID`。
 - `start` 会确认成员真正进入 `working`。未确认时保留成员 tab，检查后重试或取消，不当作启动失败清理。
-- `send` 给成员开新 turn。成员仍在 `working` 时拒绝发送。
-- `close` 保留负责人 pane。未提交的成员不能正常关闭，只能 `--cancel --reason`。
+- `send` 给成员开新 turn。成员仍在 `working` 时拒绝发送；发送后未确认进入新 turn 会返回未确认错误并保留新 turn，`status` 显示 `delivery: pending`，先检查 pane 再重试。
+- `close` 保留负责人 pane。没有匹配当前报告 `pass` 的成员不能正常关闭，只能 `--cancel --reason`。
 
 ### 成员执行
 
@@ -260,9 +260,9 @@ weeco send lead --run <id> --file /abs/question.md
 
 ### 等待
 
-- `status --wait` 一次只等一轮：新报告到达、出现 `missing/replaced/blocked`、或超时后返回。
+- `status --wait` 一次只等一轮：新报告到达、出现 `missing/replaced/blocked`、或超时后返回；超时退出码仍为 `0`，机器可读信号是 JSON 的 `reason: timeout`。
 - `idle`、无输出、超时都不代表完成。
-- 超时后核对 pane 和任务进展，不反复轮询。
+- 超时后核对成员状态和 pane，然后重新 `status --wait`，直到本轮预期报告/阻塞到齐；不要停在“等待成员主动汇报”。
 
 ---
 
@@ -326,6 +326,7 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 - 交付边界内检查完成、验收 `pass`、必要返工完成后，说明交付位置、实际验证、未验证项和剩余问题，再 `close`。
 - 使用 worktree 时，`close` 前报告 worktree 路径、分支、workspace 和 `git status`，询问用户保留还是删除；用户未决定前不删除。删除用 `herdr worktree remove --workspace <id>`，有未提交内容时不得自动 `--force`。`close` 本身不删除 worktree。
 - `close` 不是验收通过的证明。
+- 关闭 run 中最后一个未关闭成员会结束该 run；之后的 `start` 新建 run。要留在同一 run 内继续派活，先 `start` 新成员再关闭已验收成员；worktree 场景的新 run 必须重新传 `--dir` 和 `--team-pane`。
 - 仍待用户决定或仍需返工时，保留成员。
 - 取消使用 `close --cancel --reason "原因"`；取消绕过验收门禁，但不能冒充完成。
 

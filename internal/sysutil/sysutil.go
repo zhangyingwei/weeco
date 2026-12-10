@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -198,6 +197,3 @@ func AbsPath(path string) (string, error) {
 
 // NowISO returns the current time in RFC3339 form.
 func NowISO() string { return time.Now().Format(time.RFC3339) }
-
-// Itoa is a short alias used by command builders.
-func Itoa(n int) string { return strconv.Itoa(n) }

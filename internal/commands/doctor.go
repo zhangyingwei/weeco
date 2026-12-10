@@ -3,13 +3,14 @@ package commands
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"weeco/internal/desktop"
 )
 
 func cmdDoctor(args []string) int {
-	jsonOut := hasFlag(args, "--json")
+	jsonOut := jsonRequested(args)
 	fs, err := parseFlags(args, map[string]bool{})
 	if err != nil {
 		return failJSONIf(jsonOut, err)
@@ -22,6 +23,9 @@ func cmdDoctor(args []string) int {
 	if helpRequested(fs) {
 		fmt.Println("usage: weeco doctor [--json]")
 		return 0
+	}
+	if len(fs.positionals) > 0 {
+		return failJSONIf(jsonOut, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.positionals, " ")))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

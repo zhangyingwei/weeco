@@ -241,7 +241,7 @@ func TestDetectionDoesNotBlockLocalPages(t *testing.T) {
 		}
 	}
 	click(t, tt, "关于")
-	for _, text := range []string{"0.12.2", "~/.weeco/bin/weeco"} {
+	for _, text := range []string{"0.12.3", "~/.weeco/bin/weeco"} {
 		if !tt.HasText(text) {
 			t.Errorf("about page blocked by detection: missing %q; texts %q", text, tt.Texts())
 		}
@@ -434,7 +434,15 @@ func TestModelFieldKeepsItsOwnUndo(t *testing.T) {
 // persistent error state.
 type failingConfig struct {
 	app.ConfigStore
-	fail bool
+	fail    bool
+	loadErr error
+}
+
+func (f *failingConfig) Load() (app.Config, string, error) {
+	if f.loadErr != nil {
+		return app.Config{}, "~/.weeco/config.json", f.loadErr
+	}
+	return f.ConfigStore.Load()
 }
 
 func (f *failingConfig) Save(c app.Config) error {
@@ -460,8 +468,14 @@ func TestMembersSaveFailureIsPersistentAndRetryable(t *testing.T) {
 	click(t, tt, "成员")
 	click(t, tt, "思考强度，中")
 	click(t, tt, "思考强度，高")
-	if !tt.HasText("保存失败：disk full") {
-		t.Fatalf("save failure is not on the page; texts %q", tt.Texts())
+	if !tt.HasText("保存失败：") || !tt.HasText("请检查") || !tt.HasText("权限后重试") {
+		t.Fatalf("save failure has no Chinese summary and next step; texts %q", tt.Texts())
+	}
+	if tt.HasText("disk full") {
+		t.Fatalf("raw save error is still in the summary; texts %q", tt.Texts())
+	}
+	if got := a.saveErrDetail.Peek(); got != "disk full" {
+		t.Fatalf("original save error not kept for the tooltip: %q", got)
 	}
 	if _, ok := tt.Find("重试"); !ok {
 		t.Fatalf("save failure has no retry; texts %q", tt.Texts())
@@ -472,14 +486,41 @@ func TestMembersSaveFailureIsPersistentAndRetryable(t *testing.T) {
 
 	cfg.fail = false
 	click(t, tt, "重试")
-	if tt.HasText("保存失败：disk full") {
+	if tt.HasText("保存失败：") {
 		t.Errorf("error stayed after a successful retry; texts %q", tt.Texts())
+	}
+	if got := a.saveErrDetail.Peek(); got != "" {
+		t.Errorf("save error detail stayed after the retry: %q", got)
 	}
 	if a.isDirty() {
 		t.Errorf("draft still unsaved after the retry")
 	}
 	if got := m.Config().Levels["mid"][0].Effort; got != "high" {
 		t.Errorf("saved mid effort = %q, want high", got)
+	}
+	noUntracked(t, tt)
+}
+
+// TestMembersConfigReadFailureIsExplained checks that a failed Load leaves a
+// Chinese summary on the page and keeps the raw error only in the detail.
+func TestMembersConfigReadFailureIsExplained(t *testing.T) {
+	m := app.NewMock()
+	svc := m.Services()
+	svc.Config = &failingConfig{ConfigStore: svc.Config, loadErr: errors.New("permission denied")}
+	a := New(svc)
+	tt := ui.NewTester(a.View, 1024, 720)
+	t.Cleanup(tt.Close)
+	waitReady(t, a, tt)
+
+	click(t, tt, "成员")
+	if !tt.HasText("读取配置失败") || !tt.HasText("当前显示内置默认值") {
+		t.Fatalf("config read failure has no Chinese summary and next step; texts %q", tt.Texts())
+	}
+	if tt.HasText("permission denied") {
+		t.Fatalf("raw read error is still in the summary; texts %q", tt.Texts())
+	}
+	if got := a.cfgErrDetail.Peek(); got != "permission denied" {
+		t.Errorf("original read error not kept for the tooltip: %q", got)
 	}
 	noUntracked(t, tt)
 }

@@ -436,10 +436,20 @@ func (a *App) agentRow(st *agentState) {
 		})
 	})
 	ui.Show(func() bool { return st.err.Get() != "" }, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 12, 6, 12)).Children(func() {
+		row := ui.Row().Style(s.Width(s.Fill), s.Padding(0, 12, 6, 12))
+		row.ContextMenu(func(m *ui.Menu) {
+			if detail := st.errDetail.Peek(); detail != "" {
+				m.Item("复制原始错误").OnClick(func() {
+					a.copyToClipboard("agent-error-"+st.id, detail)
+				})
+			}
+		})
+		row.Children(func() {
+			// The row shows the Chinese summary; the original error stays in
+			// the tooltip and the context menu rather than in the user's face.
 			ui.Text(func() string { return st.err.Get() }).Style(
 				s.FontSize(10.5), s.TextColor(dangerFg), s.Grow(1), s.SingleLine(true),
-			).TooltipTruncated()
+			).Tooltip(detailTooltip(st.err, st.errDetail))
 		})
 	})
 	if problem, color := agentProblem(ar); problem != "" {

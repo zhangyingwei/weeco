@@ -1,5 +1,7 @@
 # weeco 任务路由与场景 Playbook 实施计划
 
+> **已归档，未实现。** 本文是 v0.13.0 的规划稿，当前代码与 Skill 均未实现任务类型路由、`routing.md`、playbook 或任务 JSON 字段；其中命令、配置和 `status`/`send` 行为不是当前能力。需要时以 [团队工作模型](../weeco-team-model.md) 和 `weeco policy show` 为现状依据；实施前请重新评审。
+
 **状态**：规划稿，尚未修改代码  
 **目标版本**：v0.13.0  
 **核心目标**：把“调研、审查、设计、编码、UI”从隐含在负责人判断里的东西，变成主 Skill 可路由、任务文件可携带、成员和验收可执行的任务画像。
@@ -661,24 +663,24 @@ playbooks/ui.md
 ```bash
 weeco start --name researcher --role "调研" \
   --task-type research --write-scope none \
-  --task "$PROJECT/.weeco/tasks/research-task.md"
+  --task "/tmp/weeco-<slug>/research-task.md"
 
 # 需要把分析脚本/数据放进项目分析目录时：
 weeco start --name analyst --role "数据分析" \
   --task-type research --write-scope analysis \
-  --task "$PROJECT/.weeco/tasks/analysis-task.md"
+  --task "/tmp/weeco-<slug>/analysis-task.md"
 
 weeco start --name reviewer --role "独立审查" \
   --task-type review --write-scope none \
-  --task "$PROJECT/.weeco/tasks/review-task.md"
+  --task "/tmp/weeco-<slug>/review-task.md"
 
 weeco start --name designer --role "方案设计" \
   --task-type design --write-scope docs \
-  --task "$PROJECT/.weeco/tasks/design-task.md"
+  --task "/tmp/weeco-<slug>/design-task.md"
 
 weeco start --name coder --role "实现" \
   --task-type coding --write-scope scoped \
-  --task "$PROJECT/.weeco/tasks/coding-task.md"
+  --task "/tmp/weeco-<slug>/coding-task.md"
 ```
 
 补充：

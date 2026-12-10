@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // atomXML builds a feed whose entries link to the given release pages, in
@@ -373,5 +375,153 @@ func TestUpdateErrorMessageTruncates(t *testing.T) {
 	}
 	if n := len([]rune(msg)); n > maxRawErrorRunes+64 {
 		t.Errorf("Error() has %d runes, want the raw part truncated to %d", n, maxRawErrorRunes)
+	}
+}
+
+func TestManifestRetriesTransientServerError(t *testing.T) {
+	var atomCalls int32
+	manifest := validManifest()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/releases.atom":
+			if atomic.AddInt32(&atomCalls, 1) == 1 {
+				http.Error(w, "temporary", http.StatusServiceUnavailable)
+				return
+			}
+			io.WriteString(w, atomXML(releaseURL("desktop-v1.0.2")))
+		case strings.HasPrefix(r.URL.Path, "/releases/download/"):
+			w.Write(manifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	rc, err := sourceAt(srv).Manifest(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Manifest did not recover from a transient 503: %v", err)
+	}
+	defer rc.Close()
+	if got := atomic.LoadInt32(&atomCalls); got != 2 {
+		t.Fatalf("atom requests = %d, want one retry", got)
+	}
+}
+
+func TestManifestRetriesTimeout(t *testing.T) {
+	var atomCalls int32
+	manifest := validManifest()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/releases.atom":
+			if atomic.AddInt32(&atomCalls, 1) == 1 {
+				time.Sleep(300 * time.Millisecond)
+			}
+			io.WriteString(w, atomXML(releaseURL("desktop-v1.0.2")))
+		case strings.HasPrefix(r.URL.Path, "/releases/download/"):
+			w.Write(manifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	s := sourceAt(srv)
+	s.manifestClient.Timeout = 80 * time.Millisecond
+	rc, err := s.Manifest(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Manifest did not recover from a timeout: %v", err)
+	}
+	defer rc.Close()
+	if got := atomic.LoadInt32(&atomCalls); got != 2 {
+		t.Fatalf("atom requests = %d, want one retry", got)
+	}
+}
+
+func TestManifestUnreachableReportsUPD101(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, atomXML(releaseURL("desktop-v1.0.2")))
+	}))
+	s := sourceAt(srv)
+	srv.Close()
+
+	_, err := s.Manifest(context.Background(), false)
+	requireUpdateCode(t, err, codeUnreachable)
+}
+
+func TestManifestTimeoutReportsUPD102(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		io.WriteString(w, atomXML(releaseURL("desktop-v1.0.2")))
+	}))
+	defer srv.Close()
+	s := sourceAt(srv)
+	s.manifestClient.Timeout = 80 * time.Millisecond
+
+	_, err := s.Manifest(context.Background(), false)
+	requireUpdateCode(t, err, codeTimeout)
+}
+
+func TestManifestDoesNotRetryDeterministicFailures(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		code   string
+	}{
+		{"forbidden", http.StatusForbidden, codeForbidden},
+		{"rate limited", http.StatusTooManyRequests, codeForbidden},
+		{"missing", http.StatusNotFound, codeNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var atomCalls int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&atomCalls, 1)
+				http.Error(w, tc.name, tc.status)
+			}))
+			defer srv.Close()
+
+			_, err := sourceAt(srv).Manifest(context.Background(), false)
+			requireUpdateCode(t, err, tc.code)
+			if got := atomic.LoadInt32(&atomCalls); got != 1 {
+				t.Fatalf("atom requests = %d, HTTP %d must not be retried", got, tc.status)
+			}
+		})
+	}
+}
+
+func TestManifestInvalidManifestIsNotRetried(t *testing.T) {
+	var atomCalls int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/releases.atom":
+			atomic.AddInt32(&atomCalls, 1)
+			io.WriteString(w, atomXML(releaseURL("desktop-v1.0.2")))
+		case strings.HasPrefix(r.URL.Path, "/releases/download/"):
+			io.WriteString(w, `{"version":"","url":"","signature":"","size":0}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	_, err := sourceAt(srv).Manifest(context.Background(), false)
+	requireUpdateCode(t, err, codeBadManifest)
+	if got := atomic.LoadInt32(&atomCalls); got != 1 {
+		t.Fatalf("atom requests = %d, an invalid manifest must not be retried", got)
+	}
+}
+
+func TestArchiveDownloadIsNotRetried(t *testing.T) {
+	var downloadCalls int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&downloadCalls, 1)
+		http.Error(w, "temporary", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	_, err := sourceAt(srv).Open(context.Background(), srv.URL+"/archive.zip")
+	requireUpdateCode(t, err, codeServer)
+	if got := atomic.LoadInt32(&downloadCalls); got != 1 {
+		t.Fatalf("download requests = %d, archives must not be retried", got)
 	}
 }

@@ -15,16 +15,14 @@ type Detector interface {
 
 // SkillManager links and unlinks one canonical skill source.
 type SkillManager interface {
-	Detect(agent string) (SkillStatus, error)
 	Link(agent string) (SkillStatus, error)
 	Unlink(agent string) (SkillStatus, error)
 	// ReplaceConflict backs up what is at the link path and links the
-	// canonical source. The UI asks before calling it.
+	// canonical source. The switch calls it in place of Link when the
+	// path is a copy, a conflict or a foreign link.
 	ReplaceConflict(agent string) (SkillStatus, error)
 	// Reveal shows a link path in the file manager.
 	Reveal(agent string) error
-	// Diff compares the Agent's path with the canonical skill source.
-	Diff(agent string) (SkillDiff, error)
 }
 
 // ConfigStore reads and writes the one global configuration file, and
@@ -104,7 +102,6 @@ type Mock struct {
 	updateResult        UpdateResult
 	detectErr           error
 	detectGate          <-chan struct{}
-	diffErr             error
 	modelErr            error
 
 	// now is the mock's clock.
@@ -139,7 +136,7 @@ func NewMock() *Mock {
 		},
 		Artist: Candidate{Agent: "codex", Model: "", Effort: "none"},
 	}
-	m.updateResult = UpdateResult{Current: "1.0.0", Latest: "1.0.0", Configured: true}
+	m.updateResult = UpdateResult{Current: "1.0.2", Latest: "1.0.2", Configured: true}
 	return m
 }
 
@@ -161,14 +158,8 @@ func NewMockGood() *Mock {
 		a.HerdrIntegration = IntegrationStatus{State: "current", Version: rep.Herdr.Version, Path: "~/.herdr/integrations/" + a.ID}
 		a.Skill = SkillStatus{
 			Agent: a.ID, State: SkillLinked,
-			Path:   SkillLinkPath(a.ID),
-			Target: "~/.weeco/skills/weeco",
-			Detail: "已链接到唯一技能源",
+			Path: SkillLinkPath(a.ID),
 		}
-	}
-	rep.Skills = nil
-	for _, a := range rep.Agents {
-		rep.Skills = append(rep.Skills, a.Skill)
 	}
 	m.report = rep
 	return m
@@ -177,11 +168,10 @@ func NewMockGood() *Mock {
 // Services returns the bindings the UI uses.
 func (m *Mock) Services() Services {
 	return Services{Detector: m, Skills: skillBinding{m: m}, Integrations: m, Config: m, Models: m, Updater: m, RevealPath: m.RevealPath, Info: Info{
-		Versions: Versions{App: "1.0.0", CLI: "0.12.2", Skills: "0.12.2"},
+		Versions: Versions{App: "1.0.2", CLI: "0.12.3", Skills: "0.12.3"},
 		Paths: Paths{
 			CLIBinary: "~/.weeco/bin/weeco",
 			SkillDir:  "~/.weeco/skills/weeco",
-			ConfigDir: "~/.weeco",
 		},
 	}}
 }
@@ -236,31 +226,17 @@ func (m *Mock) SetDetectGate(gate <-chan struct{}) {
 	m.detectGate = gate
 }
 
-// skillBinding adapts the mock's skill operations to SkillManager, whose
-// Detect takes an Agent while Detector's takes a context.
+// skillBinding adapts the mock's skill operations to SkillManager.
 type skillBinding struct{ m *Mock }
 
-func (s skillBinding) Detect(agent string) (SkillStatus, error) { return s.m.detectSkill(agent) }
-func (s skillBinding) Link(agent string) (SkillStatus, error)   { return s.m.Link(agent) }
-func (s skillBinding) Unlink(agent string) (SkillStatus, error) { return s.m.Unlink(agent) }
+func (s skillBinding) Link(agent string) (SkillStatus, error) { return s.m.Link(agent) }
+func (s skillBinding) Unlink(agent string) (SkillStatus, error) {
+	return s.m.Unlink(agent)
+}
 func (s skillBinding) ReplaceConflict(agent string) (SkillStatus, error) {
 	return s.m.ReplaceConflict(agent)
 }
 func (s skillBinding) Reveal(agent string) error { return s.m.Reveal(agent) }
-func (s skillBinding) Diff(agent string) (SkillDiff, error) {
-	return s.m.Diff(agent)
-}
-
-// detectSkill returns the state of one Agent's skill link.
-func (m *Mock) detectSkill(agent string) (SkillStatus, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	a, ok := m.agent(agent)
-	if !ok {
-		return SkillStatus{}, fmt.Errorf("unknown agent %q", agent)
-	}
-	return a.Skill, nil
-}
 
 // Link links the canonical skill source into the Agent's directory.
 func (m *Mock) Link(agent string) (SkillStatus, error) {
@@ -272,9 +248,7 @@ func (m *Mock) Link(agent string) (SkillStatus, error) {
 	m.links++
 	st := SkillStatus{
 		Agent: agent, State: SkillLinked,
-		Path:   SkillLinkPath(agent),
-		Target: "~/.weeco/skills/weeco",
-		Detail: "已链接到唯一技能源",
+		Path: SkillLinkPath(agent),
 	}
 	m.setSkill(agent, st)
 	return st, nil
@@ -288,7 +262,7 @@ func (m *Mock) Unlink(agent string) (SkillStatus, error) {
 		return SkillStatus{}, fmt.Errorf("unknown agent %q", agent)
 	}
 	m.unlinks++
-	st := SkillStatus{Agent: agent, State: SkillUnlinked, Path: SkillLinkPath(agent), Detail: "未链接"}
+	st := SkillStatus{Agent: agent, State: SkillUnlinked, Path: SkillLinkPath(agent)}
 	m.setSkill(agent, st)
 	return st, nil
 }
@@ -343,54 +317,12 @@ func (m *Mock) ReplaceConflict(agent string) (SkillStatus, error) {
 		return SkillStatus{}, fmt.Errorf("unknown agent %q", agent)
 	}
 	m.replacements++
-	backup := fmt.Sprintf("~/.weeco/backups/%s-%s", agent, "20261208-162233")
 	st := SkillStatus{
 		Agent: agent, State: SkillLinked,
-		Path:    SkillLinkPath(agent),
-		Target:  "~/.weeco/skills/weeco",
-		Detail:  "原目录已备份并替换",
-		Backups: []string{backup},
+		Path: SkillLinkPath(agent),
 	}
 	m.setSkill(agent, st)
 	return st, nil
-}
-
-// Diff returns a demo comparison for the conflict dialog.
-func (m *Mock) Diff(agent string) (SkillDiff, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.diffErr != nil {
-		return SkillDiff{}, m.diffErr
-	}
-	a, ok := m.agent(agent)
-	if !ok {
-		return SkillDiff{}, fmt.Errorf("unknown agent %q", agent)
-	}
-	switch a.Skill.State {
-	case SkillConflict:
-		return SkillDiff{Entries: []SkillDiffEntry{
-			{Name: "SKILL.md", State: DiffDifferent},
-			{Name: "member-prompt.md", State: DiffSame},
-			{Name: "custom-notes.md", State: DiffOnlyLocal},
-		}}, nil
-	case SkillCopy:
-		return SkillDiff{Entries: []SkillDiffEntry{
-			{Name: "SKILL.md", State: DiffSame},
-			{Name: "member-prompt.md", State: DiffSame},
-			{Name: "local-notes.md", State: DiffOnlyLocal},
-		}}, nil
-	}
-	return SkillDiff{Entries: []SkillDiffEntry{
-		{Name: "SKILL.md", State: DiffOnlySource},
-		{Name: "member-prompt.md", State: DiffOnlySource},
-	}}, nil
-}
-
-// SetDiffError makes Diff fail, for the dialog's error state.
-func (m *Mock) SetDiffError(err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.diffErr = err
 }
 
 // Reveal records that the file manager would show the Agent's link path.
@@ -527,26 +459,7 @@ func (m *Mock) UpdateCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.up
 func (m *Mock) SetAgentSkill(agent string, state SkillState) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	detail := ""
-	switch state {
-	case SkillCopy:
-		detail = "真实目录副本，不是指向唯一技能源的链接"
-	case SkillConflict:
-		detail = "真实目录占据技能路径"
-	case SkillForeign:
-		detail = "链接指向其他来源"
-	case SkillLinked:
-		detail = "已链接到唯一技能源"
-	case SkillUnlinked:
-		detail = "未链接"
-	}
-	st := SkillStatus{
-		Agent: agent, State: state,
-		Path:   SkillLinkPath(agent),
-		Target: "~/.weeco/skills/weeco",
-		Detail: detail,
-	}
-	m.setSkill(agent, st)
+	m.setSkill(agent, SkillStatus{Agent: agent, State: state, Path: SkillLinkPath(agent)})
 }
 
 // Config returns the stored configuration.
@@ -568,7 +481,7 @@ func (m *Mock) SetConfig(c Config) {
 func (m *Mock) SetUpdateAvailable(latest string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.updateResult = UpdateResult{Current: "1.0.0", Latest: latest, Available: true, Configured: true, Notes: "修复了检测报告里的路径显示。"}
+	m.updateResult = UpdateResult{Current: "1.0.2", Latest: latest, Available: true, Configured: true}
 }
 
 // SetClock changes the mock's clock.
@@ -593,11 +506,6 @@ func (m *Mock) setSkill(id string, st SkillStatus) {
 			continue
 		}
 		m.report.Agents[i].Skill = st
-		for j := range m.report.Skills {
-			if m.report.Skills[j].Agent == id {
-				m.report.Skills[j] = st
-			}
-		}
 		if st.State.Applied() {
 			// Linking clears the Agent's link findings, both on the Agent
 			// report and in the report the overview reads.
@@ -632,25 +540,22 @@ func mockReport() Report {
 	agents := []AgentReport{
 		{
 			ID: "claude", Name: "Claude", Installed: true,
-			Version: "2.0.14", Binary: "~/.local/bin/claude", Login: "unknown",
+			Version: "2.0.14", Binary: "~/.local/bin/claude",
 			Supported:        true,
 			HerdrIntegration: IntegrationStatus{State: "current", Version: herdrVersion, Path: "~/.herdr/integrations/claude"},
 			Skill: SkillStatus{
 				Agent: "claude", State: SkillLinked,
-				Path: "~/.claude/skills/weeco", Target: "~/.weeco/skills/weeco",
-				Detail: "已链接到唯一技能源",
+				Path: "~/.claude/skills/weeco",
 			},
 		},
 		{
 			ID: "codex", Name: "Codex", Installed: true,
-			Version: "0.5.2", Binary: "~/.local/bin/codex", Login: "unknown",
+			Version: "0.5.2", Binary: "~/.local/bin/codex",
 			Supported:        true,
 			HerdrIntegration: IntegrationStatus{State: "outdated", Version: "0.8.2", Path: "~/.herdr/integrations/codex"},
 			Skill: SkillStatus{
 				Agent: "codex", State: SkillConflict,
-				Path:   "~/.codex/skills/weeco",
-				Target: "~/dotfiles/weeco-skills",
-				Detail: "已存在真实的 weeco 目录，不是指向唯一技能源的链接",
+				Path: "~/.codex/skills/weeco",
 			},
 			Findings: []Finding{
 				{
@@ -666,17 +571,17 @@ func mockReport() Report {
 		},
 		{
 			ID: "pi", Name: "Pi", Installed: true,
-			Version: "0.3.9", Binary: "~/.local/bin/pi", Login: "unknown",
+			Version: "0.3.9", Binary: "~/.local/bin/pi",
 			Supported:        true,
 			HerdrIntegration: IntegrationStatus{State: "not_installed", Version: "", Path: ""},
 			Skill: SkillStatus{
 				Agent: "pi", State: SkillUnlinked,
-				Path: "~/.pi/agent/skills/weeco", Detail: "未链接",
+				Path: "~/.pi/agent/skills/weeco",
 			},
 		},
 		{
 			ID: "omp", Name: "OMP", Installed: false,
-			Version: "", Binary: "", Login: "unknown",
+			Version: "", Binary: "",
 			Supported:        true,
 			HerdrIntegration: IntegrationStatus{State: "not_installed"},
 			Skill:            SkillStatus{Agent: "omp", State: SkillUnlinked, Path: "~/.agents/skills/weeco"},
@@ -730,10 +635,7 @@ func mockReport() Report {
 		Config: ConfigReport{
 			Path: "~/.weeco/config.json",
 		},
-		Versions: Versions{App: "1.0.0", CLI: "0.12.2", Skills: "0.12.2"},
-		Skills: []SkillStatus{
-			agents[0].Skill, agents[1].Skill, agents[2].Skill, agents[3].Skill,
-		},
+		Versions: Versions{App: "1.0.2", CLI: "0.12.3", Skills: "0.12.3"},
 	}
 	rep.Findings = append(rep.Findings, herdrFindings...)
 	// Agent-local findings are also report findings, as the real detector

@@ -44,6 +44,7 @@ type runtimeMemberSnapshot struct {
 	AcceptedRev  int    `json:"accepted_revision"`
 	Verdict      string `json:"verdict"`
 	AcceptNote   string `json:"accept_note"`
+	Delivery     string `json:"delivery"`
 }
 
 type runtimeSnapshot struct {

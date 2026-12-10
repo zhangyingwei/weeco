@@ -43,7 +43,7 @@ herdr worktree create --cwd "$PWD" --branch "weeco/<slug>" --label "<task>" --no
 weeco start --name ... --role ... \\
   --dir "<worktree-path>" \\
   --team-pane "<root-pane>" \\
-  --task "<worktree-path>/.weeco/tasks/..."
+  --task "/tmp/weeco-<slug>/..."
 \`\`\`
 
 - 第一条 \`start\` 带 \`--dir\` 和 \`--team-pane\`，或在该目录执行；\`run.Dir\` 和团队 workspace 固定后，后续 \`start\` 自动沿用。
@@ -90,7 +90,7 @@ weeco start --name ... --role ... \\
 - 开工说明写清：UI 范围、是否建议原型及理由、原型覆盖的页面/状态/交互。
 - 问一次“是否需要先做原型”，等待回答；同一 run 内不重复问，范围变化时重新确认。
 - 需要原型 → 先派原型成员，只改 \`docs/prototypes/<feature>/\`，产出静态原型、关键状态和交互、\`notes.md\`；复杂流程用 \`--level senior\`，简单组件用 \`mid\`。原型不得写生产 UI、接真实后端或把 mock 当实现。
-- 原型完成 → 负责人先打开检查，再由用户确认视觉方向、布局、关键交互；用 \`accept <原型成员> --turn N --result pass --file .reports/prototype-accept.md\` 记录确认范围、未定项和约束。
+- 原型完成 → 负责人先打开检查，再由用户确认视觉方向、布局、关键交互；用 \`accept <原型成员> --turn N --result pass --file /tmp/weeco-<slug>/prototype-accept.md\` 记录确认范围、未定项和约束。
 - 不需要原型 → 记录决定；任务写明 UI 验收标准，不得跳过 UI 验收。
 - 用户让负责人决定 → 新页面、新流程、跨模块或高风险 UI 默认做原型；纯样式微调、边界清晰的小改动可说明理由后跳过，并写入任务。
 - 非 UI 工作可并行；UI 实现等原型确认。原型被否 → 只返工原型，不启动 UI 实现。

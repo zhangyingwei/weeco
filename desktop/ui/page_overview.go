@@ -358,7 +358,7 @@ func (a *App) diagnosticsCard(k readinessKey) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string { return "检测失败：" + a.detectErr.Peek() }).Style(
 					captionStyle, s.TextColor(dangerFg), s.LineHeight(1.45), s.Grow(1),
-				)
+				).Tooltip(detailTooltip(a.detectErr, a.detectErrDetail))
 				ui.Button("").Label("重试").Style(compactButton).OnClick(a.recheck).Children(func() {
 					ui.Text("重试").Style(s.FontSize(12), s.NoWrap(true))
 				})
@@ -789,7 +789,7 @@ func (a *App) detectionErrorRow() {
 		ui.Text(func() string { return "检测失败：" + a.detectErr.Get() }).Style(
 			captionStyle, s.TextColor(dangerFg), s.Grow(1), s.MinWidth(0),
 			s.SingleLine(true),
-		).TooltipTruncated()
+		).Tooltip(detailTooltip(a.detectErr, a.detectErrDetail))
 		ui.Button("重试").Style(compactButton).OnClick(a.recheck)
 	})
 }

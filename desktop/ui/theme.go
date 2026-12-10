@@ -51,7 +51,6 @@ var (
 	infoFg    = s.LightDark(s.Hex("#0B5FA5"), s.Hex("#64B5FF"))
 	infoBG    = s.LightDark(s.Hex("#E8F2FC"), s.Hex("#12283D"))
 	mutedFg   = s.LightDark(s.Hex("#6E6E73"), s.Hex("#A1A1A6"))
-	mutedBG   = s.LightDark(s.Hex("#EFEFF2"), s.Hex("#333336"))
 )
 
 // fontFamily is the bundled UI face on every platform. The App never asks

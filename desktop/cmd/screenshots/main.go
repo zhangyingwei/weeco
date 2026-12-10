@@ -59,7 +59,7 @@ func extraAgents() []app.AgentReport {
 			}
 			ar.Skill = app.SkillStatus{
 				Agent: n.id, State: state,
-				Path: "~/." + n.id + "/skills/weeco", Target: "~/.weeco/skills/weeco",
+				Path: "~/." + n.id + "/skills/weeco",
 			}
 			ar.HerdrIntegration = app.IntegrationStatus{State: "not_installed"}
 			if n.id == "cursor" {

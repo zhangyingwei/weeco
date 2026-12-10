@@ -2,7 +2,7 @@
 
 - 日期：2026-12-08
 - 范围：v1「配置与诊断中心」
-- 状态：v1 实现完成；macOS 实机验证；Windows 11 实机验证安装、junction 链接与配置保存；Linux CLI 端到端、Xvfb GUI 与 deb 安装验证通过
+- 状态：v1 实现完成。平台验证按证据分级：macOS 本机有构建/签名/启动运行记录；Windows 只有旧包在 `10.222.1.86` 的人工实机记录，新 PATH 实现未复验；Linux 只有 Ubuntu 24.04 容器的 CLI/Xvfb/deb 记录。以上均为文档自述，未保存原始日志。
 
 ## 1. 产品边界
 
@@ -22,7 +22,7 @@ v1 做：
 - weeco 技能链接管理：唯一技能源，各 Agent 目录只放链接。
 - 全局唯一配置 `~/.weeco/config.json` 的读取、编辑、校验、备份。
 - 内置 weeco CLI 的唯一安装、PATH 入口、技能源释放、旧副本迁移。
-- App 自身更新：MyGo updater 代码路径与配置契约；发现版本走 `releases.atom`（避开 REST API 限流），更新窗口固定简体中文，失败显示错误码 + 中文说明；签名密钥和发布由发布流程提供。未配置更新源时，About 明确显示“未配置”，不伪造检查成功。
+- App 自身更新：MyGo updater 代码路径与配置契约；发现版本走 `releases.atom`（避开 REST API 限流），更新窗口固定简体中文，失败显示错误码 + 中文说明；签名密钥和发布由发布流程提供。更新入口由 MyGo updater 插件或内置更新器提供：插件模式下 About 的更新状态行显示“点击「检查更新」打开更新窗口。”，不留空行；内置更新器未配置更新源时显示「未配置更新源」；两种模式都不伪造检查成功。
 - macOS、Windows、Linux 构建；UI 统一使用 Mac App 设计语言。
 
 v1 不做：
@@ -138,7 +138,6 @@ type Report struct {
     GeneratedAt time.Time
     Herdr       HerdrReport
     Agents      []AgentReport
-    Skills      []skills.Status
     Config      ConfigReport
     Findings    []Finding
     Versions    Versions
@@ -278,9 +277,14 @@ App 不执行以上命令。
 - `desktop/resources/cli/weeco/` 放当前平台 CLI 二进制（放在 `cli/` 下，避免与 Linux 的可执行文件名 `weeco` 冲突）；`desktop/resources/skills/weeco/` 放技能文件；构建脚本在 `mygo build` 前注入目标平台文件。见 `docs/desktop-app/packaging.md`。
 - 构建目标：macOS universal、Windows amd64/arm64、Linux amd64/arm64。
 - App 首次运行从 `PathResources` 安装到 `~/.weeco/bin`、`~/.weeco/skills/weeco`，然后创建 PATH shim 和 Agent 链接。
-- Windows PATH：安装器的 `customInstall` 先运行内置 CLI 的 `install`，失败时回退到 `Weeco.exe --register-path`；App 首次启动的 `ensureInstall` 和 `weeco install` 重复同一幂等步骤，覆盖便携包、升级和 CLI 安装。只追加、不删除默认 shim 目录，保留 REG_SZ/REG_EXPAND_SZ 类型并广播环境变更，当前进程 PATH 同步更新。`WEECO_BIN_DIR`、`--bin-dir` 和 `--no-path` 不自动注册；注册失败时回退为可复制命令。v1 不写系统 Path，也不改 shell profile。
-- MyGo updater：签名更新；标签前缀 `desktop-v`，避免与 CLI release 冲突。私钥不入库；未配置公钥/发布源时更新入口保持禁用。
-- 验证：macOS 本机；Windows 11（10.222.1.86，Windows 10.0.26200）实机完成安装/升级、首次安装布局、Claude/Pi/OMP 探测、junction 链接/取消/重检、配置保存与重启持久化、CLI status/config、更新检查错误对话框；PATH 已改由安装步骤写入当前用户 Path（旧包验证时未写入；新实现待 Windows 实机复验）。Linux 在 Ubuntu 24.04 容器完成 CLI 端到端 60 项检查；Xvfb 下完成首屏与四页渲染、假 Agent/Herdr 探测、Claude 链接与重检；`dpkg -i` 安装路径与二进制哈希校验通过。Wayland、真实 Linux 桌面、Windows 深色模式、更新下载/安装与 RPM 实装未验证。
+- Windows PATH：安装器与 App 首次启动把默认 shim 目录追加到当前用户 Path；细节见 packaging 第 6 节。PATH 只是终端便利，`/weeco` 始终用绝对路径调用 CLI。
+- MyGo updater：签名更新；标签前缀 `desktop-v`，避免与 CLI release 冲突。私钥不入库；未配置公钥/发布源时 `mygo.Updater.Enabled()` 为 false，检查更新返回未配置结果并在 About 显示「未配置更新源」，不伪造检查成功。
+- 平台记录口径：以下为历史记录（文档自述，日期/命令/原始输出未留存），不代表当前包在对应平台已复验；当前开发机只在 macOS 构建/测试，CI 在三平台运行测试/构建（见 packaging §8），但未在 Windows/Linux 启动 App 或实机复验。
+- 验证（均为文档自述，未保存原始日志；没有原始记录的不写成已验证）：
+  - macOS：本机 macOS 26.2 arm64，2026-12-08，`make desktop-dist` 完成构建、ad hoc 签名和 4 秒启动冒烟；实际产物尺寸与 release 资产见 packaging 第 12 节。
+  - Windows：`10.222.1.86`（Windows 10.0.26200）用旧包完成安装/升级、首次安装布局、Claude/Pi/OMP 探测、junction 链接/取消/重检、配置保存与重启持久化、CLI status/config、更新检查错误对话框；当时 PATH 未由安装步骤写入，新 PATH 实现待 Windows 实机复验。日期、命令与原始输出未留存；仅作历史记录，不代表当前包已验证。`10.222.0.11` 无可用 SSH，未完成构建/启动验证。
+  - Linux：Ubuntu 24.04 容器（linux/amd64，Rosetta 模拟）完成 CLI 端到端 60 项检查；Xvfb（GTK 4.14.5）下完成首屏与四页渲染、假 Agent/Herdr 探测、Claude 链接与重检；`dpkg -i` 安装路径与二进制哈希校验通过。该 Xvfb 冒烟使用当天 16:5x 的构建；最终构建复跑容器时 `apt-get update` 阶段被 SIGKILL（exit 137），未触及 App 二进制，不能算最终二进制的冒烟。
+  - 未验证：Wayland、真实 Linux 桌面、linux/arm64 运行、Windows 深色模式、新包更新下载/安装、RPM 实装。
 
 ## 9. 测试与验收
 
@@ -294,13 +298,13 @@ App 不执行以上命令。
 - 链接测试：symlink/junction、broken、foreign、conflict、copy、source stale。
 - 配置测试：global-only、项目配置忽略警告、迁移、原子保存、备份。
 - UI 测试：首页就绪条/诊断高度展开/快速上手三幕动作、成员 4 级工牌 1×4 与窄屏 2×2 自适应、原位候选链单行编辑与 7 档强度不裁切、画师直编卡窄屏自适应、未安装 Agent 警告、拖动排序与菜单上移/下移/删除、Agent/模型徽标、模型 combo box 下拉与自定义值、模型目录按 Agent 动态生成、切换模型后强度项跟随、CLI 目录失败显式提示、集成页筛选/搜索/⌘F/未安装折叠/多 Agent 跟随报告/开关自动链接与卸载、即时落盘、无效配置不落盘与原生 `SetDocumentEdited`、成员页限定 `⌘Z`/`⇧⌘Z` 与文本框撤销隔离、`⌘1`–`⌘4`/`⌘R`、四页右键菜单与 `RevealPath`、Vibrancy 布局、Windows 标题带、深色模式。
-- 跨平台：Windows 构建与启动（10.222.0.11）；Linux 构建；记录未验证项。
+- 跨平台：Windows 构建（10.222.0.11 无可用 SSH，启动验证见第 8 节旧包记录）；Linux 构建；记录未验证项。
 - 真实验收：安装 App → 自动安装 weeco → 链接 Agent → 编辑 levels → 重启 Agent 后 `/weeco` 可见；旧副本迁移。
 
 ## 10. 关键风险
 
 - MyGo beta.9 很新；接口可能变。固定版本，UI 层薄，发现问题可降级到 Wails。
 - Go 1.27.3 与根模块 1.24 并存；CI 要分别跑。
-- Windows junction 已在 10.222.1.86 验证。Go 1.23+ 的 `os.Lstat` 把 junction 报告为 `ModeIrregular`，检测已改为同时用 `os.Readlink` 识别（2026-12-08）。PATH 改由安装步骤追加到当前用户 Path；注册失败时回退为界面提示。
+- Windows junction 已在 10.222.1.86 的旧包上验证（文档自述，无原始日志）。Go 1.23+ 的 `os.Lstat` 把 junction 报告为 `ModeIrregular`，检测已改为同时用 `os.Readlink` 识别（2026-12-08）。PATH 改由安装步骤追加到当前用户 Path；注册失败时只显示不阻断的界面诊断提示（不影响 App，重检自动重试），不要求用户配置 PATH。
 - Linux GTK4/OpenGL 环境差异；至少记录目标发行版与依赖。
 - OMP 技能发现路径需在真实 OMP 上验证；未验证前 UI 标「实验性」而不是假装可用。

@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"weeco/internal/desktop"
 	"weeco/internal/skills"
 )
 
@@ -103,7 +102,7 @@ func cmdSkillStatus(args []string) int {
 
 	if fs.bool("json") {
 		writeSkillJSON(skillStatusOutput{
-			SchemaVersion: desktop.SchemaVersion,
+			SchemaVersion: commandSchemaVersion,
 			Canonical: skillCanonical{
 				Binary:   skills.CanonicalBinary(),
 				SkillDir: skills.CanonicalSkillDir(),
@@ -175,7 +174,7 @@ func cmdSkillUnlink(args []string) int {
 
 func skillActionDone(action string, status skills.Status, jsonOutput bool) int {
 	if jsonOutput {
-		writeSkillJSON(skillActionOutput{SchemaVersion: desktop.SchemaVersion, Skill: status, RestartRequired: true, Hint: skillRestartHint})
+		writeSkillJSON(skillActionOutput{SchemaVersion: commandSchemaVersion, Skill: status, RestartRequired: true, Hint: skillRestartHint})
 		return 0
 	}
 	line := fmt.Sprintf("%s %s: %s", action, status.Agent, status.Path)
@@ -224,7 +223,7 @@ func parseSkillFlags(args []string, allowBackup bool) (*flagSet, error) {
 
 func skillFail(err error, status *skills.Status, jsonOutput bool) int {
 	if jsonOutput {
-		writeSkillJSON(skillErrorOutput{SchemaVersion: desktop.SchemaVersion, Error: err.Error(), Skill: status})
+		writeSkillJSON(skillErrorOutput{SchemaVersion: commandSchemaVersion, Error: err.Error(), Skill: status})
 		return 1
 	}
 	fmt.Fprintf(os.Stderr, "weeco: error: %v\n", err)

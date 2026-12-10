@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"weeco/internal/store"
 )
@@ -68,5 +69,40 @@ func TestPruneWithoutRuns(t *testing.T) {
 	t.Setenv("WEECO_HOME", t.TempDir())
 	if code := Run([]string{"prune"}); code != 0 {
 		t.Fatalf("prune on empty home exit code = %d", code)
+	}
+}
+
+func TestPruneWaitsForRunLock(t *testing.T) {
+	t.Setenv("WEECO_HOME", t.TempDir())
+	closed := writeRunRecord(t, &store.Run{ID: "r-closed", LeadPane: "w1:p1", Members: map[string]*store.Member{}, Closed: true})
+	acquired := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		_ = store.RunLock("r-closed", func() error {
+			close(acquired)
+			<-release
+			return nil
+		})
+	}()
+	<-acquired
+
+	done := make(chan int, 1)
+	go func() { done <- Run([]string{"prune"}) }()
+	select {
+	case <-done:
+		t.Fatal("prune deleted a run whose lock was held")
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("prune exit code = %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("prune did not finish after the lock was released")
+	}
+	if _, err := os.Stat(closed); !os.IsNotExist(err) {
+		t.Fatalf("closed run was not removed after the lock was released: %v", err)
 	}
 }

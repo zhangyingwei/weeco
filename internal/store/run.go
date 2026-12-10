@@ -12,7 +12,12 @@ import (
 	"weeco/internal/sysutil"
 )
 
+// RunSchemaVersion is the current run.json record shape. A record without the
+// field is the pre-versioned shape and reads as 0.
+const RunSchemaVersion = 1
+
 type Run struct {
+	SchemaVersion int    `json:"schema_version"`
 	ID            string `json:"id"`
 	LeadPane      string `json:"lead_pane"`
 	LeadSession   string `json:"lead_session"`
@@ -57,6 +62,9 @@ type Member struct {
 	Verdict      string    `json:"verdict,omitempty"`
 	AcceptNote   string    `json:"accept_note,omitempty"`
 	AcceptedAt   string    `json:"accepted_at,omitempty"`
+	// Delivery is "pending" when a prompt was accepted by Herdr but the member
+	// never visibly started the new turn. A confirmed send or start clears it.
+	Delivery string `json:"delivery,omitempty"`
 }
 
 // Attempt records one model candidate the lead tried before a member started.
@@ -65,7 +73,6 @@ type Attempt struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	Error  string `json:"error,omitempty"`
-	At     string `json:"at"`
 }
 
 var validID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
@@ -86,6 +93,7 @@ func SaveRun(run *Run) error {
 	if !ValidID(run.ID) {
 		return fmt.Errorf("invalid run id %q", run.ID)
 	}
+	run.SchemaVersion = RunSchemaVersion
 	return sysutil.WriteJSON(filepath.Join(RunDir(run.ID), "run.json"), run)
 }
 
@@ -133,13 +141,19 @@ func MemberNames(run *Run) []string {
 	return names
 }
 
-// RuntimeLock also serializes creation, so repeated starts from one pane cannot
-// create separate teams. Reports use the same lock as send/close.
-func RuntimeLock(fn func() error) error {
-	if err := os.MkdirAll(filepath.Join(Home(), "runs"), 0o700); err != nil {
+// runLockPath keeps per-run locks outside the run directory so prune can
+// remove a run directory while holding its lock, on every platform.
+func runLockPath(id string) string {
+	return filepath.Join(Home(), "runs", ".locks", id+".lock")
+}
+
+// withRuntimeFile runs fn while holding an exclusive lock on path, creating the
+// parent directory and the lock file as needed.
+func withRuntimeFile(path string, fn func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(Home(), "runs", ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -149,4 +163,66 @@ func RuntimeLock(fn func() error) error {
 	}
 	defer unlockRuntimeFile(f)
 	return fn()
+}
+
+// RunLock serializes one run's read-modify-write section. Different runs use
+// different files, so a slow lifecycle command for one team never blocks
+// status, report, accept or close for another. The critical section must stay
+// short: never hold it across herdr.AgentStart/AgentWait/AgentPrompt.
+func RunLock(id string, fn func() error) error {
+	if !ValidID(id) {
+		return fmt.Errorf("invalid run id %q", id)
+	}
+	return withRuntimeFile(runLockPath(id), fn)
+}
+
+// ReadRun loads one run under its lock, so a caller sees a record that is not
+// half-way through another command's read-modify-write section.
+func ReadRun(id string) (*Run, error) {
+	var run *Run
+	err := RunLock(id, func() error {
+		loaded, err := LoadRun(id)
+		if err != nil {
+			return err
+		}
+		run = loaded
+		return nil
+	})
+	return run, err
+}
+
+// RemoveRunLock drops a per-run lock file after its run directory is gone.
+// Best effort: a leftover empty lock file is harmless.
+func RemoveRunLock(id string) error {
+	if !ValidID(id) {
+		return nil
+	}
+	err := os.Remove(runLockPath(id))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// UpdateRun reloads under the per-run lock, applies fn to the fresh record and
+// saves it. Callers pass only the fields their command owns; fn must not call
+// RunLock/ReadRun/UpdateRun for the same run (the lock is not re-entrant).
+func UpdateRun(id string, fn func(*Run) error) error {
+	return RunLock(id, func() error {
+		run, err := LoadRun(id)
+		if err != nil {
+			return err
+		}
+		if err := fn(run); err != nil {
+			return err
+		}
+		return SaveRun(run)
+	})
+}
+
+// RuntimeLock also serializes creation, so repeated starts from one pane cannot
+// create separate teams. Keep its critical sections short: resolving a pane's
+// run and creating a run record. Per-run read-modify-write uses RunLock.
+func RuntimeLock(fn func() error) error {
+	return withRuntimeFile(filepath.Join(Home(), "runs", ".lock"), fn)
 }

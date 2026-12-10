@@ -209,7 +209,7 @@ func TestMockSaveAndLink(t *testing.T) {
 		t.Fatalf("unlink: %+v %v", st, err)
 	}
 	st, err = m.ReplaceConflict("codex")
-	if err != nil || st.State != SkillLinked || len(st.Backups) == 0 {
+	if err != nil || st.State != SkillLinked {
 		t.Fatalf("replace: %+v %v", st, err)
 	}
 }

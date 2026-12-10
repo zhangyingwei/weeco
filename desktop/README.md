@@ -1,11 +1,12 @@
 # Weeco Desktop App
 
 The native MyGo app for Weeco: one window with a sidebar and four pages —
-概览 (basic environment check), 成员配置 (member levels), Agent 集成 (skill
-links and Herdr integration), 关于 (versions and diagnostics). 概览 checks config and Herdr; the App installs its own CLI and skill source,
-so those only surface when broken. Agent CLIs, skill links, Herdr
-integrations and the Herdr session live on the Agent page. Everything is
-drawn by MyGo on the GPU; there is no web view and no frontend build.
+概览 (basic environment check), 成员 (member levels), 集成 (skill links and
+Herdr integration), 关于 (versions and diagnostics). 概览 checks config and
+Herdr; the App installs its own CLI and skill source, so those only surface
+when broken. Agent CLIs, skill links, Herdr integrations and the Herdr
+session live on the 集成 page. Everything is drawn by MyGo on the GPU; there
+is no web view and no frontend build.
 
 ## Run
 
@@ -25,13 +26,15 @@ wiring.
 ```sh
 ~/sdk/go1.27.3/bin/go test ./...
 ~/sdk/go1.27.3/bin/go vet ./...
-~/sdk/go1.27.3/bin/go tool mygo vet .    # view-model and style checks
-~/sdk/go1.27.3/bin/go run ./cmd/screenshots
+~/sdk/go1.27.3/bin/go tool mygo vet .
+~/sdk/go1.27.3/bin/go run ./cmd/screenshots -out /tmp/weeco-shots
 ```
 
-`cmd/screenshots` renders the demo (`WEEGO_MOCK`) pages in light and dark, a
-narrow window, the dirty save bar and the model menu to `screenshots/mock/`.
-The real-data screenshots are `screenshots/real-*.png`.
+The last command renders the demo (`WEEGO_MOCK`) pages to PNGs for design
+review: light and dark, 760×580 narrow, wide, problem states, menus and the
+Windows title band. `screenshots/mock/` is the default output directory and
+is gitignored; those images are review aids, not committed evidence. The
+screenshot tool has no real-data mode and never stands in for the App.
 
 ## Layers
 
@@ -50,20 +53,24 @@ The real-data screenshots are `screenshots/real-*.png`.
 - Detection runs on `ui.NewAsync`: the window opens at once, `ui.Loading`
   shows while the probe runs, and `ui.Errored` offers a retry. A failed
   install becomes a blocker finding; it never falls back to mock data.
+- Errors follow one rule: the row or finding shows a Chinese summary with
+  the next step, and the original error stays in the finding's `Detail`, the
+  row tooltip or its context-menu copy. The App does not rewrite errors
+  raised by the root module.
 - Model catalogs are a second async question. `internal/desktop` asks each
   Agent's own CLI (`claude` 的 `settings.json` `modelPicker.options` 与
   `$ANTHROPIC_BASE_URL/v1/models`，`codex debug models`,
-  `pi --offline --list-models`, `omp models --json`); the members page
-  builds its model menu and effort segments from that answer. Claude 只在
-  没有 picker 时回退到 `claude -p "/model"` 的别名，并明确警告它可能与
-  TUI 选择器不同。A failed CLI shows its reason and a reload action, never
-  a built-in list.
+  `pi --offline --list-models`, `omp models --json`); the 成员 page builds
+  its model menu and effort segments from that answer. Claude 只在没有
+  picker 时回退到 `claude -p "/model"` 的别名，并明确警告它可能与 TUI
+  选择器不同。A failed CLI shows its reason and a reload action, never a
+  built-in list.
 - Workflow policy lives in the same global config (`workflow`):
   execution ceiling, prototype, workspace, independent check, default level,
-  team size, language, stop conditions and timeouts. `weeco policy show
-  [--json]` resolves the effective values; `weeco start` injects the
-  member-relevant subset into the member prompt. The App edits levels and
-  artist only, but its saves preserve the existing `workflow` block.
+  language, stop conditions and timeouts. `weeco policy show [--json]`
+  resolves the effective values; `weeco start` injects the member-relevant
+  subset into the member prompt. The App edits levels and artist only, but
+  its saves preserve the existing `workflow` block.
 - On Windows, an Agent command is resolved by searching `PATH` in Go, never
   by parsing `where`. npm writes an extensionless POSIX script next to
   `codex.cmd`/`claude.cmd`, and `where` lists the script first;
@@ -71,19 +78,15 @@ The real-data screenshots are `screenshots/real-*.png`.
   non-ASCII profile paths intact.
 - A materialised copy is not a link: it shows as 「副本（非链接）」and stays
   unchecked. Turning the Agent's switch on backs the existing content up with
-  `LinkOptions{Backup:true}` and replaces it with the canonical link.
-  Paths under the home directory show as `~/…`; copy and Reveal use the real
-  path.
-- After install, detection checks `skills.PathShim()` and searches `PATH`
-  itself (never the current directory, where the App's own `Weeco.exe` would
-  match `weeco` on Windows) against the canonical binary. On Windows the
-  NSIS installer's `customInstall` (`installer.nsh`) runs the bundled CLI's
-  `install` (falling back to `Weeco.exe --register-path`); the App's first
-  run and `weeco install` repeat the same idempotent step, so the warning is
-  a fallback for a failed registry write or a custom
-  `WEECO_BIN_DIR`/`--bin-dir` install. It offers an `export PATH=…` line
-  (macOS) or PowerShell command (Windows). The App never edits a shell
-  profile or the system PATH.
+  `LinkOptions{Backup:true}` and replaces it with the canonical link; there
+  is no separate diff or confirmation dialog. Paths under the home directory
+  show as `~/…`; copy and Reveal use the real path.
+- After install, the App tries to put the CLI shim's directory on the user
+  terminal PATH (a no-op outside Windows). If that write fails, detection
+  shows a 「终端 PATH 未更新（不影响 App）」warning with the original error in
+  its detail and a recheck action; it never asks the user to edit PATH. The
+  App never edits a shell profile or the system PATH, and `/weeco` always
+  calls the CLI by absolute path.
 - `main.go` opens the real services by default and uses MyGo's updater plugin:
   `mygo.Use(updater.Plugin)`, an app menu with About, "Check for Updates…"
   and Quit plus the standard Edit/Window menus, and the plugin's update window
@@ -94,34 +97,39 @@ The real-data screenshots are `screenshots/real-*.png`.
 
 macOS Settings, on every platform:
 
-- A System Settings window: the window uses a hidden title bar, so the
-  sidebar and content run to the top edge and the traffic lights float over
-  the sidebar. On Windows and Linux, where the native controls sit at the
-  top right, a draggable band of the reported height is drawn above both
-  columns, so the toolbar never runs under them. The sidebar is navigation
-  only (no brand header, no footer version block); each page opens with a
-  centered header (icon, title, one-line description), and content sits in
-  inset groups — 52 pt rows, 12 px radius, separators inset 16 px, section
-  headings above each group. The toolbar holds only page actions, never the
-  page title.
+- A System Settings window with a hidden title bar: the sidebar and content
+  run to the top edge, and traffic lights float over the 184 px sidebar. On
+  Windows and most Linux desktops, where the native controls sit at the top
+  right, a draggable band of the reported height runs above both columns.
+  The toolbar shows the page title on the left (概览 / 成员 / 集成 / 关于),
+  a drag region, and only that page's transient actions on the right; there
+  is no second, centered page header. Content is capped at 1080 px, with
+  28 px page padding at desktop widths and 20 px below 820 px.
 - Sidebar `#F5F5F7`/`#252525`, content `#FFFFFF`/`#1E1E1E`, a black/
   near-white accent (`#1C1C1E` light, `#F2F2F7` dark) for buttons and
-  selection; low-contrast separators. Failures, warnings, success and info
-  keep semantic red, amber, green and blue, always with words and shapes as
-  well. The App's own logo stays black and white.
+  selection; low-contrast separators and 12 px group cards. Failures,
+  warnings, success and info keep semantic red, amber, green and blue, always
+  with words and shapes as well. The App's own logo stays black and white.
 - Bundled type on every platform: Inter for English and numbers, Noto Sans
   SC for Chinese; Windows makes Noto Sans SC the primary face because
   DirectWrite's CJK fallback does not resolve the bundled family, while
   macOS and Linux use the Inter → Noto Sans SC cascade. JetBrains Mono for
-  paths and commands.
-- Member edits are a draft: the sidebar marks 未保存, ⌘S saves, and closing
-  the window or quitting asks before discarding. Agent switches apply
-  immediately; only member configuration has a draft.
-- 13 pt body, 11 pt captions, 22 pt page header, 200 px sidebar, 760 px
-  content maximum, 24 px page padding, 30 px controls, 12 px groups.
-- Pages fade and slide in over 160 ms; disclosures and toasts use MyGo's
-  motion, which drops pose motion when the desktop reduces it.
-- ⌘S saves, ⌘R rechecks, Esc closes dialogs, Tab order is the layout.
+  paths and commands. 13 pt body, 11 pt captions, 15 pt page title.
+- 成员 edits apply immediately: each valid change is written in place, with
+  no 未保存 bar, no ⌘S and no close-window confirmation. An invalid edit
+  stays inline, is never written, and the native title dot marks that
+  validation state. ⌘Z / ⇧⌘Z undo and redo persisted edits. Agent switches
+  also apply immediately.
+- Dense rows: candidate rows are 44 pt, integration rows 46 pt, and the
+  uninstalled-CLI rows 40 pt. Groups are one rounded surface with hairline
+  separators, not a card per row.
+- Pages cross-fade in over 120 ms. The level editor and its notices use
+  MyGo's transitions, which drop pose motion when the desktop reduces it.
+- Shortcuts: ⌘1–⌘4 switch pages, ⌘R rechecks, ⌘Z / ⇧⌘Z undo and redo, and
+  ⌘F focuses the 集成 search. Tab order follows the layout.
+- Window: 960×700 by default, minimum 760×580. The sidebar keeps a native
+  material where the platform provides one; elsewhere it uses its solid
+  tint. The window title is `Weeco — <page>`.
 
 ## Install on first launch
 
@@ -137,20 +145,28 @@ overwrite.
 - MyGo updates run through a custom source: it discovers the newest
   `desktop-v*` release from `releases.atom` (not GitHub's rate-limited REST
   API), fetches the signed `update-<target>.json`, and lets MyGo verify,
-  download and install it. The update window is always Simplified Chinese;
-  failures show a stable code such as `UPD-403` with a plain-Chinese
-  explanation. Signing keys and a published `desktop-v` release are required
-  before updates work.
+  download and install it. The update window is configured as Simplified
+  Chinese (`updater.Options{Language: "zh-Hans"}`); failures are designed to
+  show a stable code such as `UPD-403` with a plain-Chinese explanation.
+  Signing keys and a published `desktop-v` release are required before
+  updates work. The update window was not clicked or screenshotted in this
+  repository, and no update-window image is committed.
 - All UI text uses bundled fonts: Inter for English and numbers, Noto Sans
   SC for Chinese, and JetBrains Mono for paths and commands. Windows uses
   Noto Sans SC as the primary face (DirectWrite's CJK fallback does not
   resolve the bundled family); macOS and Linux use the Inter → Noto Sans SC
   cascade. The App stops at startup if a bundled face is missing; it never
   falls back to a system font.
-- Windows and Linux were not launched here; only macOS was built and run.
+- On this development machine the app is built and tested on macOS only;
+  CI runs desktop tests and builds on macOS, Linux and Windows (see
+  `docs/desktop-app/packaging.md` §8), but no Windows/Linux UI launch or
+  real-machine validation is claimed here. Windows/Linux history is recorded
+  in `docs/desktop-app/architecture.md`.
 - Turning an Agent's switch on resolves a conflicting skill link by backing
   up the existing content and replacing it; there is no separate diff or
   confirmation dialog.
-- `WEECO_HOME` and `WEECO_BIN_DIR` isolate install tests and real-data
-  screenshots; agent skill directories still come from the real `HOME`,
-  so no link is written to the user's home by the screenshots.
+- The repository does not commit real-window screenshots. `screenshots/mock/`
+  is generated and ignored, and must not be presented as a real build.
+- `WEECO_HOME` and `WEECO_BIN_DIR` isolate install tests and data; agent
+  skill directories still come from the real `HOME`, so no link is written
+  to the user's home by the screenshot tool.

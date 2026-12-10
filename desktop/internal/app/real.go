@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,7 +69,6 @@ func RealServices(opts RealOptions) Services {
 			Paths: Paths{
 				CLIBinary: skills.CanonicalBinary(),
 				SkillDir:  skills.CanonicalSkillDir(),
-				ConfigDir: filepath.Dir(config.GlobalPath()),
 			},
 		},
 	}
@@ -194,30 +192,43 @@ func (s *resourceSource) SkillFiles() ([]skills.SkillFile, error) {
 // already match the bundle; otherwise it installs atomically. A conflicting
 // unowned path is an error, never overwritten silently.
 func ensureInstall(src skills.AssetSource) (skills.InstallReport, error) {
+	plan, _, err := installWithPath(src)
+	return plan, err
+}
+
+// registerUserPath is a seam for the platform PATH write, which cannot fail
+// on demand on non-Windows builds.
+var registerUserPath = skills.RegisterUserPath
+
+// installWithPath runs the dry-run, installs when needed, and tries to put
+// the shim on the user PATH. A registration failure is returned separately
+// so detection can show it; a missing shim is left to the install report.
+func installWithPath(src skills.AssetSource) (skills.InstallReport, string, error) {
 	plan, err := skills.Install(src, skills.InstallOptions{DryRun: true})
 	if err != nil {
-		return plan, err
+		return plan, "", err
 	}
 	if plan.Changed {
 		report, err := skills.Install(src, skills.InstallOptions{})
 		if err != nil {
-			return report, err
+			return report, "", err
 		}
 		plan = report
 	}
 	// PATH is part of installing the App, not a warning the user has to fix
 	// later. The shim's directory goes on the user PATH on Windows; on other
-	// platforms RegisterUserPath is a no-op. A missing shim (for example when
-	// installShim failed) keeps the manual warning instead.
+	// platforms RegisterUserPath is a no-op. A missing shim (for example
+	// when installShim failed) has nothing to register.
+	var pathErr string
 	if _, err := os.Lstat(skills.PathShim()); err == nil {
-		changed, err := skills.RegisterUserPath(filepath.Dir(skills.PathShim()))
+		changed, err := registerUserPath(filepath.Dir(skills.PathShim()))
 		if err != nil {
-			plan.Warnings = append(plan.Warnings, "PATH: "+err.Error())
+			pathErr = err.Error()
 		} else if changed {
 			plan.PathUpdated = true
 		}
 	}
-	return plan, nil
+	return plan, pathErr, nil
 }
 
 func bundleVersions(src *resourceSource, srcErr error) Versions {
@@ -278,10 +289,11 @@ func (d *realDetector) Detect(ctx context.Context) (Report, error) {
 	// A recheck reinstalls a missing or stale canonical source before it
 	// detects, so the App's "重新检测会重新安装" text is true.
 	var installErr error
+	var pathErr string
 	if d.srcErr != nil {
 		installErr = d.srcErr
 	} else {
-		_, installErr = ensureInstall(d.src)
+		_, pathErr, installErr = installWithPath(d.src)
 	}
 
 	rep, err := desktop.Detect(ctx, d.opts.desktopOptions()...)
@@ -289,10 +301,11 @@ func (d *realDetector) Detect(ctx context.Context) (Report, error) {
 		return Report{}, err
 	}
 	out := mapReport(rep)
-	switch {
-	case installErr != nil:
+	if installErr != nil {
 		out.Findings = append([]Finding{installFinding(installErr)}, out.Findings...)
-		out.Problems = append(out.Problems, "安装失败："+installErr.Error())
+	}
+	if pathErr != "" {
+		out.Findings = append(out.Findings, pathFailureFinding(pathErr))
 	}
 	return out, nil
 }
@@ -330,15 +343,11 @@ func mapReport(rep desktop.Report) Report {
 			Installed:        agent.Installed,
 			Version:          agent.Version,
 			Binary:           agent.Binary,
-			Login:            agent.Login,
 			Supported:        agent.Supported,
 			HerdrIntegration: IntegrationStatus(agent.HerdrIntegration),
 			Skill:            mapSkillStatus(agent.Skill),
 			Findings:         mapFindings(agent.Findings),
 		})
-	}
-	for _, status := range rep.Skills {
-		out.Skills = append(out.Skills, mapSkillStatus(status))
 	}
 	enrichFindings(&out)
 	if manifest, ok := readInstallManifest(); ok {
@@ -493,24 +502,32 @@ func skillStateSummary(state SkillState, path string) string {
 }
 
 func mapSkillStatus(status skills.Status) SkillStatus {
-	out := SkillStatus{
-		Agent:      string(status.Agent),
-		State:      SkillState(status.State),
-		Path:       status.Path,
-		Target:     status.Target,
-		Detail:     status.Detail,
-		BackupRoot: skills.BackupRoot(),
+	return SkillStatus{
+		Agent: string(status.Agent),
+		State: SkillState(status.State),
+		Path:  status.Path,
 	}
-	if i := strings.Index(status.Detail, "backed up to "); i >= 0 {
-		backup := strings.TrimSpace(status.Detail[i+len("backed up to "):])
-		if j := strings.Index(backup, ";"); j >= 0 {
-			backup = backup[:j]
-		}
-		if backup != "" {
-			out.Backups = []string{backup}
-		}
+}
+
+// pathFailureFinding makes a failed PATH registration visible without asking
+// the user to configure anything: the App and /weeco always call the CLI by
+// absolute path, so this only affects running `weeco` directly in a new
+// terminal. Recheck retries the registration automatically.
+func pathFailureFinding(detail string) Finding {
+	dir := filepath.Dir(skills.PathShim())
+	if runtime.GOOS != "windows" {
+		dir = DisplayPath(dir)
 	}
-	return out
+	return Finding{
+		ID:       "install.path",
+		Severity: SeverityWarning,
+		Title:    "终端 PATH 未更新（不影响 App）",
+		Summary:  "未能把 " + dir + " 加入用户终端 PATH；这不影响 App 与 /weeco（内部始终使用绝对路径）。重新检测会再次尝试注册。",
+		Detail:   "原始错误：" + detail,
+		Actions: []Action{
+			{Kind: ActionRecheck, Label: "重新检测"},
+		},
+	}
 }
 
 func installFinding(err error) Finding {
@@ -518,8 +535,8 @@ func installFinding(err error) Finding {
 		ID:       "install.failed",
 		Severity: SeverityBlocker,
 		Title:    "无法安装内置的 weeco CLI 与技能源",
-		Summary:  err.Error(),
-		Detail:   "App 没有回退到示例数据。请确认 ~/.weeco 可写、磁盘空间足够，然后重新检测；详细原因见下方。",
+		Summary:  "安装内置的 weeco CLI 与技能源失败；请确认 ~/.weeco 可写、磁盘空间足够，然后重新检测。",
+		Detail:   "App 没有回退到示例数据。原始错误：" + err.Error(),
 		Actions: []Action{
 			{Kind: ActionCopy, Label: "复制检查命令", Value: "weeco doctor --json", Hint: "查看 CLI 的诊断输出"},
 			{Kind: ActionRecheck, Label: "重新检测"},
@@ -637,8 +654,8 @@ func (realSkills) Detect(agent string) (SkillStatus, error) {
 	return mapSkillStatus(status), err
 }
 
-// Link never replaces an existing real directory or foreign link. The UI
-// opens the conflict dialog and calls ReplaceConflict after the user agrees.
+// Link never replaces an existing real directory or foreign link; the
+// switch calls ReplaceConflict instead.
 func (realSkills) Link(agent string) (SkillStatus, error) {
 	id, err := skills.ParseAgent(agent)
 	if err != nil {
@@ -672,100 +689,6 @@ func (realSkills) Reveal(agent string) error {
 		return err
 	}
 	return revealPath(skills.AgentSkillDir(id))
-}
-
-// Diff compares the files under the Agent's skill path with the canonical
-// source. It reads the real directory a conflict or copy occupies; a link is
-// resolved first. An unreadable tree is an error, not an empty diff.
-func (realSkills) Diff(agent string) (SkillDiff, error) {
-	id, err := skills.ParseAgent(agent)
-	if err != nil {
-		return SkillDiff{}, err
-	}
-	status, err := skills.Detect(id)
-	if err != nil {
-		return SkillDiff{}, err
-	}
-	local := status.Path
-	if info, err := os.Lstat(local); err != nil {
-		return SkillDiff{}, fmt.Errorf("读取 %s: %w", local, err)
-	} else if info.Mode()&os.ModeSymlink != 0 {
-		resolved, err := filepath.EvalSymlinks(local)
-		if err != nil {
-			return SkillDiff{}, fmt.Errorf("解析链接 %s: %w", local, err)
-		}
-		local = resolved
-	}
-	localFiles, err := readSkillFiles(local)
-	if err != nil {
-		return SkillDiff{}, fmt.Errorf("读取 %s: %w", local, err)
-	}
-	sourceFiles, err := readSkillFiles(skills.CanonicalSkillDir())
-	if err != nil {
-		return SkillDiff{}, fmt.Errorf("读取唯一技能源: %w", err)
-	}
-	names := make(map[string]bool, len(localFiles)+len(sourceFiles))
-	for name := range localFiles {
-		names[name] = true
-	}
-	for name := range sourceFiles {
-		names[name] = true
-	}
-	sorted := make([]string, 0, len(names))
-	for name := range names {
-		sorted = append(sorted, name)
-	}
-	sort.Strings(sorted)
-	diff := SkillDiff{Entries: make([]SkillDiffEntry, 0, len(sorted))}
-	for _, name := range sorted {
-		localData, inLocal := localFiles[name]
-		sourceData, inSource := sourceFiles[name]
-		switch {
-		case inLocal && inSource && bytes.Equal(localData, sourceData):
-			diff.Entries = append(diff.Entries, SkillDiffEntry{Name: name, State: DiffSame})
-		case inLocal && inSource:
-			diff.Entries = append(diff.Entries, SkillDiffEntry{Name: name, State: DiffDifferent})
-		case inLocal:
-			diff.Entries = append(diff.Entries, SkillDiffEntry{Name: name, State: DiffOnlyLocal})
-		default:
-			diff.Entries = append(diff.Entries, SkillDiffEntry{Name: name, State: DiffOnlySource})
-		}
-	}
-	return diff, nil
-}
-
-// readSkillFiles reads every regular file under dir, keyed by slash path.
-func readSkillFiles(dir string) (map[string][]byte, error) {
-	info, err := os.Stat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("不是目录: %s", dir)
-	}
-	files := map[string][]byte{}
-	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == dir || entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		files[filepath.ToSlash(rel)] = data
-		return nil
-	})
-	return files, err
 }
 
 // revealPath shows a path in the system's file manager, opening its parent

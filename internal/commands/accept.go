@@ -34,15 +34,18 @@ func cmdAccept(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	err = store.RuntimeLock(func() error {
-		run, alias, err := resolveRun(ctx, fs.value("run"))
-		if err != nil {
-			return err
-		}
+	run, alias, err := resolveRun(ctx, fs.value("run"))
+	if err != nil {
+		return fail(err)
+	}
+	runID := run.ID
+
+	var name, notePath, report string
+	var acceptedTurn int
+	err = store.UpdateRun(runID, func(run *store.Run) error {
 		if err := requireLead(alias); err != nil {
 			return err
 		}
-		name := ""
 		if len(fs.positionals) == 1 {
 			name = fs.positionals[0]
 		} else if len(run.Members) == 1 {
@@ -62,7 +65,9 @@ func cmdAccept(args []string) int {
 		if m.State != "submitted" {
 			return fmt.Errorf("member %s is %s; only a submitted report can be accepted", name, m.State)
 		}
-		path := filepath.Join(memberDir(run, m), "accepts", fmt.Sprintf("turn-%d-accept.md", turn))
+		// The revision keeps a second report or acceptance in the same turn
+		// from overwriting the earlier note.
+		path := filepath.Join(memberDir(run, m), "accepts", fmt.Sprintf("turn-%d-rev-%d-accept.md", turn, m.Revision))
 		if err := sysutil.AtomicWrite(path, note); err != nil {
 			return err
 		}
@@ -71,17 +76,15 @@ func cmdAccept(args []string) int {
 		m.Verdict = result
 		m.AcceptNote = path
 		m.AcceptedAt = sysutil.NowISO()
-		if err := store.SaveRun(run); err != nil {
-			return err
-		}
-		fmt.Printf("member: %s\nturn: %d\nresult: %s\nreport: %s\nnote: %s\n", m.Name, m.Turn, result, m.Report, path)
-		if result == "fail" {
-			fmt.Printf("next: send the rework with weeco send %s --file %s\n", m.Name, path)
-		}
+		notePath, report, acceptedTurn = path, m.Report, m.Turn
 		return nil
 	})
 	if err != nil {
 		return fail(err)
+	}
+	fmt.Printf("member: %s\nturn: %d\nresult: %s\nreport: %s\nnote: %s\n", name, acceptedTurn, result, report, notePath)
+	if result == "fail" {
+		fmt.Printf("next: send the rework with weeco send %s --file %s\n", name, notePath)
 	}
 	return 0
 }

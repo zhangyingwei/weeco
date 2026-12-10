@@ -164,14 +164,16 @@ func (a *App) aboutActions() {
 	})
 }
 
-// updateStatus is the line under Software Update: an error, the updater
-// plugin's own silence, or the built-in updater's last result.
+// updateStatus is the line under Software Update: an error, what the
+// updater plugin's window will show, or the built-in updater's last result.
 func (a *App) updateStatus() string {
 	if err := a.updateErr.Get(); err != "" {
 		return err
 	}
 	if a.svc.CheckUpdates != nil {
-		return ""
+		// The plugin owns the check and its window; this line says what the
+		// button does instead of leaving the row blank.
+		return "点击「检查更新」打开更新窗口。"
 	}
 	res := a.update.Get()
 	if !res.Configured {

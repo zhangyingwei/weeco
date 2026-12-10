@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -258,14 +257,6 @@ func verifyMember(run *store.Run, m *store.Member, agents []map[string]any) erro
 		return fmt.Errorf("member %s pane belongs to a different agent session", m.Name)
 	}
 	return nil
-}
-
-func printJSON(v any) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return
-	}
-	fmt.Println(string(b))
 }
 
 func runtimeFlags(args []string, values, bools []string, maxPositionals int) (*flagSet, error) {

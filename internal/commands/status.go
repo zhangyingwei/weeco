@@ -1,8 +1,11 @@
 package commands
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"os"
 	"strconv"
 	"time"
 
@@ -11,13 +14,113 @@ import (
 	"weeco/internal/store"
 )
 
+// runtimeMemberView is the stable status member shape. It is explicit instead
+// of embedding *store.Member so an internal store field cannot silently join
+// the JSON contract.
 type runtimeMemberView struct {
-	*store.Member
-	Live   string `json:"live"`
-	Accept string `json:"accept,omitempty"`
+	Name         string          `json:"name"`
+	Agent        string          `json:"agent"`
+	Kind         string          `json:"kind,omitempty"`
+	State        string          `json:"state"`
+	Turn         int             `json:"turn"`
+	Revision     int             `json:"revision"`
+	Role         string          `json:"role"`
+	Level        string          `json:"level,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	Effort       string          `json:"effort,omitempty"`
+	PaneID       string          `json:"pane_id"`
+	TabID        string          `json:"tab_id,omitempty"`
+	WorkspaceID  string          `json:"workspace_id,omitempty"`
+	Session      string          `json:"session"`
+	Task         string          `json:"task"`
+	TaskSHA      string          `json:"task_sha"`
+	Report       string          `json:"report,omitempty"`
+	ReportDigest string          `json:"report_digest,omitempty"`
+	LastError    string          `json:"last_error,omitempty"`
+	Attempts     []store.Attempt `json:"attempts,omitempty"`
+	AcceptedTurn int             `json:"accepted_turn,omitempty"`
+	AcceptedRev  int             `json:"accepted_revision,omitempty"`
+	Verdict      string          `json:"verdict,omitempty"`
+	AcceptNote   string          `json:"accept_note,omitempty"`
+	AcceptedAt   string          `json:"accepted_at,omitempty"`
+	Seen         int             `json:"seen"`
+	SeenLive     string          `json:"seen_live,omitempty"`
+	Delivery     string          `json:"delivery,omitempty"`
+	Live         string          `json:"live"`
+	Accept       string          `json:"accept,omitempty"`
+}
+
+func newRuntimeMemberView(m *store.Member, live string) runtimeMemberView {
+	return runtimeMemberView{
+		Name:         m.Name,
+		Agent:        m.Agent,
+		Kind:         m.Kind,
+		State:        m.State,
+		Turn:         m.Turn,
+		Revision:     m.Revision,
+		Role:         m.Role,
+		Level:        m.Level,
+		Model:        m.Model,
+		Effort:       m.Effort,
+		PaneID:       m.PaneID,
+		TabID:        m.TabID,
+		WorkspaceID:  m.WorkspaceID,
+		Session:      m.Session,
+		Task:         m.Task,
+		TaskSHA:      m.TaskSHA,
+		Report:       m.Report,
+		ReportDigest: m.ReportDigest,
+		LastError:    m.LastError,
+		Attempts:     append([]store.Attempt(nil), m.Attempts...),
+		AcceptedTurn: m.AcceptedTurn,
+		AcceptedRev:  m.AcceptedRev,
+		Verdict:      m.Verdict,
+		AcceptNote:   m.AcceptNote,
+		AcceptedAt:   m.AcceptedAt,
+		Seen:         m.Seen,
+		SeenLive:     m.SeenLive,
+		Delivery:     m.Delivery,
+		Live:         live,
+		Accept:       acceptanceState(m),
+	}
+}
+
+// statusJSONWriter overrides the status --json destination; nil means the
+// current os.Stdout. Tests that run a concurrent start replace it instead of
+// swapping os.Stdout, which would race with the start's own output.
+var statusJSONWriter io.Writer
+
+func writeStatusJSON(v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	w := statusJSONWriter
+	if w == nil {
+		w = os.Stdout
+	}
+	_, err = fmt.Fprintln(w, string(b))
+	return err
+}
+
+// applySeenUpdates copies Seen/SeenLive from the status snapshot only when the
+// member still is the same assignment: same turn, revision and state. A report,
+// a send or a --replace that changed any of them is new work, never read.
+func applySeenUpdates(latest, snapshot *store.Run, names []string) {
+	for _, name := range names {
+		current, seen := latest.Members[name], snapshot.Members[name]
+		if current == nil || seen == nil {
+			continue
+		}
+		if current.Turn != seen.Turn || current.Revision != seen.Revision || current.State != seen.State {
+			continue
+		}
+		current.Seen, current.SeenLive = seen.Seen, seen.SeenLive
+	}
 }
 
 type runtimeStatus struct {
+	SchemaVersion      int                 `json:"schema_version"`
 	Run                string              `json:"run"`
 	LeadPane           string              `json:"lead_pane"`
 	TeamPane           string              `json:"team_pane,omitempty"`
@@ -31,9 +134,10 @@ type runtimeStatus struct {
 }
 
 func cmdStatus(args []string) int {
+	jsonOut := jsonRequested(args)
 	fs, err := runtimeFlags(args, []string{"timeout"}, []string{"wait", "json"}, 1)
 	if err != nil {
-		return fail(err)
+		return failJSONIf(jsonOut, err)
 	}
 	if helpRequested(fs) {
 		fmt.Println("usage: weeco status [ALIAS] [--wait --timeout SECONDS] [--json] [--run ID]")
@@ -48,76 +152,84 @@ func cmdStatus(args []string) int {
 	if text := fs.value("timeout"); text != "" {
 		timeout, err = strconv.ParseFloat(text, 64)
 		if err != nil || math.IsNaN(timeout) || math.IsInf(timeout, 0) || timeout <= 0 || timeout > 3600 {
-			return fail(fmt.Errorf("--timeout must be between 0 and 3600 seconds"))
+			return failJSONIf(jsonOut, fmt.Errorf("--timeout must be between 0 and 3600 seconds"))
 		}
 	}
 	ctx, err := currentRuntime()
 	if err != nil {
-		return fail(err)
+		return failJSONIf(jsonOut, err)
 	}
 	deadline := time.Now().Add(time.Duration(timeout * float64(time.Second)))
 	for {
-		out := runtimeStatus{Members: []runtimeMemberView{}}
+		out := runtimeStatus{SchemaVersion: commandSchemaVersion, Members: []runtimeMemberView{}}
 		ready := !fs.bool("wait")
-		err := store.RuntimeLock(func() error {
-			run, alias, err := resolveRun(ctx, fs.value("run"))
-			if err != nil {
-				return err
-			}
-			out.Run, out.LeadPane, out.Closed = run.ID, run.LeadPane, run.Closed
-			out.TeamPane, out.TeamTab, out.TeamWorkspace = run.TeamPane, run.TeamTab, run.TeamWorkspace
-			out.TeamWorkspaceOwned = run.TeamWorkspaceOwned
-			out.Dir = run.Dir
-			agents, err := herdr.List("agent", "")
-			if err != nil {
-				return err
-			}
-			names := store.MemberNames(run)
-			if len(fs.positionals) == 1 {
-				name := fs.positionals[0]
-				if run.Members[name] == nil {
-					return fmt.Errorf("unknown member %s", name)
-				}
-				names = []string{name}
-			}
-			changed := false
-			for _, name := range names {
-				m := run.Members[name]
-				live := "missing"
-				a := herdr.ByPane(agents, m.PaneID)
-				if m.State == "closed" {
-					live = "closed"
-				} else if a != nil {
-					live = herdr.String(a, "agent_status")
-					if !liveMemberMatches(a, m) {
-						live = "replaced"
-					}
-				}
-				out.Members = append(out.Members, runtimeMemberView{Member: m, Live: live, Accept: acceptanceState(m)})
-				attention := live == "missing" || live == "replaced" || live == "blocked"
-				if m.Revision > m.Seen || (attention && live != m.SeenLive) {
-					ready = true
-					if fs.bool("wait") && alias == "lead" {
-						m.Seen, m.SeenLive = m.Revision, live
-						changed = true
-					}
-				}
-				if !attention && m.SeenLive != "" && fs.bool("wait") && alias == "lead" {
-					m.SeenLive = ""
-					changed = true
-				}
-			}
-			if run.Closed {
-				ready = true
-				out.Reason = "closed"
-			}
-			if changed {
-				return store.SaveRun(run)
-			}
-			return nil
-		})
+
+		// Resolution is a read of atomic run.json files and takes no lock, so
+		// a starting team never hides behind another command's critical
+		// section. Slow Herdr calls below hold no run lock either.
+		run, alias, err := resolveRun(ctx, fs.value("run"))
 		if err != nil {
-			return fail(err)
+			return failJSONIf(jsonOut, err)
+		}
+		out.Run, out.LeadPane, out.Closed = run.ID, run.LeadPane, run.Closed
+		out.TeamPane, out.TeamTab, out.TeamWorkspace = run.TeamPane, run.TeamTab, run.TeamWorkspace
+		out.TeamWorkspaceOwned = run.TeamWorkspaceOwned
+		out.Dir = run.Dir
+
+		agents, err := herdr.List("agent", "")
+		if err != nil {
+			return failJSONIf(jsonOut, err)
+		}
+		names := store.MemberNames(run)
+		if len(fs.positionals) == 1 {
+			name := fs.positionals[0]
+			if run.Members[name] == nil {
+				return failJSONIf(jsonOut, fmt.Errorf("unknown member %s", name))
+			}
+			names = []string{name}
+		}
+		changed := false
+		var changedNames []string
+		for _, name := range names {
+			m := run.Members[name]
+			live := "missing"
+			a := herdr.ByPane(agents, m.PaneID)
+			if m.State == "closed" {
+				live = "closed"
+			} else if a != nil {
+				live = herdr.String(a, "agent_status")
+				if !liveMemberMatches(a, m) {
+					live = "replaced"
+				}
+			}
+			attention := live == "missing" || live == "replaced" || live == "blocked"
+			if m.Revision > m.Seen || (attention && live != m.SeenLive) {
+				ready = true
+				if fs.bool("wait") && alias == "lead" {
+					m.Seen, m.SeenLive = m.Revision, live
+					changed = true
+					changedNames = append(changedNames, name)
+				}
+			}
+			if !attention && m.SeenLive != "" && fs.bool("wait") && alias == "lead" {
+				m.SeenLive = ""
+				changed = true
+				changedNames = append(changedNames, name)
+			}
+			out.Members = append(out.Members, newRuntimeMemberView(m, live))
+		}
+		if run.Closed {
+			ready = true
+			out.Reason = "closed"
+		}
+		if changed {
+			err := store.UpdateRun(run.ID, func(latest *store.Run) error {
+				applySeenUpdates(latest, run, changedNames)
+				return nil
+			})
+			if err != nil {
+				return failJSONIf(jsonOut, err)
+			}
 		}
 		if !ready && !time.Now().Before(deadline) {
 			ready = true
@@ -131,13 +243,19 @@ func cmdStatus(args []string) int {
 					out.Reason = "snapshot"
 				}
 			}
-			if fs.bool("json") {
-				printJSON(out)
+			if jsonOut {
+				if err := writeStatusJSON(out); err != nil {
+					fmt.Fprintf(os.Stderr, "weeco: error: %v\n", err)
+					return 1
+				}
 			} else {
 				fmt.Printf("run: %s\nlead: %s\nteam_pane: %s\nteam_workspace: %s\ndir: %s\nreason: %s\n", out.Run, out.LeadPane, displayDash(out.TeamPane), displayDash(out.TeamWorkspace), out.Dir, out.Reason)
 				for _, v := range out.Members {
 					fmt.Printf("%-16s state=%-10s live=%-10s turn=%d level=%s model=%s role=%s tab=%s accept=%s attempts=%d\n",
 						v.Name, v.State, v.Live, v.Turn, displayDash(v.Level), displayDash(v.Model), displayDash(v.Role), displayDash(v.TabID), displayDash(v.Accept), len(v.Attempts))
+					if v.Delivery != "" {
+						fmt.Printf("  delivery: %s\n", v.Delivery)
+					}
 					if v.ReportDigest != "" {
 						fmt.Printf("  digest: %s\n", v.ReportDigest)
 					}

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type state struct {
@@ -19,8 +21,94 @@ type state struct {
 	NextWorkspace int                       `json:"next_workspace,omitempty"`
 }
 
+var stateUnlock = func() {}
+
+func unlockState() { stateUnlock() }
+
+// lockState serializes fake Herdr state files across processes: tests start
+// real subprocesses in parallel, and a plain read-modify-write JSON file would
+// lose updates. A marker file is portable to every test platform.
+func lockState(path string) func() {
+	lockPath := path + ".lock"
+	for i := 0; i < 2000; i++ {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			f.Close()
+			return func() { _ = os.Remove(lockPath) }
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return func() {}
+}
+
 func main() {
 	path := os.Getenv("FAKE_HERDR_STATE")
+	args := os.Args[1:]
+	if len(args) >= 2 {
+		for _, failure := range strings.Split(os.Getenv("FAKE_HERDR_FAIL"), ",") {
+			if args[0]+" "+args[1] == failure {
+				fmt.Fprintln(os.Stderr, "injected Herdr failure")
+				os.Exit(1)
+			}
+		}
+	}
+	if msg := os.Getenv("FAKE_HERDR_START_ERROR"); msg != "" && len(args) >= 2 && args[0] == "agent" && args[1] == "start" {
+		fmt.Fprintln(os.Stderr, msg)
+		os.Exit(1)
+	}
+	if len(args) >= 1 && args[0] == "--version" {
+		version := os.Getenv("FAKE_HERDR_VERSION")
+		if version == "" {
+			version = "0.9.3-fake"
+		}
+		fmt.Println("herdr " + version)
+		return
+	}
+	if len(args) >= 2 && args[0] == "integration" && args[1] == "status" {
+		fmt.Println("claude: current")
+		return
+	}
+	// Delays happen before the state lock so a paused command does not block
+	// another command's read of the same state file.
+	if len(args) >= 2 && args[0] == "tab" && args[1] == "close" {
+		if raw := os.Getenv("FAKE_HERDR_DELAY_TAB_CLOSE_MS"); raw != "" {
+			if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+				if ready := os.Getenv("FAKE_HERDR_TAB_CLOSE_READY_FILE"); ready != "" {
+					_ = os.WriteFile(ready, []byte("ready"), 0o600)
+				}
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+			}
+		}
+	}
+	if len(args) >= 2 && args[0] == "workspace" && args[1] == "close" {
+		if raw := os.Getenv("FAKE_HERDR_DELAY_WORKSPACE_CLOSE_MS"); raw != "" {
+			if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+				if ready := os.Getenv("FAKE_HERDR_WORKSPACE_CLOSE_READY_FILE"); ready != "" {
+					_ = os.WriteFile(ready, []byte("ready"), 0o600)
+				}
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+			}
+		}
+	}
+	if len(args) >= 2 && args[0] == "workspace" && args[1] == "create" {
+		if raw := os.Getenv("FAKE_HERDR_DELAY_WORKSPACE_CREATE_MS"); raw != "" {
+			if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+			}
+		}
+	}
+	if len(args) >= 2 && args[0] == "agent" && args[1] == "start" {
+		if raw := os.Getenv("FAKE_HERDR_DELAY_AGENT_START_MS"); raw != "" {
+			if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+			}
+		}
+	}
+
+	unlock := lockState(path)
+	stateUnlock = unlock
+	defer unlock()
+
 	st := state{}
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &st)
@@ -44,28 +132,8 @@ func main() {
 	out := func(v any) {
 		data, _ := json.Marshal(v)
 		fmt.Println(string(data))
+		unlockState()
 		os.Exit(0)
-	}
-	args := os.Args[1:]
-	if len(args) >= 2 {
-		for _, failure := range strings.Split(os.Getenv("FAKE_HERDR_FAIL"), ",") {
-			if args[0]+" "+args[1] == failure {
-				fmt.Fprintln(os.Stderr, "injected Herdr failure")
-				os.Exit(1)
-			}
-		}
-	}
-	if msg := os.Getenv("FAKE_HERDR_START_ERROR"); msg != "" && len(args) >= 2 && args[0] == "agent" && args[1] == "start" {
-		fmt.Fprintln(os.Stderr, msg)
-		os.Exit(1)
-	}
-	if len(args) >= 1 && args[0] == "--version" {
-		fmt.Println("herdr 0.9.3-fake")
-		return
-	}
-	if len(args) >= 2 && args[0] == "integration" && args[1] == "status" {
-		fmt.Println("claude: current")
-		return
 	}
 	if len(args) >= 2 && args[0] == "workspace" && args[1] == "create" {
 		st.NextWorkspace++
@@ -187,6 +255,7 @@ func main() {
 			for i, arg := range native {
 				if (arg == "--model" || arg == "-m") && i+1 < len(native) && native[i+1] == failModel {
 					fmt.Fprintln(os.Stderr, "injected model startup failure")
+					unlockState()
 					os.Exit(1)
 				}
 			}
@@ -233,6 +302,7 @@ func main() {
 				if agent["agent_status"] == "blocked" {
 					data, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "agent_blocked", "message": "agent is blocked; no input was sent"}})
 					fmt.Fprintln(os.Stderr, string(data))
+					unlockState()
 					os.Exit(1)
 				}
 				agent["last_prompt"] = args[3]
@@ -393,6 +463,7 @@ func workspaceHasTabs(st state, workspace string) bool {
 func fail(code, message string) {
 	data, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": message}})
 	fmt.Fprintln(os.Stderr, string(data))
+	unlockState()
 	os.Exit(1)
 }
 

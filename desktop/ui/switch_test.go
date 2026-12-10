@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ func switchTester(t *testing.T) (*ui.Signal[bool], *ui.Animated, *ui.Tester) {
 // that lands in the same frame as the click reads as broken, not quick.
 func TestSwitchKnobMovesOnASpring(t *testing.T) {
 	on, pos, tt := switchTester(t)
+	before := append([]byte(nil), tt.Image().Pix...)
 	if err := tt.Click("测试开关"); err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +39,9 @@ func TestSwitchKnobMovesOnASpring(t *testing.T) {
 		t.Fatal("the click did not flip the switch")
 	}
 	tt.Advance(60 * time.Millisecond)
+	if bytes.Equal(before, tt.Image().Pix) {
+		t.Fatal("the switch did not repaint while its knob moved")
+	}
 	mid := pos.Peek()
 	if mid <= 0.05 || mid >= 0.95 {
 		t.Fatalf("knob at %v 60 ms in: it jumped instead of moving", mid)

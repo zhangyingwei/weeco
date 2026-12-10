@@ -32,94 +32,165 @@ func cmdSend(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	err = store.RuntimeLock(func() error {
-		run, alias, err := resolveRun(ctx, fs.value("run"))
+	run, alias, err := resolveRun(ctx, fs.value("run"))
+	if err != nil {
+		return fail(err)
+	}
+	if run.Closed {
+		return fail(fmt.Errorf("run %s is closed", run.ID))
+	}
+	runID := run.ID
+
+	if target == "lead" {
+		run, err := store.ReadRun(runID)
 		if err != nil {
-			return err
+			return fail(err)
 		}
-		if run.Closed {
-			return fmt.Errorf("run %s is closed", run.ID)
+		if alias == "lead" {
+			return fail(fmt.Errorf("lead cannot message itself"))
 		}
 		agents, err := herdr.List("agent", "")
 		if err != nil {
-			return err
+			return fail(err)
 		}
-		if target == "lead" {
-			if alias == "lead" {
-				return fmt.Errorf("lead cannot message itself")
-			}
-			a := herdr.ByPane(agents, run.LeadPane)
-			if a == nil || herdr.Session(a) != run.LeadSession {
-				return fmt.Errorf("lead session is unavailable")
-			}
-			message := fmt.Sprintf("weeco %s member %s: %s", run.ID, alias, data)
-			if err := herdr.AgentPrompt(run.LeadPane, message, false, 0); err != nil {
-				return err
-			}
-			fmt.Println("sent to lead")
-			return nil
+		a := herdr.ByPane(agents, run.LeadPane)
+		if a == nil || herdr.Session(a) != run.LeadSession {
+			return fail(fmt.Errorf("lead session is unavailable"))
 		}
-		if err := requireLead(alias); err != nil {
-			return err
+		message := fmt.Sprintf("weeco %s member %s: %s", run.ID, alias, data)
+		if err := herdr.AgentPrompt(run.LeadPane, message, false, 0); err != nil {
+			return fail(err)
 		}
-		m := run.Members[target]
-		if m == nil {
+		fmt.Println("sent to lead")
+		return 0
+	}
+
+	if err := requireLead(alias); err != nil {
+		return fail(err)
+	}
+	run, err = store.ReadRun(runID)
+	if err != nil {
+		return fail(err)
+	}
+	m := run.Members[target]
+	if m == nil {
+		return fail(fmt.Errorf("unknown member %s", target))
+	}
+	if m.State == "closed" || m.State == "failed" {
+		return fail(fmt.Errorf("member %s is %s", target, m.State))
+	}
+	agents, err := herdr.List("agent", "")
+	if err != nil {
+		return fail(err)
+	}
+	if err := verifyMember(run, m, agents); err != nil {
+		return fail(err)
+	}
+	if a := herdr.ByPane(agents, m.PaneID); a != nil && herdr.String(a, "agent_status") == "working" {
+		return fail(fmt.Errorf("member %s is still working; wait for its report or inspect the pane before sending", target))
+	}
+
+	old := *m
+	newTurn := m.Turn + 1
+	directive := filepath.Join(memberDir(run, m), fmt.Sprintf("instruction-%d.md", newTurn))
+	if err := sysutil.AtomicWrite(directive, data); err != nil {
+		return fail(err)
+	}
+	// Commit the new turn in a short locked section; the prompt below runs
+	// without a lock so status and other runs are never blocked by delivery.
+	restored := false
+	err = store.UpdateRun(runID, func(latest *store.Run) error {
+		if latest.Closed {
+			return fmt.Errorf("run %s is closed", run.ID)
+		}
+		current := latest.Members[target]
+		if current == nil {
 			return fmt.Errorf("unknown member %s", target)
 		}
-		if m.State == "closed" || m.State == "failed" {
-			return fmt.Errorf("member %s is %s", target, m.State)
+		if current.Turn != old.Turn || current.State != old.State || current.Revision != old.Revision {
+			return fmt.Errorf("member %s changed while sending; inspect it and retry", target)
 		}
-		if err := verifyMember(run, m, agents); err != nil {
-			return err
-		}
-		if a := herdr.ByPane(agents, m.PaneID); a != nil && herdr.String(a, "agent_status") == "working" {
-			return fmt.Errorf("member %s is still working; wait for its report or inspect the pane before sending", target)
-		}
-		old := *m
-		m.Turn++
-		m.Report, m.ReportDigest, m.State, m.LastError = "", "", "running", ""
-		m.Seen, m.SeenLive = m.Revision, ""
-		directive := filepath.Join(memberDir(run, m), fmt.Sprintf("instruction-%d.md", m.Turn))
-		if err := sysutil.AtomicWrite(directive, data); err != nil {
-			*m = old
-			return err
-		}
-		if err := store.SaveRun(run); err != nil {
-			*m = old
-			return err
-		}
-		message := memberPrompt(run, m, directive)
-		if err := herdr.AgentPrompt(m.PaneID, message, false, 0); err != nil {
-			var commandErr *herdr.CommandError
-			if errors.As(err, &commandErr) && commandErr.Code == "agent_blocked" {
-				*m = old
-				if saveErr := store.SaveRun(run); saveErr != nil {
-					return fmt.Errorf("%v; restore assignment: %w", err, saveErr)
-				}
-				return fmt.Errorf("instruction was not sent; current turn %d is unchanged: %w", m.Turn, err)
-			}
-			// Delivery can be ambiguous after a timeout. Keep the new turn, never
-			// restore an older completion claim; the lead can inspect and retry.
-			m.LastError = "delivery not confirmed: " + err.Error()
-			if saveErr := store.SaveRun(run); saveErr != nil {
-				return fmt.Errorf("%v; save: %w", err, saveErr)
-			}
-			return fmt.Errorf("%s; inspect member before resending", m.LastError)
-		}
-		// Herdr reports prompt success even when the pane sits on a modal
-		// dialog. Wait for the member to actually start this turn.
-		if err := herdr.AgentWait(m.PaneID, []string{"working"}, 15*time.Second); err != nil {
-			m.LastError = "delivery not confirmed: " + err.Error()
-			if saveErr := store.SaveRun(run); saveErr != nil {
-				return fmt.Errorf("%v; save: %w", err, saveErr)
-			}
-			return fmt.Errorf("instruction may not have reached member %s; inspect its pane: %s", m.Name, m.LastError)
-		}
-		fmt.Printf("sent: %s\nturn: %d\n", m.Name, m.Turn)
+		current.Turn = newTurn
+		current.Report, current.ReportDigest, current.State, current.LastError, current.Delivery = "", "", "running", "", ""
+		current.Seen, current.SeenLive = current.Revision, ""
 		return nil
 	})
 	if err != nil {
 		return fail(err)
 	}
+	m.Turn, m.Report, m.ReportDigest, m.State, m.LastError, m.Delivery = newTurn, "", "", "running", "", ""
+	m.Seen, m.SeenLive = m.Revision, ""
+
+	message := memberPrompt(run, m, directive)
+	if err := herdr.AgentPrompt(m.PaneID, message, false, 0); err != nil {
+		var commandErr *herdr.CommandError
+		if errors.As(err, &commandErr) && commandErr.Code == "agent_blocked" {
+			restoreErr := store.UpdateRun(runID, func(latest *store.Run) error {
+				current := latest.Members[target]
+				if current == nil {
+					return fmt.Errorf("member %s disappeared", target)
+				}
+				// A report for the new turn means the member did receive it;
+				// never restore an older completion claim then.
+				if current.Turn != newTurn || current.Revision != old.Revision {
+					return nil
+				}
+				*current = old
+				restored = true
+				return nil
+			})
+			if restoreErr != nil {
+				return fail(fmt.Errorf("%v; restore assignment: %w", err, restoreErr))
+			}
+			if !restored {
+				return fail(fmt.Errorf("instruction was not sent; member %s advanced past turn %d, inspect it: %w", target, newTurn, err))
+			}
+			return fail(fmt.Errorf("instruction was not sent; current turn %d is unchanged: %w", old.Turn, err))
+		}
+		// Delivery can be ambiguous after a timeout. Keep the new turn, never
+		// restore an older completion claim; the lead can inspect and retry.
+		if saveErr := markDeliveryPending(runID, target, newTurn, "delivery not confirmed: "+err.Error()); saveErr != nil {
+			return fail(fmt.Errorf("%v; save: %w", err, saveErr))
+		}
+		return fail(fmt.Errorf("delivery not confirmed: %s; inspect member before resending", err))
+	}
+	// Herdr reports prompt success even when the pane sits on a modal
+	// dialog. Wait for the member to actually start this turn.
+	if err := herdr.AgentWait(m.PaneID, []string{"working"}, 15*time.Second); err != nil {
+		reason := "delivery not confirmed: " + err.Error()
+		if saveErr := markDeliveryPending(runID, target, newTurn, reason); saveErr != nil {
+			return fail(fmt.Errorf("%v; save: %w", err, saveErr))
+		}
+		return fail(fmt.Errorf("instruction may not have reached member %s; inspect its pane: %s", m.Name, reason))
+	}
+	if err := store.UpdateRun(runID, func(latest *store.Run) error {
+		current := latest.Members[target]
+		if current == nil || current.Turn != newTurn {
+			return nil
+		}
+		current.Delivery = ""
+		if current.State == "running" {
+			current.LastError = ""
+		}
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	fmt.Printf("sent: %s\nturn: %d\n", m.Name, m.Turn)
 	return 0
+}
+
+// markDeliveryPending records that the prompt was accepted but the member was
+// not observed starting the turn. It never touches a turn that advanced
+// concurrently.
+func markDeliveryPending(runID, name string, turn int, reason string) error {
+	return store.UpdateRun(runID, func(latest *store.Run) error {
+		current := latest.Members[name]
+		if current == nil || current.Turn != turn {
+			return nil
+		}
+		current.Delivery = "pending"
+		current.LastError = reason
+		return nil
+	})
 }
