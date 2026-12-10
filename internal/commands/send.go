@@ -77,7 +77,7 @@ func cmdSend(args []string) int {
 		}
 		old := *m
 		m.Turn++
-		m.Report, m.State, m.LastError = "", "running", ""
+		m.Report, m.ReportDigest, m.State, m.LastError = "", "", "running", ""
 		m.Seen, m.SeenLive = m.Revision, ""
 		directive := filepath.Join(memberDir(run, m), fmt.Sprintf("instruction-%d.md", m.Turn))
 		if err := sysutil.AtomicWrite(directive, data); err != nil {

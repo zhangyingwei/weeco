@@ -204,7 +204,7 @@ weeco status checker --wait
 
 ## 成员提交指定轮次
 
-CLI 为成员注入身份、原始任务、控制目录、当前 turn 及报告命令。`report` 必须显式提供 `--turn N`，不能省略或自动使用最新轮次。成员将实际结果与依据写入报告文件，使用收到的明确轮次，例如当前收到的是第 1 轮：
+CLI 为成员注入身份、原始任务、控制目录、当前 turn 及报告命令。`report` 必须显式提供 `--turn N`，不能省略或自动使用最新轮次。成员将实际结果与依据写入报告文件，报告开头先写 2–3 句结论摘要，再展开细节；`status` 会先回显这段摘要，再给完整报告路径。使用收到的明确轮次，例如当前收到的是第 1 轮：
 
 ```bash
 weeco report --turn 1 --file "$PROJECT/.reports/notice-check-report.md"
@@ -230,7 +230,7 @@ weeco send lead --file "$PROJECT/.reports/notice-question.md"
 
 ## 返工与实际验收
 
-负责人读实际通知和原始材料，不能只读成员的完成声明。发现问题时，将现象、期望、依据与修复边界写入补充文件，再执行：
+负责人读实际通知和原始材料，不能只读成员的完成声明。`status` 先给报告开头摘要，负责人据此判断是否需要打开全文；需要返工定位、核验细节或摘要不足以判断时再读完整报告，最终仍以实际产物和原始来源为准。发现问题时，将现象、期望、依据与修复边界写入补充文件，再执行：
 
 ```bash
 weeco send checker --file "$PROJECT/.reports/notice-follow-up.md"

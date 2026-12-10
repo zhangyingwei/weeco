@@ -138,6 +138,9 @@ func cmdStatus(args []string) int {
 				for _, v := range out.Members {
 					fmt.Printf("%-16s state=%-10s live=%-10s turn=%d level=%s model=%s role=%s tab=%s accept=%s attempts=%d\n",
 						v.Name, v.State, v.Live, v.Turn, displayDash(v.Level), displayDash(v.Model), displayDash(v.Role), displayDash(v.TabID), displayDash(v.Accept), len(v.Attempts))
+					if v.ReportDigest != "" {
+						fmt.Printf("  digest: %s\n", v.ReportDigest)
+					}
 					if v.Report != "" {
 						fmt.Printf("  report: %s\n", v.Report)
 					}

@@ -18,22 +18,23 @@ type runtimeFixture struct {
 }
 
 type runtimeMemberSnapshot struct {
-	PaneID      string `json:"pane_id"`
-	TabID       string `json:"tab_id"`
-	WorkspaceID string `json:"workspace_id"`
-	Session     string `json:"session"`
-	Agent       string `json:"agent"`
-	Kind        string `json:"kind"`
-	Role        string `json:"role"`
-	Level       string `json:"level"`
-	Model       string `json:"model"`
-	Effort      string `json:"effort"`
-	State       string `json:"state"`
-	Turn        int    `json:"turn"`
-	Revision    int    `json:"revision"`
-	Report      string `json:"report"`
-	LastError   string `json:"last_error"`
-	Attempts    []struct {
+	PaneID       string `json:"pane_id"`
+	TabID        string `json:"tab_id"`
+	WorkspaceID  string `json:"workspace_id"`
+	Session      string `json:"session"`
+	Agent        string `json:"agent"`
+	Kind         string `json:"kind"`
+	Role         string `json:"role"`
+	Level        string `json:"level"`
+	Model        string `json:"model"`
+	Effort       string `json:"effort"`
+	State        string `json:"state"`
+	Turn         int    `json:"turn"`
+	Revision     int    `json:"revision"`
+	Report       string `json:"report"`
+	ReportDigest string `json:"report_digest"`
+	LastError    string `json:"last_error"`
+	Attempts     []struct {
 		Agent  string `json:"agent"`
 		Model  string `json:"model"`
 		Effort string `json:"effort"`
@@ -256,7 +257,7 @@ func TestRuntimeLifecycle(t *testing.T) {
 	if code := Run([]string{"send", "writer", "--file", f.task}); code != 0 {
 		t.Fatal("rework failed")
 	}
-	if m := f.run(t).Members["writer"]; m.Turn != 2 || m.State != "running" || m.Report != "" {
+	if m := f.run(t).Members["writer"]; m.Turn != 2 || m.State != "running" || m.Report != "" || m.ReportDigest != "" {
 		t.Fatalf("stale report retained: %+v", m)
 	}
 	f.asMember(t, "writer")

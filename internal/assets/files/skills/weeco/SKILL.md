@@ -148,6 +148,7 @@ weeco policy show
     - **Turn 1（只读诊断）**：按 [weeco-gc.md](weeco-gc.md) 只读扫描（`branch` 覆盖该分支全部已提交 + 未提交 + 新增文件），严禁改源码或向仓库留临时文件，提交分级清单。
     - **裁决**：① **本次改动新引入的 P0 缺陷**属于功能返工（先补测再修），不得跳过交付；② **安全区条目**（范围内 + 有测试覆盖 + 纯内部不改公开契约与外部行为）在 `major`/`always` 下由负责人过滤误报后直接 `weeco send gc` 写入批准 ID 清单与必跑测试命令进入 Turn 2（无安全区条目则直接 `accept gc --turn 1 --result pass` 并 `close gc`），在 `ask` 下交用户勾选；③ **非安全区条目**（存量历史债、无测试高风险清理、涉及公开契约或命中 `stop_before`）默认跳过，汇总进交付报告的「待确认清理建议」，不中途阻断流程。
     - **Turn 2（定向重构）**：`gc` 仅改批准条目并逐批跑静态检查与测试，失败条目立即回滚标为跳过。负责人核验实际 `git diff` 与全量测试确认零回归后，`accept gc --turn 2 --result pass` 并 `close gc`（不再为安全区清理套娃派第二轮 `checker`），交付报告附精简清理对账摘要。
+- **报告摘要**：`status` 先给报告开头摘要和完整报告路径。先读摘要判断是否需要打开全文；需要返工定位、核验细节或摘要不足以判断时才读完整报告。摘要不是验收证据，仍以实际产物和原始来源为准。
 - **返工、验收与关闭**：
   - 发现问题 → `accept <alias> --turn N --result fail --file NOTE` 并 `send <alias> --file NOTE` 开返工轮（写清现象、期望、依据、修复边界）；负责人也可自修并重查受影响结果。
   - 验收结论 `accept <alias> --turn N --result pass|fail --file NOTE` 须记录核验产物、实际执行、未验证项与剩余问题。`pass` 绑定当前 turn 和 report revision，之后有新报告或新 turn 会变 `stale`；正常 `close` 要求有匹配 `pass`，否则拒绝。取消走 `close [ALIAS] --cancel --reason "原因"`（不冒充完成）。

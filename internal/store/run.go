@@ -46,6 +46,7 @@ type Member struct {
 	State        string    `json:"state"`
 	Turn         int       `json:"turn"`
 	Report       string    `json:"report,omitempty"`
+	ReportDigest string    `json:"report_digest,omitempty"`
 	Revision     int       `json:"revision"`
 	Seen         int       `json:"seen"`
 	SeenLive     string    `json:"seen_live,omitempty"`

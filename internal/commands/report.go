@@ -4,10 +4,44 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"weeco/internal/store"
 	"weeco/internal/sysutil"
 )
+
+const (
+	digestMaxLines = 3
+	digestMaxRunes = 400
+)
+
+// reportDigest projects the start of a report into a small inline summary. It
+// is derived from the report itself so a member cannot submit a reassuring
+// summary that disagrees with the full text. The full report stays on disk.
+func reportDigest(data []byte) string {
+	var lines []string
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			if len(lines) > 0 {
+				break
+			}
+			continue
+		}
+		if len(lines) == 0 && strings.HasPrefix(line, "#") {
+			continue
+		}
+		lines = append(lines, line)
+		if len(lines) >= digestMaxLines {
+			break
+		}
+	}
+	digest := strings.Join(lines, " ")
+	if runes := []rune(digest); len(runes) > digestMaxRunes {
+		digest = string(runes[:digestMaxRunes]) + "…"
+	}
+	return digest
+}
 
 func cmdReport(args []string) int {
 	fs, err := runtimeFlags(args, []string{"turn", "file"}, []string{"blocked"}, 0)
@@ -49,7 +83,7 @@ func cmdReport(args []string) int {
 		if err := sysutil.AtomicWrite(path, data); err != nil {
 			return err
 		}
-		m.Report, m.State = path, "submitted"
+		m.Report, m.ReportDigest, m.State = path, reportDigest(data), "submitted"
 		if fs.bool("blocked") {
 			m.State = "blocked"
 		}
@@ -57,7 +91,7 @@ func cmdReport(args []string) int {
 		if err := store.SaveRun(run); err != nil {
 			return err
 		}
-		fmt.Printf("member: %s\nstate: %s\nturn: %d\nreport: %s\n", m.Name, m.State, m.Turn, path)
+		fmt.Printf("member: %s\nstate: %s\nturn: %d\nreport: %s\ndigest: %s\n", m.Name, m.State, m.Turn, path, m.ReportDigest)
 		return nil
 	})
 	if err != nil {

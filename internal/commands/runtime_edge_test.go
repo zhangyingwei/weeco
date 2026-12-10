@@ -294,7 +294,7 @@ func TestRuntimeUnconfirmedDeliveryKeepsNewTurn(t *testing.T) {
 	if Run([]string{"send", "writer", "--file", f.task}) == 0 {
 		t.Fatal("unconfirmed delivery reported success")
 	}
-	if m := f.run(t).Members["writer"]; m.Turn != 2 || m.State != "running" || m.Report != "" {
+	if m := f.run(t).Members["writer"]; m.Turn != 2 || m.State != "running" || m.Report != "" || m.ReportDigest != "" {
 		t.Fatalf("ambiguous delivery restored an old completion claim: %+v", m)
 	}
 }
@@ -312,7 +312,7 @@ func TestRuntimeSendRequiresMemberToStart(t *testing.T) {
 		t.Fatal("send reported success although the member never started")
 	}
 	m := f.run(t).Members["writer"]
-	if m.Turn != 2 || m.State != "running" || m.Report != "" || m.LastError == "" {
+	if m.Turn != 2 || m.State != "running" || m.Report != "" || m.ReportDigest != "" || m.LastError == "" {
 		t.Fatalf("unconfirmed send state = %+v", m)
 	}
 }
@@ -608,6 +608,56 @@ func TestRuntimeSameAliasesAreIsolatedByLead(t *testing.T) {
 		if run.ID != first.ID && run.Members["writer"].Agent == first.Members["writer"].Agent {
 			t.Fatal("agent names collide")
 		}
+	}
+}
+
+func TestRuntimeStatusLeadsWithReportDigest(t *testing.T) {
+	f := setupRuntime(t)
+	startWriter(t, f)
+	report := filepath.Join(f.root, "report.md")
+	body := "# 报告\n\n完成通知草稿，已核对来源。\n未验证：发布时间。\n\n完整细节不应出现在 status 输出中。"
+	if err := os.WriteFile(report, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.asMember(t, "writer")
+	if Run([]string{"report", "--turn", "1", "--file", report}) != 0 {
+		t.Fatal("report failed")
+	}
+	f.asLead(t)
+	stored := f.run(t).Members["writer"].Report
+	code, output := runtimeOutput(t, "status", "--json")
+	if code != 0 || !strings.Contains(output, `"report_digest": "完成通知草稿，已核对来源。 未验证：发布时间。"`) {
+		t.Fatalf("digest missing from status: %s", output)
+	}
+	code, output = runtimeOutput(t, "status")
+	if code != 0 {
+		t.Fatalf("status failed: %s", output)
+	}
+	if !strings.Contains(output, "digest: 完成通知草稿") || !strings.Contains(output, "report: "+stored) {
+		t.Fatalf("status did not lead with digest: %s", output)
+	}
+	if strings.Contains(output, "完整细节") {
+		t.Fatalf("status inlined the full report: %s", output)
+	}
+}
+
+func TestRuntimeSendClearsReportDigest(t *testing.T) {
+	f := setupRuntime(t)
+	startWriter(t, f)
+	report := filepath.Join(f.root, "report.md")
+	if err := os.WriteFile(report, []byte("结论。\n\n细节。"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.asMember(t, "writer")
+	if Run([]string{"report", "--turn", "1", "--file", report}) != 0 {
+		t.Fatal("report failed")
+	}
+	f.asLead(t)
+	if Run([]string{"send", "writer", "--file", f.task}) != 0 {
+		t.Fatal("rework failed")
+	}
+	if m := f.run(t).Members["writer"]; m.Report != "" || m.ReportDigest != "" {
+		t.Fatalf("superseded digest retained: %+v", m)
 	}
 }
 
