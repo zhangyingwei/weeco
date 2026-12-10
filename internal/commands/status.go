@@ -156,6 +156,9 @@ func cmdStatus(args []string) int {
 						fmt.Printf("  warning: %s\n", v.LastError)
 					}
 				}
+				if out.Reason == "timeout" {
+					fmt.Println("next: no new report yet; run status --wait again or inspect the member tabs")
+				}
 			}
 			return 0
 		}

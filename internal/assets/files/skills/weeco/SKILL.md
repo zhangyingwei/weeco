@@ -131,12 +131,13 @@ weeco policy show
 
 - 首次 `start` 自动建 run，记录 run ID，跨 run 定位加 `--run ID`。普通成员推荐 `--level`/`--model` 在全局 `levels` 中选候选（只传 `--agent` 走兼容直选）；`--replace` 仅在明确替换同名成员时使用。
 - `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。`send` 时成员仍在 `working` 会被拒绝，先等报告或检查 tab。
-- `status --wait` 默认超时取 `policy.wait_timeout_s`（可 `--timeout SEC` 临时覆盖）；超时核对状态与报告，不反复轮询；`idle`、无输出、超时均不代表完成。
+- **等待报告（硬性）**：`start`/`send` 之后，负责人必须用 `status --wait` 等到本轮所有预期报告或阻塞到齐。`status --wait` 默认超时取 `policy.wait_timeout_s`（可 `--timeout SEC` 临时覆盖），但超时只表示这一次没等到：核对状态后必须重新执行 `status --wait`，不能结束回合改为“等待成员主动汇报”。正常 `report` 不会通知负责人 pane，只有 `send lead` 会；`idle`、无输出、超时均不代表完成。
 - 成员用 `report --turn N --file FILE` 提交（阻塞加 `--blocked`），必须用本轮收到的 N；`send lead --file FILE` 只通信，不等于授权。成员报告后等待返工或关闭，不自行验收、不自关团队、不用 `/weeco` 改角色。成员行为见 [member-prompt.md](member-prompt.md)，代码清理规范见 [weeco-gc.md](weeco-gc.md)。
 
 ## 检查、清理与交付
 
 - 核验实际交付物与原始来源，不只看完成声明：代码针对当前版本实测，文档/事实回查材料，方案核对约束与失败路径；有 P0/P1/P2 按确认上限逐级核对。
+- **等待到齐**：本轮所有预期报告/阻塞到齐前，负责人必须持续 `status --wait`；超时后重新挂起，不能把“等待成员主动汇报”当作结束状态。
 - **独立检查（`policy.independent_check`）**：`always` 每项交付都安排；`risky` 有独立检查价值时安排；`never` 不派成员，但负责人仍须亲自核验留证。独立检查须从原始要求与证据出发找反例，换角色签字或复述作者结论不算独立。
 - **代码清理（`weeco-gc`，`policy.code_gc` 默认 `major`）**：
   - 顺序：代码类任务走「开发 → 独立检查（若启用）→ 功能测试全绿 → `weeco-gc` → 最终交付/合并」（纯文档、调研、画师任务不触发）。

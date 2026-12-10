@@ -98,6 +98,10 @@ func TestRuntimeWaitIdleAndOldReportDoNotMeanCompletion(t *testing.T) {
 	if code != 0 || !strings.Contains(output, `"reason": "timeout"`) {
 		t.Fatalf("old report repeated: %s", output)
 	}
+	code, output = runtimeOutput(t, "status", "--wait", "--timeout", "0.04")
+	if code != 0 || !strings.Contains(output, "run status --wait again") {
+		t.Fatalf("timeout did not tell the lead to wait again: %s", output)
+	}
 }
 
 func TestRuntimeReworkWaitIgnoresSupersededReport(t *testing.T) {
