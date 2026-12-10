@@ -19,6 +19,14 @@ disable-model-invocation: true
 
 开工前运行 `weeco policy show --json`，按输出的 `policy` 执行（对应全局 `~/.weeco/config.json` 的 `workflow` 块；项目 `.weeco/config.json` 不生效）。旧 CLI 无该命令时取下表默认值；报配置错误时先修复或让用户决定，不静默忽略。用户当场指令、`$ARGUMENTS` 和任务文件中的明确要求优先于策略；策略只改变默认值和门禁，不放宽成员、报告、验收和 worktree 安全规则。
 
+## CLI 定位
+
+App 安装成功后，唯一 CLI 固定在 `~/.weeco/bin/weeco`（Windows 为 `~/.weeco/bin/weeco.exe`；设置了 `WEECO_HOME` 时为 `$WEECO_HOME/bin/weeco`，Windows 加 `.exe`）。**不得要求用户配置 PATH，也不得把“weeco 不在 PATH”当成需要用户处理的问题。**
+
+- 执行任何 `weeco` 命令前，先尝试 `command -v weeco`；找不到就直接使用上述绝对路径（如 `"${WEECO_HOME:-$HOME/.weeco}/bin/weeco"`，Windows 在 Git Bash 中加 `.exe`）。
+- Bash 工具每次调用不保留变量；每条命令单独写绝对路径或重新解析，不要依赖上一条命令设置的变量。
+- 后文命令示例中的 `weeco` 均按此规则解析。
+
 | 策略字段 | 默认值 | 用途 | 暂停用户 |
 |---|---|---|---|
 | `workspace` | `ask` | `ask` 按规模选 / `worktree` 默认隔离 / `current` 默认当前树 | 仅安全规则触发时 |

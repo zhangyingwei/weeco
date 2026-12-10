@@ -228,17 +228,3 @@ func TestDisplayPath(t *testing.T) {
 		}
 	}
 }
-
-func TestPathFixLine(t *testing.T) {
-	t.Setenv("HOME", "/Users/example")
-	label, value, hint := pathFix("/Users/example/.local/bin/weeco")
-	if label != "复制 PATH 命令" {
-		t.Errorf("label = %q", label)
-	}
-	if value != `export PATH="$HOME/.local/bin:$PATH"` {
-		t.Errorf("value = %q", value)
-	}
-	if hint == "" {
-		t.Errorf("no hint")
-	}
-}

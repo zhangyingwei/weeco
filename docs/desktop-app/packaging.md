@@ -155,6 +155,7 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 - App 首次启动的 `ensureInstall` 和 `weeco install` 会把默认 shim 目录追加到当前用户 Path（`HKCU\Environment\Path`）：只追加、不删除，保留 REG_SZ/REG_EXPAND_SZ 类型，广播 `WM_SETTINGCHANGE`，并同步当前进程 PATH，使重检立即生效。
 - NSIS 安装器通过 `windows.installerInclude: installer.nsh` 在 `customInstall` 运行内置 CLI 的 `install`，安装完成即写入 CLI、技能源和用户 Path，不依赖首次启动；CLI 安装失败时回退到 `Weeco.exe --register-path`。便携包和 App 升级由运行时安装步骤补上。
 - `WEECO_BIN_DIR`、`--bin-dir` 和 `--no-path` 不自动注册；注册失败时保留可复制命令。weeco 绝不写系统 Path，也不改 shell profile。
+- PATH 注册只是终端便利：App 的 `/weeco` 技能始终通过绝对路径（`~/.weeco/bin/weeco[.exe]`）调用 CLI，注册失败也不会阻断 App 工作流，App 不再显示“weeco 不在 PATH”告警。
 - 卸载 App 不删除 `~/.weeco`、`%LOCALAPPDATA%\Weeco\bin` 或用户 Path 项：CLI 与技能源独立于 App 保留，仍可单独使用。
 
 ## 7. MyGo updater

@@ -24,7 +24,7 @@ irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 
 make install
 ```
 
-已有二进制可执行 `weeco install` 安装唯一二进制 `~/.weeco/bin/weeco`、技能源 `~/.weeco/skills/weeco/{SKILL.md,member-prompt.md,weeco-gc.md}`、元数据 `~/.weeco/install.json` 和 PATH shim；Windows 默认把默认 shim 目录追加到当前用户 Path（`--no-path` 关闭），新终端生效。安装不写 Agent 技能目录。用 App 或 `weeco skill link --agent claude|codex|pi|omp` 建立链接，然后重启对应 Agent。确认 `weeco`、`herdr` 和要使用的 Agent CLI（`claude`/`codex`/`pi`/`omp`）在 PATH 中，且对应 CLI 已能正常登录和工作。
+已有二进制可执行 `weeco install` 安装唯一二进制 `~/.weeco/bin/weeco`、技能源 `~/.weeco/skills/weeco/{SKILL.md,member-prompt.md,weeco-gc.md}`、元数据 `~/.weeco/install.json` 和 PATH shim；Windows 默认把默认 shim 目录追加到当前用户 Path（`--no-path` 关闭），新终端生效。安装不写 Agent 技能目录。用 App 或 `weeco skill link --agent claude|codex|pi|omp` 建立链接，然后重启对应 Agent。桌面 App 的工作流通过绝对路径调用 CLI，不要求 `weeco` 在 PATH；只有直接在终端使用 CLI 时才需要把 shim 目录加入 PATH。确认 `herdr` 和要使用的 Agent CLI（`claude`/`codex`/`pi`/`omp`）在 PATH 中，且对应 CLI 已能正常登录和工作。
 
 运行时进入 Herdr 的 pane，在要工作的目录中使用 Claude。无需项目初始化，不需要写项目 CLAUDE.md 或变更全局权限；由 weeco 启动的成员默认获得最大授权：Claude 使用 bypassPermissions，PI/OMP 以最大工具权限运行并加载 guard 扩展，Codex 使用不弹审批的 workspace-write 沙箱（开启 network_access 以访问 Herdr socket）。启动 Claude 成员前，weeco 会把成员工作目录（含 worktree 的主检出根）写入 `~/.claude.json` 的 `projects[].hasTrustDialogAccepted`，不再弹目录信任提示。当前 pane 是唯一负责人；成员在团队 workspace 中各自使用一个 tab。团队结束后 weeco 关闭自己创建的 workspace，使用 worktree 时只关闭成员 tab 并保留 worktree workspace。
 

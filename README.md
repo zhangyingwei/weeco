@@ -2,6 +2,8 @@
 
 在 Herdr 中用真实成员协作完成目标，由当前会话负责组织、参与执行和检查结果。
 
+产品形态只有一个桌面 GUI App（macOS、Windows、Linux）。App 安装成功即自足：用户只需另外准备 Herdr 和所用 Agent CLI，不需要配置 PATH、shell profile 或任何 CLI 入口；内部流程统一通过绝对路径调用自带 CLI。
+
 v0.12.2 在 v0.12.1 的 Windows 构建基础上，增加一键安装脚本。当前 Herdr 会话是唯一负责人；成员在团队 workspace 中各自使用一个 tab，负责人保留原 pane。团队结束后关闭 weeco 创建的 workspace；使用 worktree 时只关闭成员 tab，保留 worktree workspace。人数包含负责人，简单任务由负责人加 1 名成员完成，复杂任务根据交付物、依赖和所需能力增加成员。负责人也可以执行具体工作。
 
 成员分为 `senior`、`mid`、`junior`、`temp` 四个等级，默认取 `policy.default_level`（内置 `mid`）。每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。需要生成图片时使用画师：`--role artist`；画师读取全局 `artist` 配置（Agent/模型/强度，内置默认 Codex），不单独配置图像模型。执行上限、原型、工作区、独立检查、代码清理（`code_gc`）等默认值来自同一文件的 `workflow` 块，用 `weeco policy show [--json]` 查看生效策略。
@@ -24,7 +26,7 @@ irm https://github.com/zhangyingwei/weeco/releases/download/v0.12.2/install.ps1 
 
 脚本会校验 `SHA256SUMS`，把二进制下载到 PATH shim 目录（`WEECO_BIN_DIR` 可覆盖），随后执行 `weeco install`：安装唯一二进制 `~/.weeco/bin/weeco`（Windows 为 `~/.weeco\bin\weeco.exe`）、释放唯一技能源 `~/.weeco/skills/weeco`，并在 PATH shim 目录创建入口；`herdr` 和 `claude` 只检测，不自动安装或登录。
 
-PATH shim 目录：macOS/Linux 为 `~/.local/bin`，Windows 为 `%LOCALAPPDATA%\Weeco\bin`（与 App 相同）。安装时（`weeco install` 或 App 首次启动）在 Windows 自动把默认目录追加到**当前用户 Path**，只追加、不删除，不改系统 Path；新终端生效。`WEECO_BIN_DIR`、`--bin-dir` 或 `--no-path` 可关闭自动注册；注册失败时安装输出手动配置提示。
+PATH shim 目录：macOS/Linux 为 `~/.local/bin`，Windows 为 `%LOCALAPPDATA%\Weeco\bin`（与 App 相同）。安装时（`weeco install` 或 App 首次启动）在 Windows 自动把默认目录追加到**当前用户 Path**，只追加、不删除，不改系统 Path；新终端生效。`WEECO_BIN_DIR`、`--bin-dir` 或 `--no-path` 可关闭自动注册；注册失败时安装输出手动配置提示。PATH shim 只是终端便利；桌面 App 的工作流（`/weeco` 技能）通过绝对路径调用已安装 CLI，不要求用户配置 PATH。
 
 从源码安装：
 

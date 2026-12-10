@@ -108,154 +108,11 @@ func TestRealServicesInstallAndDetect(t *testing.T) {
 	if rep.Herdr.Installed {
 		t.Errorf("fake runner reported Herdr installed")
 	}
-	finding := findFinding(rep.Findings, "install.path")
-	if finding == nil {
-		t.Fatalf("missing PATH warning with an empty PATH: %+v", rep.Findings)
-	}
-	if finding.Severity != SeverityWarning || finding.Title != "weeco 不在 PATH 中" {
-		t.Errorf("PATH finding = %+v", finding)
-	}
-	if !strings.Contains(finding.Summary, "/weeco") {
-		t.Errorf("summary = %q", finding.Summary)
-	}
-	if len(finding.Actions) != 2 || finding.Actions[0].Kind != ActionCopy || finding.Actions[0].Value == "" {
-		t.Errorf("PATH actions = %+v", finding.Actions)
-	}
-	if finding.Actions[0].Label != "复制 PATH 命令" {
-		t.Errorf("PATH copy label = %q", finding.Actions[0].Label)
+	if hasFinding(rep.Findings, "install.path") {
+		t.Errorf("a successful install must not report a PATH problem: %+v", rep.Findings)
 	}
 	if len(rep.Agents) != 4 {
 		t.Errorf("agents = %d", len(rep.Agents))
-	}
-}
-
-func TestRealServicesPathVisible(t *testing.T) {
-	root := isolateHome(t)
-	t.Setenv("PATH", filepath.Join(root, "bin"))
-	svc := RealServices(RealOptions{
-		ResourcesDir: fixture(t, "9.9.9"),
-		AppVersion:   "1.0.0",
-		Runner:       fakeRunner{},
-	})
-	rep, err := svc.Detector.Detect(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hasFinding(rep.Findings, "install.path") {
-		t.Errorf("PATH warning while the shim is on PATH: %+v", rep.Findings)
-	}
-}
-
-func TestLookPathInPATHIgnoresCurrentDirectory(t *testing.T) {
-	dir := realTemp(t)
-	if err := os.WriteFile(filepath.Join(dir, skills.BinaryName()), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(dir)
-	t.Setenv("PATH", "")
-	if found, err := lookPathInPATH("weeco"); err == nil {
-		t.Fatalf("found %q in the current directory; only PATH may count", found)
-	}
-}
-
-// Windows installs the PATH shim as a hardlink. The warning must compare file
-// identity, not path strings, or it never clears even with PATH set.
-func TestPathWarningAcceptsHardlinkShim(t *testing.T) {
-	root := isolateHome(t)
-	svc := RealServices(RealOptions{
-		ResourcesDir: fixture(t, "9.9.9"),
-		AppVersion:   "1.0.0",
-		Runner:       fakeRunner{},
-	})
-	canonical := filepath.Join(root, "weeco", "bin", skills.BinaryName())
-	shim := filepath.Join(root, "bin", skills.BinaryName())
-	if err := os.Remove(shim); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(canonical, shim); err != nil {
-		t.Skipf("hardlink unavailable: %v", err)
-	}
-	t.Setenv("PATH", filepath.Dir(shim))
-	rep, err := svc.Detector.Detect(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hasFinding(rep.Findings, "install.path") {
-		t.Errorf("PATH warning for a hardlink shim: %+v", rep.Findings)
-	}
-}
-
-// A byte copy is the Windows shim of last resort when linking across volumes
-// fails; it still runs the same weeco, so it must clear the warning.
-func TestPathWarningAcceptsCopyShim(t *testing.T) {
-	root := isolateHome(t)
-	svc := RealServices(RealOptions{
-		ResourcesDir: fixture(t, "9.9.9"),
-		AppVersion:   "1.0.0",
-		Runner:       fakeRunner{},
-	})
-	canonical := filepath.Join(root, "weeco", "bin", skills.BinaryName())
-	shim := filepath.Join(root, "bin", skills.BinaryName())
-	data, err := os.ReadFile(canonical)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(shim); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(shim, data, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", filepath.Dir(shim))
-	rep, err := svc.Detector.Detect(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hasFinding(rep.Findings, "install.path") {
-		t.Errorf("PATH warning for an identical copy shim: %+v", rep.Findings)
-	}
-}
-
-func TestWindowsPathCopyQuotesSingleQuote(t *testing.T) {
-	label, value, hint := windowsPathCopy(`C:\Users\O'Brien\AppData\Local\Weeco\bin`)
-	if label != "复制 PATH 命令" {
-		t.Errorf("label = %q", label)
-	}
-	if !strings.Contains(value, `C:\Users\O''Brien\AppData\Local\Weeco\bin`) {
-		t.Errorf("single quote not escaped: %q", value)
-	}
-	if !strings.Contains(value, "[Environment]::SetEnvironmentVariable('Path'") {
-		t.Errorf("not a user PATH command: %q", value)
-	}
-	if strings.ContainsAny(value, "\r\n") {
-		t.Errorf("command spans lines: %q", value)
-	}
-	if !strings.Contains(hint, "只改当前用户的 Path") {
-		t.Errorf("hint = %q", hint)
-	}
-}
-
-func TestPathWarningRejectsDifferentBinary(t *testing.T) {
-	root := isolateHome(t)
-	svc := RealServices(RealOptions{
-		ResourcesDir: fixture(t, "9.9.9"),
-		AppVersion:   "1.0.0",
-		Runner:       fakeRunner{},
-	})
-	shim := filepath.Join(root, "bin", skills.BinaryName())
-	if err := os.Remove(shim); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho another weeco\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", filepath.Dir(shim))
-	rep, err := svc.Detector.Detect(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasFinding(rep.Findings, "install.path") {
-		t.Errorf("no PATH warning for a different weeco on PATH: %+v", rep.Findings)
 	}
 }
 
@@ -400,8 +257,8 @@ func TestRealDetectReinstallsMissingSource(t *testing.T) {
 			t.Errorf("%s still reports source_missing after reinstall", status.Agent)
 		}
 	}
-	if hasFinding(rep.Findings, "install.path") == false {
-		t.Errorf("expected the PATH warning in the fresh environment")
+	if hasFinding(rep.Findings, "install.path") {
+		t.Errorf("a reinstalled source must not bring back a PATH problem: %+v", rep.Findings)
 	}
 }
 

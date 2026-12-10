@@ -8,6 +8,13 @@
 
 用户视角只有一个产品：**Weeco App**。安装或升级 App 就等于安装或升级 weeco 的所有组件。
 
+### 产品形态与自足原则（硬约束）
+
+- 对外只有一个桌面 GUI App，覆盖 macOS、Windows、Linux GUI。
+- App 安装成功即视为 weeco 组件安装完成；用户唯一需要自己准备的外部环境是 Herdr 和所用 Agent CLI。
+- 除这些外部依赖缺失外，App 与技能不得产生任何需要用户处理的配置问题：**不得要求或提示用户配置 PATH、shell profile、CLI 入口或环境变量**。内部调用一律使用绝对路径（`~/.weeco/bin/weeco`，Windows 为 `weeco.exe`；`$WEECO_HOME` 可覆盖），不依赖 PATH。
+- 新增功能、诊断告警或文案时，先检查是否引入用户可感知的环境前置条件；违反本原则的设计不进入实现。
+
 v1 做：
 
 - Herdr 环境检测：安装、服务、协议、版本、integration、会话。
