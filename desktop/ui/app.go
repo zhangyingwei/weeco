@@ -36,6 +36,18 @@ type levelState struct {
 	rows *ui.Signal[[]*candidateState]
 }
 
+// employeeState is one row of the designated-employee list: the built-in
+// artist or a custom employee. Agent, model and effort reuse candidateState
+// so an employee row shares the candidate controls.
+type employeeState struct {
+	id          int
+	builtin     *ui.Signal[string]
+	name        *ui.Signal[string]
+	description *ui.Signal[string]
+	open        *ui.Signal[bool]
+	cand        *candidateState
+}
+
 type agentState struct {
 	id        string
 	report    *ui.Signal[app.AgentReport]
@@ -82,7 +94,7 @@ type App struct {
 	started         bool
 	busy            *ui.Signal[bool]
 	levels          []*levelState
-	artist          *candidateState
+	employees       *ui.Signal[[]*employeeState]
 	levelTab        *ui.Signal[int]
 	dragSource      *ui.Signal[int]
 	dropMark        *ui.Signal[dropMark]
@@ -163,6 +175,7 @@ func New(svc app.Services) *App {
 		detectErr:       ui.NewSignal(""),
 		detectErrDetail: ui.NewSignal(""),
 		busy:            ui.NewSignal(true),
+		employees:       ui.NewSignalFunc[[]*employeeState](nil, employeesEqual),
 		levelTab:        ui.NewSignal(levelTabIndex(app.DefaultLevel)),
 		dragSource:      ui.NewSignal(0),
 		dropMark:        ui.NewSignal(dropMark{}),
@@ -305,18 +318,67 @@ func (a *App) setDraft(cfg app.Config) {
 		}
 		l.rows.Set(rows)
 	}
-	// The artist editor is a single fixed element, not a ui.For list, so
-	// update its signals in place: replacing the pointer would leave the
-	// mounted rows bound to the old draft after a discard.
-	if a.artist == nil {
-		a.artist = a.newCandidate(app.ArtistMember, cfg.Artist)
-	} else {
-		a.artist.agent.Set(app.AgentLabel(cfg.Artist.Agent))
-		a.artist.model.Set(strings.TrimSpace(cfg.Artist.Model))
-		a.artist.invalidEffort.Set("")
-		a.artist.efforts.Set(baseEfforts(cfg.Artist.Effort))
-		a.artist.effort.Set(effortIndex(baseEfforts(cfg.Artist.Effort), cfg.Artist.Effort))
-		a.syncEfforts(a.artist, false)
+	// Employees are a ui.For list, so a restored snapshot rebuilds the rows.
+	// An expanded row stays expanded in place, which keeps an undo from
+	// folding the editor the user is looking at.
+	prev := a.employees.Peek()
+	list := make([]*employeeState, 0, len(cfg.Employees))
+	for i, e := range cfg.Employees {
+		st := a.newEmployee(e)
+		if i < len(prev) && prev[i].open.Peek() {
+			st.open.Set(true)
+		}
+		list = append(list, st)
+	}
+	a.employees.Set(list)
+}
+
+// newEmployee builds one employee row from the configuration.
+func (a *App) newEmployee(e app.Employee) *employeeState {
+	cand := a.newCandidate(app.EmployeeScope, app.Candidate{
+		Agent: e.Agent, Model: e.Model, Effort: e.Effort,
+	})
+	return &employeeState{
+		id:          cand.id,
+		builtin:     ui.NewSignal(strings.TrimSpace(e.Builtin)),
+		name:        ui.NewSignal(strings.TrimSpace(e.Name)),
+		description: ui.NewSignal(strings.TrimSpace(e.Description)),
+		open:        ui.NewSignal(false),
+		cand:        cand,
+	}
+}
+
+func employeesEqual(x, y []*employeeState) bool {
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func employeeValue(st *employeeState) app.Employee {
+	return app.Employee{
+		Builtin:     st.builtin.Get(),
+		Name:        st.name.Get(),
+		Description: st.description.Get(),
+		Agent:       app.AgentID(st.cand.agent.Get()),
+		Model:       strings.TrimSpace(st.cand.model.Get()),
+		Effort:      currentEffortReactive(st.cand),
+	}
+}
+
+func employeeValuePeek(st *employeeState) app.Employee {
+	return app.Employee{
+		Builtin:     st.builtin.Peek(),
+		Name:        st.name.Peek(),
+		Description: st.description.Peek(),
+		Agent:       app.AgentID(st.cand.agent.Peek()),
+		Model:       strings.TrimSpace(st.cand.model.Peek()),
+		Effort:      currentEffort(st.cand),
 	}
 }
 
@@ -359,8 +421,8 @@ func (a *App) draft() app.Config {
 		}
 		out.Levels[level.name] = candidates
 	}
-	if a.artist != nil {
-		out.Artist = candidateValue(a.artist)
+	for _, st := range a.employees.Get() {
+		out.Employees = append(out.Employees, employeeValue(st))
 	}
 	return out.Normalize()
 }
@@ -377,8 +439,8 @@ func (a *App) draftPeek() app.Config {
 		}
 		out.Levels[level.name] = candidates
 	}
-	if a.artist != nil {
-		out.Artist = candidateValuePeek(a.artist)
+	for _, st := range a.employees.Peek() {
+		out.Employees = append(out.Employees, employeeValuePeek(st))
 	}
 	return out.Normalize()
 }
@@ -521,6 +583,13 @@ func (a *App) restoreDraft(cfg app.Config) {
 // it wrote its signals, so a whole interaction is one undo step.
 func (a *App) settleEdit() {
 	after := a.draftPeek()
+	if len(a.problemsPeek()) > 0 {
+		// An invalid draft is never a history step: it is not on disk, and
+		// recording it would make one ⌘Z restore that illegal state. The next
+		// valid edit records the last legal configuration as its undo step.
+		a.emitState()
+		return
+	}
 	if after.Equal(a.histBase) {
 		a.emitState()
 		return
@@ -759,6 +828,52 @@ func (a *App) removeCandidate(level *levelState, id int) {
 		}
 	}
 	level.rows.Set(out)
+	a.settleEdit()
+}
+
+// addEmployee appends an empty custom employee and expands it. The empty
+// name and description fail validation on purpose: nothing is written until
+// the user fills both fields.
+func (a *App) addEmployee() {
+	agent := "claude"
+	if options := a.availableAgentOptions(); len(options) > 0 {
+		agent = app.AgentID(options[0])
+	}
+	st := a.newEmployee(app.Employee{Agent: agent, Effort: "none"})
+	st.open.Set(true)
+	list := append(append([]*employeeState(nil), a.employees.Peek()...), st)
+	a.employees.Set(list)
+	a.settleEdit()
+}
+
+// removeEmployee deletes a custom employee. The built-in artist has no delete.
+func (a *App) removeEmployee(st *employeeState) {
+	if st == nil || st.builtin.Peek() != "" {
+		return
+	}
+	list := make([]*employeeState, 0, len(a.employees.Peek()))
+	for _, row := range a.employees.Peek() {
+		if row.id != st.id {
+			list = append(list, row)
+		}
+	}
+	a.employees.Set(list)
+	a.settleEdit()
+}
+
+// toggleEmployee expands or folds one employee row in place.
+func (a *App) toggleEmployee(st *employeeState) { st.open.Set(!st.open.Peek()) }
+
+// commitEmployeeText trims the two text fields and applies them once, as
+// Enter or blur closes the edit; typing itself never writes the file.
+func (a *App) commitEmployeeText(st *employeeState) {
+	st.name.Set(strings.TrimSpace(st.name.Peek()))
+	st.description.Set(strings.TrimSpace(st.description.Peek()))
+	if st.builtin.Peek() == app.BuiltinArtist && st.description.Peek() == "" {
+		// The CLI fills the built-in artist's description with this default;
+		// show it here too so the editor and the saved file agree.
+		st.description.Set(app.DefaultArtistDescription)
+	}
 	a.settleEdit()
 }
 

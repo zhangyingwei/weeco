@@ -2,7 +2,7 @@
 
 - 日期：2026-12-08
 - 范围：v1「配置与诊断中心」
-- 状态：v1 实现完成。平台验证按证据分级：macOS 本机有构建/签名/启动运行记录；Windows 只有旧包在 `10.222.1.86` 的人工实机记录，新 PATH 实现未复验；Linux 只有 Ubuntu 24.04 容器的 CLI/Xvfb/deb 记录。以上均为文档自述，未保存原始日志。
+- 状态：v1 配置与诊断中心的契约以本文件为准；指定员工（`employees`）按第 4.1 节契约实现。平台验证按证据分级：macOS 本机有构建/签名/启动运行记录；Windows 只有旧包在 `10.222.1.86` 的人工实机记录，新 PATH 实现未复验；Linux 只有 Ubuntu 24.04 容器的 CLI/Xvfb/deb 记录。以上均为文档自述，未保存原始日志。
 
 ## 1. 产品边界
 
@@ -21,6 +21,7 @@ v1 做：
 - Agent 检测：Claude、Codex、Pi、OMP；版本与 weeco 技能链接状态。
 - weeco 技能链接管理：唯一技能源，各 Agent 目录只放链接。
 - 全局唯一配置 `~/.weeco/config.json` 的读取、编辑、校验、备份。
+- 全局配置 `employees` 的编辑：内置画师 + 自定义指定员工，字段只有 `name`、`description`、`agent`、`model`、`effort`。
 - 内置 weeco CLI 的唯一安装、PATH 入口、技能源释放、旧副本迁移。
 - App 自身更新：MyGo updater 代码路径与配置契约；发现版本走 `releases.atom`（避开 REST API 限流），更新窗口固定简体中文，失败显示错误码 + 中文说明；签名密钥和发布由发布流程提供。更新入口由 MyGo updater 插件或内置更新器提供：插件模式下 About 的更新状态行显示“点击「检查更新」打开更新窗口。”，不留空行；内置更新器未配置更新源时显示「未配置更新源」；两种模式都不伪造检查成功。
 - macOS、Windows、Linux 构建；UI 统一使用 Mac App 设计语言。
@@ -28,7 +29,7 @@ v1 做：
 v1 不做：
 
 - run / 成员状态面板、通知、验收、关闭、worktree 管理。
-- 权限、超时、专业员工（employees）配置；这些尚未接入 runtime。
+- 权限与超时配置；这些尚未接入 runtime。指定员工（`employees`）按第 4.1 节契约接入配置与启动。
 - 项目级配置 `.weeco/config.json`；后续只认全局配置。
 - 自动安装或升级 Herdr 与 Agent CLI；这些一律 L1：只给命令、文档和重新检测。唯一的例外是 Agent 集成页的开关：打开时会运行 `herdr integration install <agent>` 补齐 integration。
 - 原始 JSON 编辑器、聊天客户端、Agent 登录管理。
@@ -71,8 +72,8 @@ weeco/                         # 根模块，保持 go 1.24
 - `config check` / `weeco start` 发现被忽略的项目配置时输出一次性警告。
 - 新增 `SaveGlobal(*Config) error`：原子写、先备份、校验后写。
 - 新增 `MigrateProject(projectPath string) error`：读取项目配置并覆盖全局对应 levels；不删除项目文件。
-- 保持现有 `levels` schema；新增顶层 `artist`：技能成员画师的单候选（`agent`/`model`/`effort`），缺省为 `codex` + CLI 默认模型 + `none`。App、`config check/show` 与 `start --role artist` 都读取它，没有未接线字段。
-- 新增顶层 `workflow`：执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、默认等级、语言、停止条件与超时。`weeco policy show [--json]` 输出解析后的生效值和来源；`start` 把成员相关子集写入 member prompt，并用 `ready_timeout_ms` 作为 Agent 启动超时；`status --wait` 用 `wait_timeout_s` 作为默认超时。App 当前编辑 levels/artist，不改 workflow，但保存时必须保留已有 `workflow` 块；`ready_timeout_ms`/`wait_timeout_s` 旧顶层字段作为兼容回退读取。
+- 保持现有 `levels` schema；新增顶层 `employees` 数组：每项 `builtin`（空或 `"artist"`）、`name`、`description`、`agent`、`model`、`effort`。内置画师是唯一 `builtin: "artist"` 的条目，不能删除、名字可改；自定义员工没有 `builtin`，`description` 必填。名字全局唯一并避开保留名，`agent`/`effort` 沿用候选校验，`model` 留空表示 CLI 默认。旧顶层 `artist` 只做读取兼容：只有它时读取为内置画师，与 `employees` 同时存在时 `employees` 优先并提示；保存只写 `employees`。App、`config check/show` 与 `start --role <名字>` 都读取同一份 `employees`，没有未接线字段。
+- 新增顶层 `workflow`：执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、默认等级、语言、停止条件与超时。`weeco policy show [--json]` 输出解析后的生效值和来源；`start` 把成员相关子集写入 member prompt，并用 `ready_timeout_ms` 作为 Agent 启动超时；`status --wait` 用 `wait_timeout_s` 作为默认超时。App 当前编辑 levels/employees，不改 workflow，但保存时必须保留已有 `workflow` 块；`ready_timeout_ms`/`wait_timeout_s` 旧顶层字段作为兼容回退读取。
 
 ### 4.2 `internal/desktop`
 
@@ -251,7 +252,7 @@ App 不执行以上命令。
 单窗口单实例，默认窗口 `960×700`（最小 `760×580`）。侧边栏宽 `184px`，只有页面导航（无品牌头、无底部版本块），四个入口采用精炼两字导航：**概览、成员、集成、关于**。顶部 44px 工具栏左对齐显示当前页面标题（与下方最大 `1080px` 流式内容列严格对齐），右侧承载全局窗口级临时状态（成员页模型目录加载/失败、存在校验错误时的「N 处问题未落盘」），内容滚动后工具栏底部自动出现 1px 分隔线。四页均去掉顶部整行冗长导语；后台环境探测不阻塞整页渲染，成员与关于页首帧立即可用。
 
 1. **概览**：顶部为紧凑 50px **环境就绪状态条**（绿点 `环境就绪` + `全局配置`、`Herdr vX`、`N / M Agent 已启用` 状态芯片 + 时间与旋转刷新按钮；全局配置芯片支持右键「在文件管理器中显示 / 复制路径 / 重新检测」）。存在未解决的基础环境问题时，就绪条转红（严重度分级在诊断卡内通过文案与图标区分），并在下方通过常驻容器以 160ms 高度+透明度平滑展开**诊断与修复卡**（展示严重度、详情、凹面等宽证据、深色修复命令条与就地复制、`重新检测` 及右键菜单）。主体为统一宽幅点阵纸面 **「快速上手 · 三幕微缩实景画卷」**（`01 接入 Agent` 附 `前往集成 ›` → `02 打开项目` 微缩 Herdr 终端 → `03 发送 /weeco` 附就地 `复制 /weeco`，使用正版微笑小章鱼与真实彩色 Agent 徽标，原生适配浅/深色，右上角支持一键「收起/展开」）。
-2. **成员**：顶部为 **4 级职级工牌矩阵**（`高级 / 常规(默认) / 轻量 / 临时`；窗口 `>= 860px` 时 1×4 一字排开，`< 860px` 自动折为 2×2），每张工牌带 4 格递增阶梯刻度标、极短定位词、24px 彩色 Agent 徽标 + 主力模型/强度预览、备选数 `+N` 与错误红点 `● N`。点击任意工牌直接切换下方 **原位候选链编辑卡**（无抽屉、无遮罩，原位 140ms 交叉淡入）：每条候选压成 **44px 单行横排**（拖拽序号 · Agent 弹出菜单 · 凹面模型 ComboBox · 宽屏行内分段 / 窄屏紧凑下拉思考强度 · 上下移/删除与右键菜单），顶部右侧提供 `+ 添加备选`。下方为独立 **「画师」54px 直编卡**，直接内联编辑 Agent / 模型 / 强度。**即时生效（Instant Apply）**：每次有效变更自动校验并立即落盘 `~/.weeco/config.json`（模型文本输入在 Enter / 失焦 / 选定菜单项时提交一次）；存在校验错误时行内持久标红且不覆盖坏配置，顶部工牌同步红框红点，同时通过 `SetDocumentEdited(true)` 在原生窗口关闭灯显示未落盘标记；支持成员页作用域内存撤销/重做栈（⌘Z / ⇧⌘Z，文本框聚焦时归文本框自身撤销）。
+2. **成员**：顶部为 **4 级职级工牌矩阵**（`高级 / 常规(默认) / 轻量 / 临时`；窗口 `>= 860px` 时 1×4 一字排开，`< 860px` 自动折为 2×2），每张工牌带 4 格递增阶梯刻度标、极短定位词、24px 彩色 Agent 徽标 + 主力模型/强度预览、备选数 `+N` 与错误红点 `● N`。点击任意工牌直接切换下方 **原位候选链编辑卡**（无抽屉、无遮罩，原位 140ms 交叉淡入）：每条候选压成 **44px 单行横排**（拖拽序号 · Agent 弹出菜单 · 凹面模型 ComboBox · 宽屏行内分段 / 窄屏紧凑下拉思考强度 · 上下移/删除与右键菜单），顶部右侧提供 `+ 添加备选`。下方为 **指定员工列表**：内置画师 + 自定义员工，按同一结构展示 `name`、`description`、Agent 徽标与模型/强度。点击行原位展开编辑 `name`、`description`、`agent`、`model`、`effort`，支持新增、编辑、删除和撤销；内置画师行没有删除操作。列表只编辑员工资源，不提供 workflow、GC、检查、权限或工作类型开关；信息结构沿用 `docs/prototypes/config-ui/` 的员工分组，不引入原型的 key、alias 或 permissions 字段。**即时生效（Instant Apply）**：每次有效变更自动校验并立即落盘 `~/.weeco/config.json`（模型文本输入在 Enter / 失焦 / 选定菜单项时提交一次）；存在校验错误时行内持久标红且不覆盖坏配置，顶部工牌同步红框红点，同时通过 `SetDocumentEdited(true)` 在原生窗口关闭灯显示未落盘标记；支持成员页作用域内存撤销/重做栈（⌘Z / ⇧⌘Z，文本框聚焦时归文本框自身撤销）。
 3. **集成**：面向 4 → 20+ Agent 扩展的高密度目录清单。顶部 34px 单行工具栏含状态筛选轨道（`全部 / 已安装 / 已启用 / 未安装` 带实时计数）、`⌘F` 实时搜索框、检测时间与刷新按钮。已安装分组每行紧凑 `46px`（左列 22px 徽标/首字母彩标 + 名称 + 等宽版本 | 中列等宽技能目录路径 + 复制/访达图标 | 状态点 | 原生弹簧开关，深色开启态滑块自动反色）；开启开关自动链接技能（备份替换冲突）并安装 Herdr integration，失败时行内持久报错；整行支持原生右键菜单。未安装分组每行 `40px`，提供 `安装文档 ↗` 按钮并支持一键收起/展开。
 4. **关于**：顶部居中 `52×52` 黑白 Weeco 图标 + `Weeco` + 版本胶囊。下方为居中 `620px` 单张统一卡片：顶部三列组件版本（`weeco CLI` / `技能源` / `Herdr`）、3 条路径行（`配置文件` / `技能源` / `可执行文件`，右对齐等宽路径 + 就地复制 ✓ + `RevealPath` 图标与右键菜单）、底行软件更新状态 + `检查更新` + 主色实心 `复制诊断信息`（原地变 `已复制`）。
 
@@ -296,10 +297,10 @@ App 不执行以上命令。
 - MyGo `go tool mygo build` 在 macOS 成功，App 可启动。
 - 检测 fixture 测试：Herdr status JSON、integration 文本、agent 版本、link 状态。
 - 链接测试：symlink/junction、broken、foreign、conflict、copy、source stale。
-- 配置测试：global-only、项目配置忽略警告、迁移、原子保存、备份。
-- UI 测试：首页就绪条/诊断高度展开/快速上手三幕动作、成员 4 级工牌 1×4 与窄屏 2×2 自适应、原位候选链单行编辑与 7 档强度不裁切、画师直编卡窄屏自适应、未安装 Agent 警告、拖动排序与菜单上移/下移/删除、Agent/模型徽标、模型 combo box 下拉与自定义值、模型目录按 Agent 动态生成、切换模型后强度项跟随、CLI 目录失败显式提示、集成页筛选/搜索/⌘F/未安装折叠/多 Agent 跟随报告/开关自动链接与卸载、即时落盘、无效配置不落盘与原生 `SetDocumentEdited`、成员页限定 `⌘Z`/`⇧⌘Z` 与文本框撤销隔离、`⌘1`–`⌘4`/`⌘R`、四页右键菜单与 `RevealPath`、Vibrancy 布局、Windows 标题带、深色模式。
+- 配置测试：global-only、项目配置忽略警告、迁移、原子保存、备份、`employees` 校验（builtin/保留名/重复名/description）与旧 `artist` 迁移。
+- UI 测试：首页就绪条/诊断高度展开/快速上手三幕动作、成员 4 级工牌 1×4 与窄屏 2×2 自适应、原位候选链单行编辑与 7 档强度不裁切、指定员工列表与内置画师不可删除、员工增删改与撤销、窄屏自适应、未安装 Agent 警告、拖动排序与菜单上移/下移/删除、Agent/模型徽标、模型 combo box 下拉与自定义值、模型目录按 Agent 动态生成、切换模型后强度项跟随、CLI 目录失败显式提示、集成页筛选/搜索/⌘F/未安装折叠/多 Agent 跟随报告/开关自动链接与卸载、即时落盘、无效配置不落盘与原生 `SetDocumentEdited`、成员页限定 `⌘Z`/`⇧⌘Z` 与文本框撤销隔离、`⌘1`–`⌘4`/`⌘R`、四页右键菜单与 `RevealPath`、Vibrancy 布局、Windows 标题带、深色模式。
 - 跨平台：Windows 构建（10.222.0.11 无可用 SSH，启动验证见第 8 节旧包记录）；Linux 构建；记录未验证项。
-- 真实验收：安装 App → 自动安装 weeco → 链接 Agent → 编辑 levels → 重启 Agent 后 `/weeco` 可见；旧副本迁移。
+- 真实验收：安装 App → 自动安装 weeco → 链接 Agent → 编辑 levels 与 employees → 重启 Agent 后 `/weeco` 可见；旧副本迁移。
 
 ## 10. 关键风险
 

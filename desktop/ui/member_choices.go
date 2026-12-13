@@ -316,14 +316,16 @@ func (a *App) syncEfforts(c *candidateState, resetUnsupported bool) {
 }
 
 // reconcileEfforts applies a freshly landed catalog to every mounted draft
-// row and the artist.
+// row and employee.
 func (a *App) reconcileEfforts() {
 	for _, level := range a.levels {
 		for _, row := range level.rows.Peek() {
 			a.syncEfforts(row, false)
 		}
 	}
-	a.syncEfforts(a.artist, false)
+	for _, st := range a.employees.Peek() {
+		a.syncEfforts(st.cand, false)
+	}
 }
 
 // catalogCanRefresh reports whether a candidate's per-Agent catalog notice is

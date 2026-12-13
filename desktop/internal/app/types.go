@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Severity is how much a finding matters.
@@ -212,9 +214,39 @@ var LevelDescriptions = map[string]string{
 // DefaultLevel is the level new members use.
 const DefaultLevel = "mid"
 
-// ArtistMember is the pseudo-level of the one skill member configuration.
-// It is not one of LevelNames and never appears in the level tabs.
-const ArtistMember = "artist"
+// BuiltinArtist is the Builtin value of the one employee that cannot be
+// deleted and is always present in a valid configuration.
+const BuiltinArtist = "artist"
+
+// EmployeeScope is the Problem scope of the employee list. It is not one of
+// LevelNames and never appears in the level tabs.
+const EmployeeScope = "employee"
+
+// The built-in artist's defaults, applied when the employee fields are empty.
+const (
+	defaultArtistName        = "画师"
+	defaultArtistDescription = "插画、海报、图标等视觉素材"
+	maxEmployeeNameRunes     = 40
+	maxEmployeeDescription   = 500
+)
+
+// DefaultArtistDescription is what the built-in artist's empty description
+// becomes, so the editor can show the same value Normalize and the CLI write.
+const DefaultArtistDescription = defaultArtistDescription
+
+// reservedCustomEmployeeNames are level and team words a custom employee may
+// not use as a name; reservedArtistNames is the same set without 画师, so the
+// built-in artist may keep its default name.
+var (
+	reservedCustomEmployeeNames = map[string]bool{
+		"lead": true, "all": true, "senior": true, "mid": true,
+		"junior": true, "temp": true, "artist": true, "画师": true,
+	}
+	reservedArtistNames = map[string]bool{
+		"lead": true, "all": true, "senior": true, "mid": true,
+		"junior": true, "temp": true, "artist": true,
+	}
+)
 
 // Efforts are the reasoning levels the current Agent CLIs document. The
 // members page does not build its choices from this list: it reads each
@@ -317,28 +349,47 @@ func (c Candidate) DisplayModel() string {
 	return c.Model
 }
 
+// Employee is one named member: the always-present built-in artist or a
+// custom employee the lead designates by description or name.
+type Employee struct {
+	Builtin     string // "" or "artist"
+	Name        string
+	Description string
+	Agent       string
+	Model       string
+	Effort      string
+}
+
 // Config is the global configuration the Members page edits.
 type Config struct {
-	Levels map[string][]Candidate
-	// Artist is the skill member configured by work type. It is a single
-	// candidate, not a fallback chain.
-	Artist Candidate
+	Levels    map[string][]Candidate
+	Employees []Employee
 }
 
 // DefaultConfig is what weeco uses without a file: Claude's own default
-// model for every level, and Codex's for the artist.
+// model for every level, and Codex's built-in artist.
 func DefaultConfig() Config {
 	c := Config{Levels: make(map[string][]Candidate, len(LevelNames))}
 	for _, level := range LevelNames {
 		c.Levels[level] = []Candidate{{Agent: "claude", Model: "", Effort: DefaultEfforts[level]}}
 	}
-	c.Artist = Candidate{Agent: "codex", Model: "", Effort: "none"}
+	c.Employees = []Employee{{
+		Builtin:     BuiltinArtist,
+		Name:        defaultArtistName,
+		Description: defaultArtistDescription,
+		Agent:       "codex",
+		Model:       "",
+		Effort:      "none",
+	}}
 	return c
 }
 
 // Clone returns a deep copy of c.
 func (c Config) Clone() Config {
-	out := Config{Levels: make(map[string][]Candidate, len(c.Levels)), Artist: c.Artist}
+	out := Config{
+		Levels:    make(map[string][]Candidate, len(c.Levels)),
+		Employees: append([]Employee(nil), c.Employees...),
+	}
 	for level, candidates := range c.Levels {
 		out.Levels[level] = append([]Candidate(nil), candidates...)
 	}
@@ -346,6 +397,7 @@ func (c Config) Clone() Config {
 }
 
 // Normalize fills in the defaults the CLI applies when a field is empty.
+// It never adds a built-in artist: a missing one is a validation problem.
 func (c Config) Normalize() Config {
 	out := c.Clone()
 	for level, candidates := range out.Levels {
@@ -359,20 +411,45 @@ func (c Config) Normalize() Config {
 			candidates[i].Model = strings.TrimSpace(candidates[i].Model)
 		}
 	}
-	if out.Artist.Agent == "" {
-		out.Artist.Agent = "codex"
+	for i := range out.Employees {
+		e := &out.Employees[i]
+		e.Builtin = strings.TrimSpace(e.Builtin)
+		e.Name = strings.TrimSpace(e.Name)
+		e.Description = strings.TrimSpace(e.Description)
+		e.Agent = strings.TrimSpace(e.Agent)
+		e.Model = strings.TrimSpace(e.Model)
+		e.Effort = strings.TrimSpace(e.Effort)
+		if e.Builtin == BuiltinArtist {
+			if e.Agent == "" {
+				e.Agent = "codex"
+			}
+			if e.Description == "" {
+				e.Description = defaultArtistDescription
+			}
+		} else if e.Agent == "" {
+			e.Agent = "claude"
+		}
+		if e.Effort == "" {
+			e.Effort = "none"
+		}
 	}
-	if out.Artist.Effort == "" {
-		out.Artist.Effort = "none"
-	}
-	out.Artist.Model = strings.TrimSpace(out.Artist.Model)
+	// The built-in artist is always first; custom employees keep their order.
+	// Normalize is the single place the UI, history, and disk agree on order.
+	sort.SliceStable(out.Employees, func(i, j int) bool {
+		return out.Employees[i].Builtin == BuiltinArtist && out.Employees[j].Builtin != BuiltinArtist
+	})
 	return out
 }
 
 // Equal reports whether two configurations would be written the same.
 func (c Config) Equal(other Config) bool {
-	if c.Artist != other.Artist {
+	if len(c.Employees) != len(other.Employees) {
 		return false
+	}
+	for i := range c.Employees {
+		if c.Employees[i] != other.Employees[i] {
+			return false
+		}
 	}
 	if len(c.Levels) != len(other.Levels) {
 		return false
@@ -449,20 +526,116 @@ func Validate(c Config) []Problem {
 			}
 		}
 	}
-	if !KnownAgent(c.Artist.Agent) {
-		problems = append(problems, Problem{
-			Level: ArtistMember, Candidate: 0, Field: "agent",
-			Message: fmt.Sprintf("未知 Agent %q，可用 claude、codex、pi、omp", c.Artist.Agent),
-		})
-	}
-	if !validEffort(c.Artist.Effort) {
-		problems = append(problems, Problem{
-			Level: ArtistMember, Candidate: 0, Field: "effort",
-			Message: fmt.Sprintf("思考强度 %q 无效，应为小写的 CLI 级别（如 low、medium、high、xhigh、max、ultra、minimal、off、none）", c.Artist.Effort),
-		})
-	}
+	problems = append(problems, validateEmployees(c.Employees)...)
 	sortProblems(problems)
 	return problems
+}
+
+// validateEmployees applies the CLI's employee rules to the draft, locating
+// every problem at EmployeeScope and the employee's index.
+func validateEmployees(employees []Employee) []Problem {
+	var problems []Problem
+	artists := 0
+	seen := make(map[string]int, len(employees))
+	for i, e := range employees {
+		name := strings.TrimSpace(e.Name)
+		description := strings.TrimSpace(e.Description)
+		agent := strings.TrimSpace(e.Agent)
+		effort := strings.TrimSpace(e.Effort)
+		builtin := strings.TrimSpace(e.Builtin)
+		if builtin != "" && builtin != BuiltinArtist {
+			problems = append(problems, Problem{
+				Level: EmployeeScope, Candidate: i, Field: "builtin",
+				Message: fmt.Sprintf("未知内置类型 %q，只允许空或 artist", builtin),
+			})
+		}
+		if name == "" {
+			problems = append(problems, Problem{
+				Level: EmployeeScope, Candidate: i, Field: "name",
+				Message: "填写员工名称",
+			})
+		} else {
+			if utf8.RuneCountInString(name) > maxEmployeeNameRunes {
+				problems = append(problems, Problem{
+					Level: EmployeeScope, Candidate: i, Field: "name",
+					Message: fmt.Sprintf("名称最多 %d 个字符", maxEmployeeNameRunes),
+				})
+			}
+			if strings.ContainsFunc(name, unicode.IsControl) {
+				problems = append(problems, Problem{
+					Level: EmployeeScope, Candidate: i, Field: "name",
+					Message: "名称不能包含换行或控制字符",
+				})
+			}
+			folded := foldASCII(name)
+			if previous, dup := seen[folded]; dup {
+				problems = append(problems, Problem{
+					Level: EmployeeScope, Candidate: i, Field: "name",
+					Message: fmt.Sprintf("与员工 %d 的重名（不区分 ASCII 大小写）", previous+1),
+				})
+			} else {
+				seen[folded] = i
+			}
+			if builtin == BuiltinArtist {
+				if reservedArtistNames[folded] {
+					problems = append(problems, Problem{
+						Level: EmployeeScope, Candidate: i, Field: "name",
+						Message: fmt.Sprintf("名称 %q 是保留字", name),
+					})
+				}
+			} else if reservedCustomEmployeeNames[folded] {
+				problems = append(problems, Problem{
+					Level: EmployeeScope, Candidate: i, Field: "name",
+					Message: fmt.Sprintf("名称 %q 是保留字", name),
+				})
+			}
+		}
+		if builtin == BuiltinArtist {
+			artists++
+		} else if description == "" {
+			problems = append(problems, Problem{
+				Level: EmployeeScope, Candidate: i, Field: "description",
+				Message: "填写使用场景",
+			})
+		}
+		if utf8.RuneCountInString(description) > maxEmployeeDescription {
+			problems = append(problems, Problem{
+				Level: EmployeeScope, Candidate: i, Field: "description",
+				Message: fmt.Sprintf("使用场景最多 %d 个字符", maxEmployeeDescription),
+			})
+		}
+		if !KnownAgent(agent) {
+			problems = append(problems, Problem{
+				Level: EmployeeScope, Candidate: i, Field: "agent",
+				Message: fmt.Sprintf("未知 Agent %q，可用 claude、codex、pi、omp", agent),
+			})
+		}
+		if effort != "" && !validEffort(effort) {
+			problems = append(problems, Problem{
+				Level: EmployeeScope, Candidate: i, Field: "effort",
+				Message: fmt.Sprintf("思考强度 %q 无效，应为小写的 CLI 级别（如 low、medium、high、xhigh、max、ultra、minimal、off、none）", effort),
+			})
+		}
+	}
+	if artists != 1 {
+		problems = append(problems, Problem{
+			Level: EmployeeScope, Candidate: -1, Field: "builtin",
+			Message: fmt.Sprintf("必须且只能有一名内置画师（当前 %d 名）", artists),
+		})
+	}
+	return problems
+}
+
+// foldASCII lowercases ASCII letters only; Chinese names and other scripts
+// are compared exactly, matching the CLI's duplicate check.
+func foldASCII(value string) string {
+	b := []byte(value)
+	for i := range b {
+		if 'A' <= b[i] && b[i] <= 'Z' {
+			b[i] += 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 func levelIndex(level string) int {
@@ -471,7 +644,10 @@ func levelIndex(level string) int {
 			return i
 		}
 	}
-	return len(LevelNames)
+	if level == EmployeeScope {
+		return len(LevelNames)
+	}
+	return len(LevelNames) + 1
 }
 
 // ValidateEfforts adds the checks that need a live model catalog: a selected
@@ -527,7 +703,9 @@ func ValidateEfforts(c Config, catalog ModelCatalog) []Problem {
 			check(level, i, candidate)
 		}
 	}
-	check(ArtistMember, 0, c.Artist)
+	for i, employee := range c.Employees {
+		check(EmployeeScope, i, Candidate{Agent: employee.Agent, Model: employee.Model, Effort: employee.Effort})
+	}
 	sortProblems(problems)
 	return problems
 }
@@ -562,10 +740,21 @@ func LevelProblems(problems []Problem, level string) int {
 	return n
 }
 
-// ArtistProblem returns the first problem of the artist configuration, or "".
-func ArtistProblem(problems []Problem) string {
+// EmployeeProblem returns the first problem of one employee, or "". Index -1
+// is the list itself (a missing or duplicated built-in artist).
+func EmployeeProblem(problems []Problem, index int) string {
 	for _, p := range problems {
-		if p.Level == ArtistMember {
+		if p.Level == EmployeeScope && p.Candidate == index {
+			return p.Message
+		}
+	}
+	return ""
+}
+
+// EmployeeFieldProblem returns the first problem of one employee field, or "".
+func EmployeeFieldProblem(problems []Problem, index int, field string) string {
+	for _, p := range problems {
+		if p.Level == EmployeeScope && p.Candidate == index && p.Field == field {
 			return p.Message
 		}
 	}

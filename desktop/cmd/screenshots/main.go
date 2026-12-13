@@ -109,6 +109,19 @@ func prepareOverviewProblem(a *appui.App) {
 	a.SetReport(rep)
 }
 
+// addDemoEmployee adds one custom employee with a long name, description and
+// model, so the members screenshots cover real configuration values.
+func addDemoEmployee(cfg app.Config) app.Config {
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name:        "发布与回归负责人",
+		Description: "负责发布前的回归、灰度与回滚演练，按发布窗口和风险等级介入。",
+		Agent:       "pi",
+		Model:       "gateway/auto/gpt-6-luna",
+		Effort:      "high",
+	})
+	return cfg
+}
+
 // waitReport frames until the async mock detection and the model catalogs
 // land, so a menu screenshot never catches an empty list.
 func waitReport(a *appui.App, tt *ui.Tester) {
@@ -204,7 +217,17 @@ func main() {
 			clickShown(tt, "思考强度，高")
 		}},
 		{"members-artist-menu", appui.PageMembers, false, 960, 700, func(tt *ui.Tester) {
-			clickShown(tt, "Agent，Codex")
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 900)
+			tt.Frame()
+			clickShown(tt, "编辑员工，画师")
+			tt.Frame()
+			clickShown(tt, "员工 Agent，Codex")
+		}},
+		{"members-employees", appui.PageMembers, false, 960, 700, func(tt *ui.Tester) {
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 900)
+			tt.Frame()
+			clickShown(tt, "编辑员工，发布与回归负责人")
+			tt.MoveTo(ui.Point{X: 10, Y: 10})
 		}},
 		{"members-long-models", appui.PageMembers, false, 960, 700, func(tt *ui.Tester) {
 			tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
@@ -263,7 +286,10 @@ func main() {
 			cfg.Levels["mid"] = []app.Candidate{{Agent: "omp", Model: "deepseek/deepseek-flash-reasoning-preview", Effort: "none"}}
 			cfg.Levels["junior"] = []app.Candidate{{Agent: "omp", Model: "magpie/remote-magpie/minimax-cn/MiniMax-M3", Effort: "high"}}
 			cfg.Levels["temp"] = []app.Candidate{{Agent: "omp", Model: "deepseek/deepseek-flash-reasoning-preview", Effort: "high"}}
-			cfg.Artist = app.Candidate{Agent: "omp", Model: "magpie/remote-magpie/minimax-cn/MiniMax-M3", Effort: "none"}
+			cfg.Employees = []app.Employee{{
+				Builtin: app.BuiltinArtist, Name: "画师", Description: "插画、海报、图标等视觉素材",
+				Agent: "omp", Model: "magpie/remote-magpie/minimax-cn/MiniMax-M3", Effort: "none",
+			}}
 			m.SetConfig(cfg)
 		}
 		if s.name == "members-no-effort" {
@@ -278,6 +304,9 @@ func main() {
 			cfg := m.Config()
 			cfg.Levels["mid"] = []app.Candidate{{Agent: "pi", Model: "zai/glm-4.7", Effort: "high"}}
 			m.SetConfig(cfg)
+		}
+		if s.page == appui.PageMembers {
+			m.SetConfig(addDemoEmployee(m.Config()))
 		}
 		svc := m.Services()
 		if twelve[s.name] {

@@ -184,7 +184,7 @@ func TestRuntimeStartStopOnTrustPrompt(t *testing.T) {
 	}
 }
 
-func TestRuntimeArtistUsesCodex(t *testing.T) {
+func TestRuntimeBuiltinArtistUsesCodex(t *testing.T) {
 	f := setupRuntime(t)
 	if code := Run([]string{"start", "--name", "illustrator", "--role", "artist", "--task", f.task}); code != 0 {
 		t.Fatal("artist start failed")
@@ -202,9 +202,11 @@ func TestRuntimeArtistUsesCodex(t *testing.T) {
 	}
 }
 
-func TestRuntimeArtistUsesConfiguredCandidate(t *testing.T) {
+func TestRuntimeBuiltinArtistUsesConfiguredCandidate(t *testing.T) {
 	f := setupRuntime(t)
-	writeGlobalConfig(t, `{"levels":{},"artist":{"agent":"claude","model":"claude-sonnet-4-5","effort":"high"}}`)
+	writeGlobalConfig(t, `{"levels":{},"employees":[
+		{"builtin":"artist","name":"画师","agent":"claude","model":"claude-sonnet-4-5","effort":"high"}
+	]}`)
 	if code := Run([]string{"start", "--name", "illustrator", "--role", "artist", "--task", f.task}); code != 0 {
 		t.Fatal("artist start failed")
 	}
@@ -218,7 +220,7 @@ func TestRuntimeArtistUsesConfiguredCandidate(t *testing.T) {
 	}
 }
 
-func TestRuntimeArtistRejectsLevelModelAndOtherAgents(t *testing.T) {
+func TestRuntimeBuiltinArtistRejectsFlags(t *testing.T) {
 	f := setupRuntime(t)
 	for _, args := range [][]string{
 		{"start", "--name", "illustrator", "--role", "artist", "--level", "mid", "--task", f.task},

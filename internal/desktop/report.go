@@ -98,7 +98,10 @@ type ConfigReport struct {
 	IgnoredProjectConfig []string                      `json:"ignored_project_config"`
 	Legacy               []string                      `json:"legacy_fields"`
 	Levels               map[string][]config.Candidate `json:"levels"`
-	Artist               config.Candidate              `json:"artist"`
+	Employees            []config.Employee             `json:"employees"`
+	// Artist mirrors the built-in artist employee for older readers. It is not
+	// a second configuration source.
+	Artist config.Candidate `json:"artist"`
 }
 
 // Versions records the versions used to produce this report.
@@ -145,6 +148,9 @@ func ConfigReportOf(cfg *config.Config, path string) ConfigReport {
 	for level, candidates := range cfg.Levels {
 		report.Levels[level] = append([]config.Candidate(nil), candidates...)
 	}
-	report.Artist = cfg.Artist
+	report.Employees = append([]config.Employee{}, cfg.Employees...)
+	if artist, ok := cfg.BuiltinArtist(); ok {
+		report.Artist = config.Candidate{Agent: artist.Agent, Model: artist.Model, Effort: artist.Effort}
+	}
 	return report
 }

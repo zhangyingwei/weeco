@@ -595,10 +595,8 @@ func (realConfig) Load() (Config, string, error) {
 func (realConfig) Save(cfg Config) error {
 	cfg = cfg.Normalize()
 	out := &config.Config{
-		Levels: make(map[string][]config.Candidate, len(cfg.Levels)),
-		Artist: config.Candidate{
-			Agent: cfg.Artist.Agent, Model: cfg.Artist.Model, Effort: cfg.Artist.Effort,
-		},
+		Levels:    make(map[string][]config.Candidate, len(cfg.Levels)),
+		Employees: make([]config.Employee, 0, len(cfg.Employees)),
 	}
 	for level, candidates := range cfg.Levels {
 		out.Levels[level] = make([]config.Candidate, 0, len(candidates))
@@ -608,6 +606,13 @@ func (realConfig) Save(cfg Config) error {
 			})
 		}
 	}
+	for _, e := range cfg.Employees {
+		out.Employees = append(out.Employees, config.Employee{
+			Builtin: e.Builtin, Name: e.Name, Description: e.Description,
+			Agent: e.Agent, Model: e.Model, Effort: e.Effort,
+		})
+	}
+	// Workflow stays nil so SaveGlobal preserves the file's workflow block.
 	return config.SaveGlobal(out)
 }
 
@@ -627,8 +632,11 @@ func fromRootConfig(cfg *config.Config) Config {
 			})
 		}
 	}
-	out.Artist = Candidate{
-		Agent: cfg.Artist.Agent, Model: cfg.Artist.Model, Effort: cfg.Artist.Effort,
+	for _, e := range cfg.Employees {
+		out.Employees = append(out.Employees, Employee{
+			Builtin: e.Builtin, Name: e.Name, Description: e.Description,
+			Agent: e.Agent, Model: e.Model, Effort: e.Effort,
+		})
 	}
 	return out
 }

@@ -1,8 +1,9 @@
 # Weeco Desktop App
 
 The native MyGo app for Weeco: one window with a sidebar and four pages —
-概览 (basic environment check), 成员 (member levels), 集成 (skill links and
-Herdr integration), 关于 (versions and diagnostics). 概览 checks config and
+概览 (basic environment check), 成员 (levels and designated employees),
+集成 (skill links and Herdr integration), 关于 (versions and diagnostics).
+概览 checks config and
 Herdr; the App installs its own CLI and skill source, so those only surface
 when broken. Agent CLIs, skill links, Herdr integrations and the Herdr
 session live on the 集成 page. Everything is drawn by MyGo on the GPU; there
@@ -69,8 +70,14 @@ screenshot tool has no real-data mode and never stands in for the App.
   execution ceiling, prototype, workspace, independent check, default level,
   language, stop conditions and timeouts. `weeco policy show [--json]`
   resolves the effective values; `weeco start` injects the member-relevant
-  subset into the member prompt. The App edits levels and artist only, but
-  its saves preserve the existing `workflow` block.
+  subset into the member prompt. The App edits levels and `employees` only:
+  the built-in artist (sole `builtin: "artist"`, cannot be deleted) plus
+  custom designated employees with `name`, `description`, `agent`, `model`
+  and `effort`; custom rows can be added, edited, removed and undone, while
+  the artist can be edited but not removed. It exposes no
+  workflow, GC, check, permission or work-type switches, and its saves
+  preserve the existing `workflow` block. Legacy `artist` is read as the
+  built-in artist; saves write `employees` only.
 - On Windows, an Agent command is resolved by searching `PATH` in Go, never
   by parsing `where`. npm writes an extensionless POSIX script next to
   `codex.cmd`/`claude.cmd`, and `where` lists the script first;
@@ -116,7 +123,9 @@ macOS Settings, on every platform:
   macOS and Linux use the Inter → Noto Sans SC cascade. JetBrains Mono for
   paths and commands. 13 pt body, 11 pt captions, 15 pt page title.
 - 成员 edits apply immediately: each valid change is written in place, with
-  no 未保存 bar, no ⌘S and no close-window confirmation. An invalid edit
+  no 未保存 bar, no ⌘S and no close-window confirmation. This covers level
+  candidate chains and the designated-employee list (built-in artist plus
+  custom employees; the artist row has no delete action). An invalid edit
   stays inline, is never written, and the native title dot marks that
   validation state. ⌘Z / ⇧⌘Z undo and redo persisted edits. Agent switches
   also apply immediately.

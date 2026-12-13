@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +16,12 @@ func TestDefaultConfigIsValid(t *testing.T) {
 			t.Errorf("%s = %+v", level, got)
 		}
 	}
-	if got := cfg.Artist; got != (Candidate{Agent: "codex", Model: "", Effort: "none"}) {
+	if len(cfg.Employees) != 1 {
+		t.Fatalf("employees = %+v, want one built-in artist", cfg.Employees)
+	}
+	if got := cfg.Employees[0]; got.Builtin != BuiltinArtist || got.Name != "画师" ||
+		got.Description != "插画、海报、图标等视觉素材" ||
+		got.Agent != "codex" || got.Model != "" || got.Effort != "none" {
 		t.Errorf("artist = %+v", got)
 	}
 }
@@ -65,14 +71,25 @@ func TestConfigNormalizeAndEqual(t *testing.T) {
 		Levels: map[string][]Candidate{
 			"mid": {{Agent: "", Model: "  m  ", Effort: ""}},
 		},
-		Artist: Candidate{Agent: "", Model: "  a  ", Effort: ""},
+		Employees: []Employee{
+			{Builtin: BuiltinArtist, Name: "  画师  ", Description: "", Agent: "", Model: "  a  ", Effort: ""},
+			{Name: " 设计 ", Description: "  视觉  ", Agent: "", Model: "", Effort: ""},
+		},
 	}
 	norm := cfg.Normalize()
 	if got := norm.Levels["mid"][0]; got != (Candidate{Agent: "claude", Model: "m", Effort: "medium"}) {
 		t.Errorf("normalized = %+v", got)
 	}
-	if got := norm.Artist; got != (Candidate{Agent: "codex", Model: "a", Effort: "none"}) {
+	if got := norm.Employees[0]; got != (Employee{
+		Builtin: BuiltinArtist, Name: "画师", Description: "插画、海报、图标等视觉素材",
+		Agent: "codex", Model: "a", Effort: "none",
+	}) {
 		t.Errorf("normalized artist = %+v", got)
+	}
+	if got := norm.Employees[1]; got != (Employee{
+		Name: "设计", Description: "视觉", Agent: "claude", Model: "", Effort: "none",
+	}) {
+		t.Errorf("normalized custom = %+v", got)
 	}
 	if !norm.Equal(norm.Clone()) {
 		t.Errorf("clone differs")
@@ -80,27 +97,153 @@ func TestConfigNormalizeAndEqual(t *testing.T) {
 	if norm.Equal(cfg) {
 		t.Errorf("un-normalized config compares equal")
 	}
+	clone := norm.Clone()
+	clone.Employees[1].Name = "changed"
+	if norm.Equal(clone) {
+		t.Errorf("employee change compares equal")
+	}
 	if got := (Report{}).Clone(); len(got.Agents) != 0 || len(got.Findings) != 0 {
 		t.Errorf("zero report clone = %+v", got)
 	}
 }
 
-func TestValidateArtist(t *testing.T) {
+func TestNormalizeDoesNotInventTheBuiltinArtist(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.Artist.Agent = "gemini"
-	cfg.Artist.Effort = "MAX!"
-	problems := Validate(cfg)
-	got := map[string]bool{}
-	for _, p := range problems {
-		got[p.Level+"/"+p.Field] = true
+	cfg.Employees = []Employee{{Name: "设计", Description: "视觉", Model: "", Effort: ""}}
+	norm := cfg.Normalize()
+	if len(norm.Employees) != 1 || norm.Employees[0].Builtin != "" {
+		t.Fatalf("normalize added a built-in employee: %+v", norm.Employees)
 	}
-	for _, want := range []string{"artist/agent", "artist/effort"} {
-		if !got[want] {
-			t.Errorf("no problem %q in %v", want, got)
+	if got := EmployeeProblem(Validate(norm), -1); got == "" {
+		t.Errorf("missing built-in artist was not reported")
+	}
+}
+
+func TestNormalizePinsBuiltinArtistFirst(t *testing.T) {
+	artist := DefaultConfig().Employees[0]
+	cfg := DefaultConfig()
+	cfg.Employees = []Employee{
+		{Name: "设计", Description: "视觉素材", Agent: "claude", Effort: "none"},
+		artist,
+		{Name: "文档", Description: "说明文档", Agent: "claude", Effort: "none"},
+	}
+	norm := cfg.Normalize()
+	if len(norm.Employees) != 3 {
+		t.Fatalf("normalized employees = %+v", norm.Employees)
+	}
+	if norm.Employees[0].Builtin != BuiltinArtist || norm.Employees[0].Name != "画师" {
+		t.Errorf("built-in artist is not first: %+v", norm.Employees)
+	}
+	if norm.Employees[1].Name != "设计" || norm.Employees[2].Name != "文档" {
+		t.Errorf("custom employee order changed: %+v", norm.Employees)
+	}
+	if cfg.Employees[0].Name != "设计" || cfg.Employees[1].Builtin != BuiltinArtist {
+		t.Errorf("Normalize mutated its receiver: %+v", cfg.Employees)
+	}
+}
+
+func TestValidateEmployeeFields(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Employees = []Employee{
+		{Builtin: BuiltinArtist, Name: "画师", Description: "", Agent: "codex", Effort: "none"},
+		{Name: "", Description: "", Agent: "gemini", Effort: "MAX!"},
+		{Name: "画师", Description: strings.Repeat("长", 501), Agent: "claude", Effort: "high"},
+		{Name: "a\nb", Description: "视觉", Agent: "claude", Effort: "high"},
+		{Name: strings.Repeat("名", 41), Description: "视觉", Agent: "claude", Effort: "high"},
+	}
+	problems := Validate(cfg)
+	fields := map[string]bool{}
+	for _, p := range problems {
+		if p.Level != EmployeeScope {
+			t.Errorf("problem outside employee scope: %+v", p)
+		}
+		fields[p.Field] = true
+	}
+	for _, want := range []string{"name", "description", "agent", "effort"} {
+		if !fields[want] {
+			t.Errorf("no %q problem in %+v", want, problems)
 		}
 	}
-	if ArtistProblem(problems) == "" {
-		t.Errorf("artist problem not exposed")
+	if got := EmployeeFieldProblem(problems, 1, "name"); got == "" {
+		t.Errorf("empty name not located on employee 1: %+v", problems)
+	}
+	if got := EmployeeFieldProblem(problems, 2, "name"); got == "" {
+		t.Errorf("duplicate name not located on the later employee: %+v", problems)
+	}
+	if got := EmployeeFieldProblem(problems, 2, "description"); got == "" {
+		t.Errorf("long description not located: %+v", problems)
+	}
+	if got := EmployeeFieldProblem(problems, 1, "agent"); got == "" {
+		t.Errorf("unknown agent not located: %+v", problems)
+	}
+	if got := EmployeeProblem(problems, 3); got == "" {
+		t.Errorf("control character not reported for employee 3: %+v", problems)
+	}
+	if got := EmployeeFieldProblem(problems, 4, "name"); got == "" {
+		t.Errorf("over-long name not reported for employee 4: %+v", problems)
+	}
+	if got := EmployeeFieldProblem(problems, 4, "description"); got != "" {
+		t.Errorf("valid description flagged for employee 4: %q", got)
+	}
+	if got := EmployeeFieldProblem(problems, 0, "description"); got != "" {
+		t.Errorf("built-in artist's empty description flagged: %q", got)
+	}
+}
+
+func TestValidateEmployeesRequiresOneBuiltinArtist(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Employees = []Employee{{Name: "设计", Description: "视觉", Agent: "claude", Effort: "none"}}
+	if got := EmployeeProblem(Validate(cfg), -1); got == "" {
+		t.Fatal("missing built-in artist not reported")
+	}
+
+	cfg.Employees = append(cfg.Employees, Employee{Builtin: BuiltinArtist, Name: "画师", Description: "", Agent: "codex", Effort: "none"})
+	if got := EmployeeProblem(Validate(cfg), -1); got != "" {
+		t.Errorf("one artist still reported: %q", got)
+	}
+
+	cfg.Employees = append(cfg.Employees, Employee{Builtin: BuiltinArtist, Name: "副画师", Description: "", Agent: "codex", Effort: "none"})
+	if got := EmployeeProblem(Validate(cfg), -1); got == "" {
+		t.Errorf("duplicate built-in artist not reported")
+	}
+
+	cfg.Employees = []Employee{{Builtin: "designer", Name: "设计", Description: "视觉", Agent: "claude", Effort: "none"}}
+	if got := EmployeeProblem(Validate(cfg), -1); got == "" {
+		t.Errorf("unknown builtin kind not reported")
+	}
+}
+
+func TestValidateEmployeeReservedNames(t *testing.T) {
+	for _, name := range []string{"lead", "all", "senior", "mid", "junior", "temp", "artist", "画师"} {
+		cfg := DefaultConfig()
+		cfg.Employees = append(cfg.Employees, Employee{Name: name, Description: "视觉", Agent: "claude", Effort: "none"})
+		if EmployeeFieldProblem(Validate(cfg), 1, "name") == "" {
+			t.Errorf("custom employee name %q accepted", name)
+		}
+	}
+	cfg := DefaultConfig()
+	cfg.Employees[0].Name = "artist"
+	if EmployeeFieldProblem(Validate(cfg), 0, "name") == "" {
+		t.Errorf("built-in artist accepted the reserved name artist")
+	}
+	cfg.Employees[0].Name = "画师"
+	if len(Validate(cfg)) != 0 {
+		t.Errorf("built-in artist rejected its own name: %+v", Validate(cfg))
+	}
+}
+
+func TestValidateEmployeeNamesAreASCIICaseInsensitiveUnique(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Employees = append(cfg.Employees,
+		Employee{Name: "Designer", Description: "视觉", Agent: "claude", Effort: "none"},
+		Employee{Name: "designer", Description: "视觉", Agent: "claude", Effort: "none"},
+	)
+	if got := EmployeeFieldProblem(Validate(cfg), 2, "name"); got == "" {
+		t.Errorf("ASCII case variant not rejected")
+	}
+	cfg.Employees[2].Name = "设计师"
+	if got := Validate(cfg); len(got) != 0 {
+		t.Errorf("distinct Chinese name rejected: %+v", got)
 	}
 }
 
@@ -148,6 +291,19 @@ func TestValidateEffortsUsesTheDiscoveredModel(t *testing.T) {
 	cfg.Levels["mid"][0].Effort = "low"
 	if got := ValidateEfforts(cfg, catalog); len(got) != 0 {
 		t.Errorf("default model's supported effort rejected: %+v", got)
+	}
+
+	// Employees follow the same live-catalog rule, located at their index.
+	cfg.Employees[0].Agent = "claude"
+	cfg.Employees[0].Model = "sonnet"
+	cfg.Employees[0].Effort = "ultra"
+	got := ValidateEfforts(cfg, catalog)
+	if len(got) != 1 || got[0].Level != EmployeeScope || got[0].Candidate != 0 || got[0].Field != "effort" {
+		t.Fatalf("employee effort not checked: %+v", got)
+	}
+	cfg.Employees[0].Effort = "high"
+	if got := ValidateEfforts(cfg, catalog); len(got) != 0 {
+		t.Errorf("employee supported effort rejected: %+v", got)
 	}
 }
 

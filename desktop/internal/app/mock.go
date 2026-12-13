@@ -134,7 +134,10 @@ func NewMock() *Mock {
 				{Agent: "claude", Model: "", Effort: "low"},
 			},
 		},
-		Artist: Candidate{Agent: "codex", Model: "", Effort: "none"},
+		Employees: []Employee{{
+			Builtin: BuiltinArtist, Name: "画师", Description: "插画、海报、图标等视觉素材",
+			Agent: "codex", Model: "", Effort: "none",
+		}},
 	}
 	m.updateResult = UpdateResult{Current: "1.0.2", Latest: "1.0.2", Configured: true}
 	return m

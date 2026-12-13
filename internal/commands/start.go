@@ -22,7 +22,7 @@ func cmdStart(args []string) int {
 		return fail(err)
 	}
 	if helpRequested(fs) {
-		fmt.Println("usage: weeco start --name ALIAS --role TEXT --task FILE [--level LEVEL] [--model MODEL] [--agent claude|codex|pi|omp] [--dir PATH] [--team-pane PANE] [--replace] [--run ID]")
+		fmt.Println("usage: weeco start --name ALIAS --role TEXT|EMPLOYEE --task FILE [--level LEVEL] [--model MODEL] [--agent claude|codex|pi|omp] [--dir PATH] [--team-pane PANE] [--replace] [--run ID]\n\n--role may be a configured employee name; `artist` and `画师` select the built-in artist even after it is renamed.")
 		return 0
 	}
 	name, role := fs.value("name"), fs.value("role")
@@ -30,26 +30,6 @@ func cmdStart(args []string) int {
 		return fail(fmt.Errorf("--name must be a lowercase alias other than lead; --role is required"))
 	}
 	agentFlag, levelFlag, modelFlag := fs.value("agent"), fs.value("level"), fs.value("model")
-
-	artist := role == "artist" || role == "画师"
-	if artist {
-		role = "画师"
-		if levelFlag != "" || modelFlag != "" || agentFlag != "" {
-			return fail(fmt.Errorf("--agent, --level and --model do not apply to the artist role; configure the artist in %s", config.GlobalPath()))
-		}
-	}
-	if levelFlag != "" && !config.ValidLevel(levelFlag) {
-		return fail(fmt.Errorf("--level must be senior, mid, junior or temp"))
-	}
-	if agentFlag != "" {
-		if _, err := normalizeAgentKind(agentFlag); err != nil {
-			return fail(err)
-		}
-	}
-	var legacyAgent string
-	if !artist && agentFlag != "" && levelFlag == "" && modelFlag == "" {
-		legacyAgent, _ = normalizeAgentKind(agentFlag)
-	}
 
 	task, err := readText(fs.value("task"))
 	if err != nil {
@@ -76,6 +56,7 @@ func cmdStart(args []string) int {
 
 	var run *store.Run
 	var m *store.Member
+	var resolved startResolution
 	var candidates []config.Candidate
 	var workflow config.Workflow
 	var prompt []byte
@@ -153,9 +134,13 @@ func cmdStart(args []string) int {
 		}
 
 		var level string
-		candidates, level, workflow, err = resolveStartCandidates(run, artist, legacyAgent, levelFlag, modelFlag, agentFlag)
+		resolved, err = resolveStartCandidates(run, role, levelFlag, modelFlag, agentFlag)
 		if err != nil {
 			return err
+		}
+		candidates, level, workflow = resolved.candidates, resolved.level, resolved.workflow
+		if resolved.employee != "" {
+			role = resolved.employee
 		}
 
 		old := run.Members[name]
@@ -163,7 +148,7 @@ func cmdStart(args []string) int {
 			if old.State == "starting" {
 				return fmt.Errorf("member %s is already starting; wait for `weeco status` to show it running", name)
 			}
-			if old.TaskSHA != sysutil.SHA256Bytes(task) || old.Role != role || !memberMatchesCandidates(old, candidates, level, artist) {
+			if old.TaskSHA != sysutil.SHA256Bytes(task) || old.Role != role || !memberMatchesCandidates(old, candidates, level) {
 				return fmt.Errorf("member %s already exists with different work, role, level or model; use send to change its work or --replace to change its agent", name)
 			}
 			if old.State == "closed" || old.State == "failed" {
@@ -172,7 +157,7 @@ func cmdStart(args []string) int {
 			if err := verifyMember(run, old, agents); err != nil {
 				return err
 			}
-			fmt.Printf("member: %s\nrun: %s\npane: %s\ntab: %s\nexisting: yes\nlevel: %s\nmodel: %s\ndir: %s\nteam_workspace: %s\n", name, run.ID, old.PaneID, displayDash(old.TabID), displayDash(old.Level), displayDash(old.Model), run.Dir, displayDash(run.TeamWorkspace))
+			fmt.Printf("member: %s\n%srun: %s\npane: %s\ntab: %s\nexisting: yes\nlevel: %s\nmodel: %s\ndir: %s\nteam_workspace: %s\n", name, employeeOutput(resolved.employee), run.ID, old.PaneID, displayDash(old.TabID), displayDash(old.Level), displayDash(old.Model), run.Dir, displayDash(run.TeamWorkspace))
 			existing = true
 			return nil
 		}
@@ -210,7 +195,7 @@ func cmdStart(args []string) int {
 			}
 		}
 		m = &store.Member{Name: name, Kind: candidates[0].Agent, Role: role, TaskSHA: sysutil.SHA256Bytes(task), State: "starting", Turn: 1}
-		if !artist && legacyAgent == "" {
+		if !resolved.legacy {
 			m.Level = level
 		}
 		if old != nil {
@@ -224,7 +209,7 @@ func cmdStart(args []string) int {
 		if err != nil {
 			return err
 		}
-		prompt = append(prompt, []byte(memberPolicyBlock(workflow, artist))...)
+		prompt = append(prompt, []byte(memberPolicyBlock(workflow))...)
 		promptPath = filepath.Join(memberDir(run, m), "member-prompt.md")
 		if err := sysutil.AtomicWrite(promptPath, prompt); err != nil {
 			return err
@@ -260,8 +245,8 @@ func cmdStart(args []string) int {
 			if err := commitStart(run, m); err != nil {
 				return fail(err)
 			}
-			fmt.Printf("run: %s\nmember: %s\nagent: %s\nkind: %s\nlevel: %s\nmodel: %s\neffort: %s\npane: %s\ntab: %s\nturn: %d\nattempts: %d\ndir: %s\nteam_workspace: %s\ntask: %s\n",
-				run.ID, m.Name, m.Agent, m.Kind, displayDash(m.Level), displayDash(m.Model), displayDash(m.Effort), m.PaneID, displayDash(m.TabID), m.Turn, len(m.Attempts), run.Dir, displayDash(run.TeamWorkspace), m.Task)
+			fmt.Printf("run: %s\nmember: %s\n%sagent: %s\nkind: %s\nlevel: %s\nmodel: %s\neffort: %s\npane: %s\ntab: %s\nturn: %d\nattempts: %d\ndir: %s\nteam_workspace: %s\ntask: %s\n",
+				run.ID, m.Name, employeeOutput(resolved.employee), m.Agent, m.Kind, displayDash(m.Level), displayDash(m.Model), displayDash(m.Effort), m.PaneID, displayDash(m.TabID), m.Turn, len(m.Attempts), run.Dir, displayDash(run.TeamWorkspace), m.Task)
 			return 0
 		}
 		m.LastError = startErr.Error()
@@ -341,27 +326,56 @@ func commitStart(run *store.Run, m *store.Member) error {
 	})
 }
 
-func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, model, agent string) ([]config.Candidate, string, config.Workflow, error) {
-	if legacyAgent != "" {
-		return []config.Candidate{{Agent: legacyAgent}}, "", config.DefaultWorkflow(), nil
-	}
+// startResolution is the resolved candidate set plus the employee snapshot, if
+// any, that the member's Role must record.
+type startResolution struct {
+	candidates []config.Candidate
+	level      string
+	workflow   config.Workflow
+	employee   string
+	legacy     bool
+}
+
+// resolveStartCandidates matches a named employee first and falls back to a
+// level member otherwise. An employee is a single candidate: it never shares a
+// fallback chain with a level and its flags are rejected rather than applied.
+func resolveStartCandidates(run *store.Run, role, level, model, agent string) (startResolution, error) {
 	dir := run.Dir
 	if dir == "" {
 		var err error
 		dir, err = os.Getwd()
 		if err != nil {
-			return nil, "", config.Workflow{}, err
+			return startResolution{}, err
 		}
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
-		return nil, "", config.Workflow{}, err
+		return startResolution{}, err
 	}
 	// One load per start invocation, so this is the single warning.
 	warnIgnoredProject(cfg)
 	workflow := cfg.WorkflowPolicy()
-	if artist {
-		return []config.Candidate{cfg.Artist}, "", workflow, nil
+	if employee, ok := cfg.EmployeeForRole(role); ok {
+		if level != "" || model != "" || agent != "" {
+			return startResolution{}, fmt.Errorf("--agent, --level and --model do not apply to employee %q; configure it in %s", employee.Name, config.GlobalPath())
+		}
+		return startResolution{
+			candidates: []config.Candidate{{Agent: employee.Agent, Model: employee.Model, Effort: employee.Effort}},
+			workflow:   workflow,
+			employee:   employee.Name,
+		}, nil
+	}
+	if level != "" && !config.ValidLevel(level) {
+		return startResolution{}, fmt.Errorf("--level must be senior, mid, junior or temp")
+	}
+	if agent != "" {
+		if _, err := normalizeAgentKind(agent); err != nil {
+			return startResolution{}, err
+		}
+		if level == "" && model == "" {
+			legacyAgent, _ := normalizeAgentKind(agent)
+			return startResolution{candidates: []config.Candidate{{Agent: legacyAgent}}, workflow: workflow, legacy: true}, nil
+		}
 	}
 	if level == "" {
 		level = workflow.DefaultLevel
@@ -371,21 +385,28 @@ func resolveStartCandidates(run *store.Run, artist bool, legacyAgent, level, mod
 	}
 	candidates, err := cfg.Resolve(level, agent, model)
 	if err != nil {
-		return nil, "", config.Workflow{}, err
+		return startResolution{}, err
 	}
-	return candidates, level, workflow, nil
+	return startResolution{candidates: candidates, level: level, workflow: workflow}, nil
+}
+
+// employeeOutput is the extra start output line for an employee member; level
+// members omit it.
+func employeeOutput(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "employee: " + name + "\n"
 }
 
 // memberPolicyBlock is appended to the member prompt so every member sees the
 // same resolved policy the lead read from `weeco policy show`. The static
 // member prompt stays generic; this block carries only values.
-func memberPolicyBlock(workflow config.Workflow, artist bool) string {
+func memberPolicyBlock(workflow config.Workflow) string {
 	var b strings.Builder
 	b.WriteString("\n\n## 本次策略\n\n")
 	b.WriteString("策略来自 `weeco policy show`；任务文件或负责人当场指令优先。\n\n")
-	if artist {
-		b.WriteString("- 画师任务按任务文件验收；执行上限、独立检查和代码清理策略不适用。\n")
-	} else if workflow.ExecutionCeiling == "" || workflow.ExecutionCeiling == "ask" {
+	if workflow.ExecutionCeiling == "" || workflow.ExecutionCeiling == "ask" {
 		b.WriteString("- 执行上限：策略未预设。任务有 P0/P1/P2 分级时，任务文件必须写明；未写明时先向负责人确认。无分级任务忽略此项。\n")
 	} else {
 		b.WriteString("- 执行上限：" + workflow.ExecutionCeiling + "（任务有分级时适用；任务文件写明其他上限时以任务文件为准；无分级任务忽略）。\n")
@@ -400,15 +421,11 @@ func memberPolicyBlock(workflow config.Workflow, artist bool) string {
 	if workflow.Language != "" {
 		b.WriteString("- 语言：" + workflow.Language + "。\n")
 	}
+	b.WriteString("- 流程门禁由实际改动、影响和风险决定，不由成员身份或任务类型决定。\n")
 	return b.String()
 }
 
-func memberMatchesCandidates(old *store.Member, candidates []config.Candidate, level string, artist bool) bool {
-	if artist {
-		c := candidates[0]
-		return old.Role == "画师" && old.Kind == c.Agent && old.Model == c.Model &&
-			effortOrNone(old.Effort) == effortOrNone(c.Effort)
-	}
+func memberMatchesCandidates(old *store.Member, candidates []config.Candidate, level string) bool {
 	if old.Level != "" && old.Level != level {
 		return false
 	}

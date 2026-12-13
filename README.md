@@ -6,7 +6,9 @@
 
 当前 Herdr 会话是唯一负责人；成员在团队 workspace 中各自使用一个 tab，负责人保留原 pane。团队结束后关闭 weeco 创建的 workspace；使用 worktree 时只关闭成员 tab，保留 worktree workspace。人数包含负责人，简单任务由负责人加 1 名成员完成，复杂任务根据交付物、依赖和所需能力增加成员。负责人也可以执行具体工作。
 
-成员分为 `senior`、`mid`、`junior`、`temp` 四个等级，默认取 `policy.default_level`（内置 `mid`）。每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。需要生成图片时使用画师：`--role artist`；画师读取全局 `artist` 配置（Agent/模型/强度，内置默认 Codex），不单独配置图像模型。执行上限、原型、工作区、独立检查、代码清理（`code_gc`）等默认值来自同一文件的 `workflow` 块，用 `weeco policy show [--json]` 查看生效策略。
+默认团队只用 `senior`、`mid`、`junior`、`temp` 四个内置等级员工，默认取 `policy.default_level`（内置 `mid`）。全局配置的 `employees` 可以定义指定员工，按名字调用；字段只有 `name`、`description`（什么场景需要他）、`agent`、`model`、`effort`，没有 key、内部 ID、Profile、工作类型或权限开关。内置画师是 `employees` 中唯一 `builtin: "artist"` 的条目，不能删除、名字可改，`--role artist` / `--role 画师` 仍兼容。用户点名的指定员工优先使用；员工不可用时必须阻塞让用户修复，不能静默换成等级员工。
+
+每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选和指定员工列表；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。执行上限、原型、工作区、独立检查、代码清理（`code_gc`）等默认值来自同一文件的 `workflow` 块，用 `weeco policy show [--json]` 查看生效策略。
 
 ## 安装
 
@@ -36,7 +38,7 @@ App 会创建终端 shim（macOS/Linux 为 `~/.local/bin`，Windows 为 `%LOCALA
 
 ## 桌面 App（v1）
 
-`desktop/` 是 MyGo 原生桌面 App：用户只安装/升级一个 App，它内置唯一一份 weeco CLI、技能源和 Agent 技能链接管理。平台验证记录统一写在 [architecture](docs/desktop-app/architecture.md) 第 8 节和 [packaging](docs/desktop-app/packaging.md) 第 9–12 节，三者口径一致：
+`desktop/` 是 MyGo 原生桌面 App：用户只安装/升级一个 App，它内置唯一一份 weeco CLI、技能源和 Agent 技能链接管理。成员页编辑 `levels` 与 `employees`：可查看、新增、编辑、删除自定义指定员工，内置画师可查看和编辑但不能删除；字段只有 `name`、`description`、`agent`、`model`、`effort`，不提供 workflow、GC、检查、权限或工作类型开关。保存写 `employees` 并保留已有 `workflow` 块，旧 `artist` 只读取兼容。平台验证记录统一写在 [architecture](docs/desktop-app/architecture.md) 第 8 节和 [packaging](docs/desktop-app/packaging.md) 第 9–12 节，三者口径一致：
 
 - macOS：本机（macOS 26.2 arm64，2026-12-08，`make desktop-dist`）有构建、ad hoc 签名与 4 秒启动记录，属文档自述，未保存原始日志。
 - Windows：机器 `10.222.1.86`（Windows 10.0.26200）有过旧包的人工实机记录（安装、junction、配置保存、更新错误对话框）。日期、命令与原始输出未留存；仅作历史记录，不代表当前包已验证。新 PATH 实现未在 Windows 复验。
@@ -48,7 +50,7 @@ Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装
 
 负责人读取已有材料、明确目标与交付边界，按依赖和能力分工；动手前用要点说明目标、分工、顺序、验收与关键假设，说明后直接开始，只有会改变行动的缺口才问用户。任务文件、报告、验收备注等过程文件放 `/tmp/weeco-<slug>/`；项目文档、设计和交付物写到项目内或任务约定位置。
 
-规则唯一来源：[团队工作模型](docs/weeco-team-model.md) 定义等级、拆分、派发、复核、验收与关闭；[快速开始](docs/weeco-quickstart.md) 给出可执行命令示例；执行上限、UI 原型、worktree、独立检查、代码清理和 `stop_before` 的默认值来自 `weeco policy show`。负责人 Skill 由 App 安装后在会话内自包含加载，不需要另读本页。
+规则唯一来源：[团队工作模型](docs/weeco-team-model.md) 定义等级、指定员工、拆分、派发、复核、验收与关闭；[快速开始](docs/weeco-quickstart.md) 给出可执行命令示例；执行上限、UI 原型、worktree、独立检查、代码清理和 `stop_before` 的默认值来自 `weeco policy show`。门禁由实际改动、影响和风险决定，不看成员身份或任务类型。负责人 Skill 由 App 安装后在会话内自包含加载，不需要另读本页。
 
 几条不能省的边界：
 
@@ -61,7 +63,7 @@ Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装
 
 | 命令 | 用途 |
 |---|---|
-| `start --name ALIAS --role TEXT --task FILE [--level LEVEL] [--model MODEL] [--agent claude\|codex\|pi\|omp] [--dir PATH] [--team-pane PANE] [--replace]` | 启动成员，首名成员自动建立 run；等级默认取 `policy.default_level`（内置默认 `mid`），画师用 `--role artist`，`--dir` 指定 worktree 或其他工作目录，`--team-pane` 指定 worktree 的 root pane，成员在该 worktree workspace 中各自使用一个 tab |
+| `start --name ALIAS --role TEXT --task FILE [--level LEVEL] [--model MODEL] [--agent claude\|codex\|pi\|omp] [--dir PATH] [--team-pane PANE] [--replace]` | 启动成员，首名成员自动建立 run；等级默认取 `policy.default_level`（内置默认 `mid`）；`--role` 可传 `employees` 中的员工名字（含内置画师 `artist`/`画师`），员工模式拒绝 `--agent`/`--level`/`--model`；`--dir` 指定 worktree 或其他工作目录，`--team-pane` 指定 worktree 的 root pane，成员在该 worktree workspace 中各自使用一个 tab |
 | `status [ALIAS] [--wait --timeout SEC] [--json]` | 查询成员与当前工作，按需等待 |
 | `send <ALIAS\|lead> --file FILE` | 给成员开启新 turn，或向负责人通信 |
 | `report --turn N --file FILE [--blocked]` | 成员提交指定轮次的成果或阻塞 |
@@ -79,7 +81,7 @@ Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装
 
 `weeco doctor` 通过交互登录 shell（读取 `.zshrc`/`.bashrc` 等）解析 Herdr 与 Agent 的绝对路径，避免从 GUI 启动时 PATH 缺项导致误报；`weeco doctor` 以 Herdr `0.9.3` 为已验证的最低版本；更低版本报告为 blocker，无法解析的版本报告为 warning。`config check` 和 `start` 会警告被忽略的项目配置；`config show`、`doctor` 与桌面 APP 只读全局文件，不扫描当前目录。`doctor`、`agents`、`config show`、`status`、`policy show` 与 `version --json` 的 JSON 输出带 `schema_version`；出错时同样返回 JSON 和非零退出码。Herdr 与 Agent 的修复只给命令和文档（L1），weeco 不代为安装或修改 Agent 配置。
 
-以上命令均以 `weeco` 为前缀；`start`、`status`、`send`、`report`、`accept`、`close` 额外支持 `--run ID` 显式定位。普通成员推荐用 `--level`/`--model` 在全局等级候选里选；只传 `--agent claude|codex|pi|omp` 时直接指定该 Agent（兼容旧用法）。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
+以上命令均以 `weeco` 为前缀；`start`、`status`、`send`、`report`、`accept`、`close` 额外支持 `--run ID` 显式定位。普通成员推荐用 `--level`/`--model` 在全局等级候选里选；只传 `--agent claude|codex|pi|omp` 时直接指定该 Agent（兼容旧用法）。`--role` 先按 `employees[].name` 精确匹配，命中即按该指定员工单候选启动；`--role artist`/`画师` 指向内置画师；都未命中才按等级成员解析。员工改名只影响之后的 `start`，已有成员保留启动时的角色快照；不新增 `--work-type`、`--employee` 或工作类型标签。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
 
 `send lead` 只通信，送达不等于取得决定或授权。负责人在交付边界内检查实际交付物后必须给出验收结论；待用户决定或仍需返工时保留相关成员 tab。`close` 保留负责人主 pane，关闭动作本身不证明成果通过；它也不会删除 worktree，worktree 的保留或删除要单独确认。`accept <alias> --turn N --result pass|fail --file NOTE` 记录结论和依据；`pass` 绑定当前 turn 和报告 revision，之后有新报告或新 turn 会过期，`fail` 后用 `send` 打回返工。正常 `close` 要求当前报告有匹配的 `pass`，`pending`、`fail`、`stale` 都会被拒绝；`close --cancel` 用于取消。`start` 会确认成员真正开始任务；未确认时保留成员 tab 并报错，负责人检查后用 `send` 重试或 `close --cancel` 结束。`send` 会等待成员真正开始新 turn；如果成员仍在 `working`，命令会拒绝，负责人应先等当前报告或检查成员 tab；如果 tab 停在确认提示或模态向导上，命令返回未确认错误，负责人需检查后重试。
 

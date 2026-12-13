@@ -395,7 +395,7 @@ func TestMembersLevelCardsSwitchLevels(t *testing.T) {
 			t.Fatalf("level card %q missing; texts %q", text, tt.Texts())
 		}
 	}
-	if !tt.HasText("等级梯队") || !tt.HasText("画师") || !tt.HasText("专职插画 · 单候选") {
+	if !tt.HasText("等级梯队") || !tt.HasText("指定员工") || !tt.HasText("默认不用；负责人按描述或用户点名引入") {
 		t.Fatalf("member sections missing; texts %q", tt.Texts())
 	}
 	if !tt.HasText("高级，2 个候选") || !tt.HasText("常规，1 个候选") {
@@ -762,25 +762,32 @@ func TestMembersAgentMenuWithNoInstalledAgents(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-func TestMembersArtistIsConfigurable(t *testing.T) {
+func TestMembersBuiltinArtistIsConfigurable(t *testing.T) {
 	m := app.NewMock()
 	a, tt := open(t, m)
 
 	click(t, tt, "成员")
+	scroll(t, tt, 700)
+	click(t, tt, "编辑员工，画师")
+	tt.Frame()
 	if tt.HasText("只读") {
 		t.Fatalf("artist is still shown as read-only; texts %q", tt.Texts())
 	}
-	click(t, tt, "Agent，Codex")
+	if _, ok := tt.Find("删除员工 画师"); ok {
+		t.Fatal("the built-in artist has a delete button")
+	}
+	scroll(t, tt, 120)
+	click(t, tt, "员工 Agent，Codex")
 	click(t, tt, "Claude")
-	if got := a.draftPeek().Artist.Agent; got != "claude" {
+	if got := a.draftPeek().Employees[0].Agent; got != "claude" {
 		t.Errorf("artist agent = %q, want claude", got)
 	}
-	click(t, tt, "画师思考强度，无")
-	click(t, tt, "高")
-	if got := a.draftPeek().Artist.Effort; got != "high" {
+	click(t, tt, "员工思考强度，无")
+	click(t, tt, "员工思考强度，高")
+	if got := a.draftPeek().Employees[0].Effort; got != "high" {
 		t.Fatalf("artist effort = %q, want high", got)
 	}
-	if got := m.Config().Artist; got.Agent != "claude" || got.Effort != "high" {
+	if got := m.Config().Employees[0]; got.Agent != "claude" || got.Effort != "high" {
 		t.Errorf("saved artist = %+v", got)
 	}
 	if a.isDirty() {
@@ -789,36 +796,509 @@ func TestMembersArtistIsConfigurable(t *testing.T) {
 
 	// ⌘Z restores the previous effort into the mounted editor and the file.
 	tt.Key(ui.Cmd, ui.KeyZ)
-	if got := a.draftPeek().Artist.Effort; got != "none" {
+	if got := a.draftPeek().Employees[0].Effort; got != "none" {
 		t.Errorf("artist effort after undo = %q, want none", got)
 	}
-	if got := m.Config().Artist.Effort; got != "none" {
+	if got := m.Config().Employees[0].Effort; got != "none" {
 		t.Errorf("saved artist effort after undo = %q, want none", got)
 	}
-	if !tt.HasText("画师思考强度，无") {
+	if !tt.HasText("员工思考强度，无") {
 		t.Errorf("artist row did not follow the undo; texts %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
 
-func TestMembersArtistAgentMenuOffersOnlyInstalledAgents(t *testing.T) {
+func TestMembersEmployeeAgentMenuOffersOnlyInstalledAgents(t *testing.T) {
 	m := app.NewMock()
 	m.SetAgentInstalled("codex", false)
 	a, tt := open(t, m)
 
 	click(t, tt, "成员")
-	scroll(t, tt, 300)
+	scroll(t, tt, 700)
+	click(t, tt, "编辑员工，画师")
+	tt.Frame()
+	scroll(t, tt, 120)
 	before := countExactTexts(tt.Texts(), "Codex")
-	click(t, tt, "Agent，Codex")
+	click(t, tt, "员工 Agent，Codex")
 	if after := countExactTexts(tt.Texts(), "Codex"); after > before {
-		t.Fatalf("uninstalled Codex appears in the artist menu: %d -> %d; texts %q", before, after, tt.Texts())
+		t.Fatalf("uninstalled Codex appears in the employee menu: %d -> %d; texts %q", before, after, tt.Texts())
 	}
 	if err := tt.Click("OMP"); err == nil {
-		t.Fatal("uninstalled OMP is selectable in the artist menu")
+		t.Fatal("uninstalled OMP is selectable in the employee menu")
 	}
 	click(t, tt, "Claude")
-	if got := a.draftPeek().Artist.Agent; got != "claude" {
-		t.Errorf("artist agent = %q after choosing Claude, want claude", got)
+	if got := a.draftPeek().Employees[0].Agent; got != "claude" {
+		t.Errorf("employee agent = %q after choosing Claude, want claude", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersEmployeeListAlwaysShowsBuiltinArtistFirst(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	artist := cfg.Employees[0]
+	cfg.Employees = []app.Employee{
+		{Name: "设计", Description: "视觉素材", Agent: "claude", Model: "", Effort: "none"},
+		artist,
+		{Name: "文档", Description: "说明文档", Agent: "claude", Model: "", Effort: "none"},
+	}
+	m.SetConfig(cfg)
+	a, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	tt.Frame()
+	if a.isDirty() {
+		t.Errorf("normalized order made the draft dirty")
+	}
+	first, ok := tt.Find("编辑员工，画师")
+	if !ok {
+		t.Fatalf("built-in artist row missing; texts %q", tt.Texts())
+	}
+	second, ok := tt.Find("编辑员工，设计")
+	if !ok {
+		t.Fatalf("custom employee row missing; texts %q", tt.Texts())
+	}
+	third, ok := tt.Find("编辑员工，文档")
+	if !ok {
+		t.Fatalf("second custom employee row missing; texts %q", tt.Texts())
+	}
+	if !(first.Y < second.Y && second.Y < third.Y) {
+		t.Errorf("artist is not first: %.1f %.1f %.1f", first.Y, second.Y, third.Y)
+	}
+	if got := a.draftPeek().Employees; got[0].Builtin != app.BuiltinArtist || got[1].Name != "设计" || got[2].Name != "文档" {
+		t.Errorf("draft order = %+v", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersEmployeeListShowsBuiltinFirstAndCollapses(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees,
+		app.Employee{Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "sonnet", Effort: "high"},
+		app.Employee{Name: "文档员", Description: "", Agent: "claude", Model: "", Effort: "none"},
+	)
+	m.SetConfig(cfg)
+	_, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	tt.Frame()
+	for _, text := range []string{"指定员工", "画师", "内置", "发布负责人", "发布前的回归与回滚", "文档员", "未填写使用场景", "默认"} {
+		if !tt.HasText(text) {
+			t.Errorf("employee list text %q missing; texts %q", text, tt.Texts())
+		}
+	}
+	first, ok := tt.Find("编辑员工，画师")
+	if !ok {
+		t.Fatalf("built-in artist row missing; texts %q", tt.Texts())
+	}
+	second, ok := tt.Find("编辑员工，发布负责人")
+	if !ok {
+		t.Fatalf("custom employee row missing; texts %q", tt.Texts())
+	}
+	third, ok := tt.Find("编辑员工，文档员")
+	if !ok {
+		t.Fatalf("third employee row missing; texts %q", tt.Texts())
+	}
+	if !(first.Y < second.Y && second.Y < third.Y) {
+		t.Errorf("employees out of order: %.1f %.1f %.1f", first.Y, second.Y, third.Y)
+	}
+	if countExactTexts(tt.Texts(), "内置") != 1 {
+		t.Errorf("builtin badge count = %d, want one", countExactTexts(tt.Texts(), "内置"))
+	}
+
+	// A second click folds the row and takes the editor with it.
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("员工模型") {
+		t.Fatalf("employee editor did not open; texts %q", tt.Texts())
+	}
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText("员工模型") {
+		t.Errorf("employee editor did not fold; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestAddEmployeeStaysUnwrittenUntilFieldsAreFilled(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "添加员工")
+	tt.Frame()
+	if len(a.draftPeek().Employees) != 2 {
+		t.Fatalf("draft employees = %+v", a.draftPeek().Employees)
+	}
+	if !a.employees.Peek()[1].open.Peek() {
+		t.Errorf("a new employee did not expand")
+	}
+	if m.Saves() != 0 || len(m.Config().Employees) != 1 {
+		t.Errorf("an empty employee reached disk: saves=%d config=%+v", m.Saves(), m.Config().Employees)
+	}
+	for _, text := range []string{"未命名", "填写员工名称", "填写使用场景", "2 处待修正"} {
+		if !tt.HasText(text) {
+			t.Errorf("new employee state %q missing; texts %q", text, tt.Texts())
+		}
+	}
+	scroll(t, tt, 400)
+	tt.Frame()
+
+	// The name commits on Enter but the description is still missing, so
+	// nothing is written yet.
+	click(t, tt, "名称")
+	tt.Type("发布负责人")
+	tt.Key(0, ui.KeyEnter)
+	if m.Saves() != 0 {
+		t.Fatalf("a half-filled employee was written: saves = %d", m.Saves())
+	}
+	if tt.HasText("填写员工名称") {
+		t.Errorf("name error survived a filled name; texts %q", tt.Texts())
+	}
+	if !tt.HasText("填写使用场景") {
+		t.Errorf("description error missing; texts %q", tt.Texts())
+	}
+
+	click(t, tt, "使用场景")
+	tt.Type("发布前的回归与回滚")
+	tt.Key(0, ui.KeyEnter)
+	if m.Saves() != 1 {
+		t.Fatalf("a complete employee was not written: saves = %d, problems %+v", m.Saves(), a.problemsPeek())
+	}
+	got := m.Config().Employees
+	if len(got) != 2 || got[1].Name != "发布负责人" || got[1].Description != "发布前的回归与回滚" {
+		t.Errorf("saved employee = %+v", got)
+	}
+	if a.isDirty() {
+		t.Errorf("employee edit not applied immediately")
+	}
+	noUntracked(t, tt)
+}
+
+func TestEmployeeTextCommitsOnceOnBlur(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "", Effort: "none",
+	})
+	m.SetConfig(cfg)
+	a, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Frame()
+	click(t, tt, "名称")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("发布与回归")
+	if m.Saves() != 0 {
+		t.Fatalf("typing wrote the file per keystroke: saves = %d", m.Saves())
+	}
+	if got := a.draftPeek().Employees[1].Name; got != "发布与回归" {
+		t.Fatalf("draft name = %q", got)
+	}
+	tt.Key(0, ui.KeyTab)
+	if m.Saves() != 1 {
+		t.Fatalf("blur did not apply the text edit: saves = %d", m.Saves())
+	}
+	if got := m.Config().Employees[1].Name; got != "发布与回归" {
+		t.Errorf("saved name = %q", got)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("编辑员工，发布与回归"); !ok {
+		t.Fatalf("summary label kept the old name; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("编辑员工，发布负责人"); ok {
+		t.Errorf("old summary label still present")
+	}
+	if _, ok := tt.Find("删除员工 发布与回归"); !ok {
+		t.Errorf("delete label did not follow the edited name; texts %q", tt.Texts())
+	}
+
+	// The description follows the same commit path and repaints the summary.
+	click(t, tt, "使用场景")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("发布前的回归、灰度与回滚演练")
+	tt.Key(0, ui.KeyTab)
+	if m.Saves() != 2 {
+		t.Fatalf("description blur did not apply once: saves = %d", m.Saves())
+	}
+	if got := m.Config().Employees[1].Description; got != "发布前的回归、灰度与回滚演练" {
+		t.Errorf("saved description = %q", got)
+	}
+	tt.Frame()
+	// Fold the row so the assertion can only see the summary, not the input.
+	click(t, tt, "编辑员工，发布与回归")
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("发布前的回归、灰度与回滚演练") {
+		t.Errorf("summary description did not follow the edit; texts %q", tt.Texts())
+	}
+	if tt.HasText("发布前的回归与回滚") {
+		t.Errorf("old summary description still shown; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestEmployeeAddUndoSkipsInvalidDraft(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "添加员工")
+	tt.Frame()
+
+	// The empty draft and the half-filled name are invalid, so neither may
+	// become a history step. Only the completed employee is written.
+	click(t, tt, "名称")
+	tt.Type("发布负责人")
+	tt.Key(0, ui.KeyEnter)
+	click(t, tt, "使用场景")
+	tt.Type("发布前的回归与回滚")
+	tt.Key(0, ui.KeyEnter)
+	// Leave the text field before ⌘Z: inside it, ⌘Z is the field's own undo.
+	tt.Key(0, ui.KeyTab)
+	if m.Saves() != 1 {
+		t.Fatalf("saves = %d, want the one complete employee", m.Saves())
+	}
+	if len(a.draftPeek().Employees) != 2 || len(m.Config().Employees) != 2 {
+		t.Fatalf("employee not added: draft %+v file %+v", a.draftPeek().Employees, m.Config().Employees)
+	}
+
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if got := a.draftPeek().Employees; len(got) != 1 {
+		t.Fatalf("one undo landed on an invalid draft: %+v", got)
+	}
+	if got := m.Config().Employees; len(got) != 1 {
+		t.Errorf("one undo left the employee on disk: %+v", got)
+	}
+	if len(a.problemsPeek()) != 0 {
+		t.Errorf("undo restored an invalid configuration: %+v", a.problemsPeek())
+	}
+	if a.isDirty() {
+		t.Errorf("undo left the draft dirty")
+	}
+	if tt.HasText("发布负责人") || tt.HasText("2 处待修正") {
+		t.Errorf("undo left the invalid employee UI; texts %q", tt.Texts())
+	}
+
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	if got := a.draftPeek().Employees; len(got) != 2 || got[1].Name != "发布负责人" {
+		t.Errorf("redo did not restore the employee: %+v", got)
+	}
+	if got := m.Config().Employees; len(got) != 2 || got[1].Name != "发布负责人" {
+		t.Errorf("redo did not write the employee: %+v", got)
+	}
+	if a.isDirty() {
+		t.Errorf("redo left the draft dirty")
+	}
+	noUntracked(t, tt)
+}
+
+func TestEmployeeInvalidDescriptionFixIsOneUndoStep(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "", Effort: "none",
+	})
+	m.SetConfig(cfg)
+	a, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Frame()
+	click(t, tt, "使用场景")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Key(0, ui.KeyTab)
+	if len(a.problemsPeek()) == 0 {
+		t.Fatal("an empty description was accepted")
+	}
+	if a.CanUndo() {
+		t.Error("the invalid clear entered the undo history")
+	}
+	if m.Saves() != 0 {
+		t.Errorf("invalid clear wrote the file: saves = %d", m.Saves())
+	}
+	if !a.State().HasPendingErrors {
+		t.Error("window state does not report the pending error")
+	}
+
+	click(t, tt, "使用场景")
+	tt.Type("新的发布检查")
+	tt.Key(0, ui.KeyTab)
+	if len(a.problemsPeek()) != 0 {
+		t.Fatalf("fix still invalid: %+v", a.problemsPeek())
+	}
+	if m.Saves() != 1 {
+		t.Fatalf("the legal fix was not written: saves = %d", m.Saves())
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if got := m.Config().Employees[1].Description; got != "发布前的回归与回滚" {
+		t.Errorf("one undo did not return to the last legal description: %q", got)
+	}
+	if a.isDirty() || len(a.problemsPeek()) != 0 {
+		t.Errorf("undo left an invalid or dirty draft: dirty=%v problems=%+v", a.isDirty(), a.problemsPeek())
+	}
+	noUntracked(t, tt)
+}
+
+func TestEmployeeDeleteAndUndo(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "", Effort: "none",
+	})
+	m.SetConfig(cfg)
+	_, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "编辑员工，画师")
+	tt.Frame()
+	if _, ok := tt.Find("删除员工 画师"); ok {
+		t.Fatal("the built-in artist has a delete button")
+	}
+	click(t, tt, "编辑员工，画师")
+	tt.Frame()
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Frame()
+	click(t, tt, "删除员工 发布负责人")
+	if m.Saves() != 1 {
+		t.Fatalf("delete did not persist: saves = %d", m.Saves())
+	}
+	if len(m.Config().Employees) != 1 {
+		t.Errorf("file employees = %+v", m.Config().Employees)
+	}
+	if tt.HasText("发布负责人") {
+		t.Errorf("deleted employee still shown; texts %q", tt.Texts())
+	}
+
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if !tt.HasText("发布负责人") {
+		t.Errorf("undo did not restore the employee row; texts %q", tt.Texts())
+	}
+	if got := m.Config().Employees; len(got) != 2 || got[1].Name != "发布负责人" {
+		t.Errorf("undo did not restore the file: %+v", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestEmployeeModelEffortAndAgentFollowTheCandidateControls(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "", Effort: "none",
+	})
+	m.SetConfig(cfg)
+	_, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Frame()
+
+	click(t, tt, "员工 Agent，Claude")
+	click(t, tt, "Codex")
+	if got := m.Config().Employees[1].Agent; got != "codex" {
+		t.Fatalf("saved employee agent = %q, want codex", got)
+	}
+
+	click(t, tt, "员工模型")
+	tt.Type("gpt-6.2-sol")
+	tt.Key(0, ui.KeyEnter)
+	if got := m.Config().Employees[1].Model; got != "gpt-6.2-sol" {
+		t.Errorf("saved employee model = %q", got)
+	}
+
+	click(t, tt, "员工思考强度，无")
+	click(t, tt, "员工思考强度，高")
+	if got := m.Config().Employees[1].Effort; got != "high" {
+		t.Errorf("saved employee effort = %q", got)
+	}
+	noUntracked(t, tt)
+}
+
+func TestEmployeeReservedOrDuplicateNameIsRejected(t *testing.T) {
+	m := app.NewMock()
+	a, tt := open(t, m)
+
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "添加员工")
+	tt.Frame()
+	scroll(t, tt, 400)
+	tt.Frame()
+	click(t, tt, "名称")
+	tt.Type("画师")
+	tt.Key(0, ui.KeyEnter)
+	click(t, tt, "使用场景")
+	tt.Type("视觉素材")
+	tt.Key(0, ui.KeyEnter)
+	if len(a.problemsPeek()) == 0 {
+		t.Fatal("reserved and duplicate name accepted")
+	}
+	if m.Saves() != 0 {
+		t.Errorf("invalid employee was written: saves = %d", m.Saves())
+	}
+	if !tt.HasText("名称 \"画师\" 是保留字") && !tt.HasText("与员工 1 的重名（不区分 ASCII 大小写）") {
+		t.Errorf("reserved/duplicate name error missing; texts %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+func TestMembersEmployeeSectionHasNoWorkflowSwitches(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "", Effort: "none",
+	})
+	m.SetConfig(cfg)
+	_, tt := open(t, m)
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Frame()
+	for _, text := range []string{"工作流", "独立检查", "权限", "工作类型", "代码回收", "GC", "key", "alias", "内置专业员工"} {
+		if tt.HasText(text) {
+			t.Errorf("out-of-scope employee control %q is shown; texts %q", text, tt.Texts())
+		}
+	}
+	noUntracked(t, tt)
+}
+
+func TestEmployeeSectionStructureInDarkMode(t *testing.T) {
+	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "sonnet", Effort: "high",
+	})
+	m.SetConfig(cfg)
+	a := New(m.Services())
+	tt := ui.NewTester(a.View, 1024, 720)
+	t.Cleanup(tt.Close)
+	tt.SetDark(true)
+	waitReady(t, a, tt)
+	waitFor(t, tt, "the model catalog", func() bool { return a.modelsLoaded.Peek() })
+	click(t, tt, "成员")
+	scroll(t, tt, 1400)
+	click(t, tt, "编辑员工，发布负责人")
+	tt.Frame()
+	for _, text := range []string{"指定员工", "发布负责人", "员工模型", "员工思考强度，高"} {
+		if !tt.HasText(text) {
+			t.Errorf("dark employee structure %q missing; texts %q", text, tt.Texts())
+		}
+	}
+	if img := tt.Image(); img == nil || float32(img.Bounds().Dx()) != 1024 {
+		t.Errorf("dark frame not drawn: %v", img)
 	}
 	noUntracked(t, tt)
 }
@@ -883,12 +1363,12 @@ func TestMembersLevelCardsExplainTheWork(t *testing.T) {
 	_, tt := open(t, m)
 
 	click(t, tt, "成员")
-	for _, text := range []string{"复杂 · 跨模块", "日常 · 单模块", "机械 · 单文件", "一次性 · 快速", "专职插画 · 单候选"} {
+	for _, text := range []string{"复杂 · 跨模块", "日常 · 单模块", "机械 · 单文件", "一次性 · 快速", "指定员工", "默认不用；负责人按描述或用户点名引入"} {
 		if !tt.HasText(text) {
 			t.Errorf("level scene %q missing; texts %q", text, tt.Texts())
 		}
 	}
-	for _, old := range []string{"资深", "中级", "初级", "候选 1 为主选；启动失败后自动尝试下一个候选。"} {
+	for _, old := range []string{"资深", "中级", "初级", "候选 1 为主选；启动失败后自动尝试下一个候选。", "画师卡片", "专职插画 · 单候选"} {
 		if tt.HasText(old) {
 			t.Errorf("old copy %q still shows; texts %q", old, tt.Texts())
 		}
@@ -965,7 +1445,8 @@ func TestMembersUninstalledAgentWarnsButSaves(t *testing.T) {
 	m := app.NewMock()
 	cfg := m.Config()
 	cfg.Levels["mid"] = []app.Candidate{{Agent: "omp", Model: "", Effort: "low"}}
-	cfg.Artist = app.Candidate{Agent: "omp", Model: "", Effort: "low"}
+	cfg.Employees[0].Agent = "omp"
+	cfg.Employees[0].Effort = "low"
 	m.SetConfig(cfg)
 	a, tt := open(t, m)
 
@@ -992,13 +1473,15 @@ func TestMembersUninstalledAgentWarnsButSaves(t *testing.T) {
 		t.Errorf("saved mid agent = %q, want omp", got)
 	}
 
-	// The artist says the same thing in its own words.
-	scroll(t, tt, 400)
-	if !tt.HasText("未检测到 OMP CLI；画师启动会失败。") {
-		t.Errorf("artist availability warning missing; texts %q", tt.Texts())
+	// The employee says the same thing in its own words.
+	scroll(t, tt, 800)
+	click(t, tt, "编辑员工，画师")
+	tt.Frame()
+	if !tt.HasText("未检测到 OMP CLI；这名员工启动时会失败。") {
+		t.Errorf("employee availability warning missing; texts %q", tt.Texts())
 	}
-	if got := m.Config().Artist.Agent; got != "omp" {
-		t.Errorf("saved artist agent = %q, want omp", got)
+	if got := m.Config().Employees[0].Agent; got != "omp" {
+		t.Errorf("saved employee agent = %q, want omp", got)
 	}
 	noUntracked(t, tt)
 }
@@ -1803,50 +2286,50 @@ func TestAgentListFollowsTheReport(t *testing.T) {
 	noUntracked(t, tt)
 }
 
-// TestArtistCardFitsNarrow is the 760px artist row: the Agent, model and
-// effort controls stay inside the card, right of the title block, with the
-// effort button never pushed past the window edge.
-func TestArtistCardFitsNarrow(t *testing.T) {
+// TestEmployeeRowFitsNarrow is the 760px employee row: the summary does not
+// overflow, and the expanded Agent, model and effort controls wrap inside the
+// card instead of pushing each other past the window edge.
+func TestEmployeeRowFitsNarrow(t *testing.T) {
 	m := app.NewMock()
+	cfg := m.Config()
+	cfg.Employees = append(cfg.Employees, app.Employee{
+		Name:        strings.Repeat("发布", 10),
+		Description: strings.Repeat("负责发布前的回归、灰度与回滚演练。", 12),
+		Agent:       "omp",
+		Model:       "magpie/remote-magpie/minimax-cn/MiniMax-M3", Effort: "high",
+	})
+	m.SetConfig(cfg)
 	_, tt := open(t, m)
 	tt.Resize(760, 580)
 	tt.Frame()
 	click(t, tt, "成员")
 	tt.Frame()
-	scroll(t, tt, 600)
+	scroll(t, tt, 1200)
 	tt.Frame()
 
-	card, ok := tt.Find("画师卡片")
+	summary, ok := tt.Find("编辑员工，" + strings.Repeat("发布", 10))
 	if !ok {
-		t.Fatalf("artist card missing; texts %q", tt.Texts())
+		t.Fatalf("employee summary missing; texts %q", tt.Texts())
 	}
-	if card.X < 0 || card.X+card.W > 760 {
-		t.Errorf("artist card outside the 760 window: %.1f..%.1f", card.X, card.X+card.W)
+	if summary.X < 0 || summary.X+summary.W > 760 {
+		t.Errorf("employee summary outside the 760 window: %.1f..%.1f", summary.X, summary.X+summary.W)
 	}
-	title, ok := tt.Find("画师")
-	if !ok {
-		t.Fatal("artist title missing")
-	}
-	sub, ok := tt.Find("专职插画 · 单候选")
-	if !ok {
-		t.Fatal("artist subtitle missing")
-	}
-	titleRight := title.X + title.W
-	if sub.X+sub.W > titleRight {
-		titleRight = sub.X + sub.W
-	}
-	controls := []string{"Agent，Codex", "画师模型", "画师思考强度，无"}
-	for _, label := range controls {
+	click(t, tt, "编辑员工，"+strings.Repeat("发布", 10))
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	scroll(t, tt, 200)
+	tt.Frame()
+	for _, label := range []string{"名称", "使用场景", "员工 Agent，OMP", "员工模型", "员工思考强度，高"} {
 		r, ok := tt.Find(label)
 		if !ok {
-			t.Fatalf("artist control %q missing; texts %q", label, tt.Texts())
+			t.Fatalf("employee control %q missing; texts %q", label, tt.Texts())
 		}
-		if r.X < titleRight+4 {
-			t.Errorf("%q overlaps the title block: x=%.1f, title right=%.1f", label, r.X, titleRight)
+		if r.X < 0 || r.X+r.W > 760+0.5 {
+			t.Errorf("%q outside the 760 window: %.1f..%.1f", label, r.X, r.X+r.W)
 		}
-		if r.X+r.W > card.X+card.W+0.5 {
-			t.Errorf("%q is outside the card: %.1f..%.1f, card right %.1f", label, r.X, r.X+r.W, card.X+card.W)
-		}
+	}
+	if img := tt.Image(); img == nil || float32(img.Bounds().Dx()) != 760 {
+		t.Errorf("narrow employee frame not drawn: %v", img)
 	}
 	noUntracked(t, tt)
 }
@@ -1891,7 +2374,9 @@ func TestLongModelNamesStayInsideCardsAndInputs(t *testing.T) {
 	cfg.Levels["mid"] = []app.Candidate{{Agent: "omp", Model: longB, Effort: "none"}}
 	cfg.Levels["junior"] = []app.Candidate{{Agent: "omp", Model: longA, Effort: "high"}}
 	cfg.Levels["temp"] = []app.Candidate{{Agent: "omp", Model: longB, Effort: "high"}}
-	cfg.Artist = app.Candidate{Agent: "omp", Model: longA, Effort: "none"}
+	cfg.Employees[0].Agent = "omp"
+	cfg.Employees[0].Model = longA
+	cfg.Employees[0].Effort = "none"
 	m.SetConfig(cfg)
 
 	_, tt := open(t, m)

@@ -31,7 +31,7 @@
 4. 从 `HERDR_PANE_ID` / `HERDR_WORKSPACE_ID` 读取当前负责人上下文，确认当前 pane 有 live agent。
 5. 在 `store.RuntimeLock` 内解析或创建 run。
 6. 校验团队 pane 和目录在已有 run 上不可变；校验调用者必须是负责人。
-7. 解析等级候选，判断成员是否重复；需要替换时先确认原资源已释放。
+7. 解析成员候选（先按 `employees` 名字匹配，再 `artist`/`画师` 别名，最后按等级），判断成员是否重复；需要替换时先确认原资源已释放。
 8. 写任务文件、成员提示和 guard 配置。
 9. 按候选顺序启动成员；每个候选记录一次 `Attempt`。
 10. 成功后写入实际 agent、模型、强度、pane、tab、workspace 和 session。
@@ -204,7 +204,7 @@ type Member struct {
 
 说明：
 
-- `Level / Model / Effort`：普通成员记录实际候选与等级；画师没有 Level，Model/Effort 来自 `artist` 配置（默认 codex、空、none）。
+- `Role / Level / Model / Effort`：等级成员记录启动时的角色文本、等级与实际候选；指定员工把启动时的员工名字快照写入 `Role`，`Level` 为空，`Model`/`Effort` 来自 `employees` 中的单候选。成员记录没有 Profile、工作类型或权限字段。
 - `Attempts`：每次候选尝试的 agent、model、effort、错误和时间。
 - `Verdict` 为 `pass` 或 `fail`，绑定 `AcceptedTurn` 和 `AcceptedRev`；与当前 turn/revision 不一致时验收过期。
 - 缺少 `TabID` 的成员使用 pane 关闭路径。
@@ -269,7 +269,7 @@ writer  state=submitted live=idle turn=2 level=mid model=... role=写作 tab=w2:
 - Codex 使用原生 `workspace-write` 沙箱；额外允许写 `~/.weeco/runs` 以便上报。
 - guard 是护栏，不是完整沙箱；脚本混淆和文件写入工具不保证被拦截。
 
-## 9. 等级与配置
+## 9. 等级、指定员工与配置
 
 配置优先级：
 
@@ -295,7 +295,24 @@ v1 只读全局配置。路径：
     "mid":    [ { "model": "<model>", "effort": "medium" } ],
     "junior": [ { "model": "<model>", "effort": "low" } ],
     "temp":   [ { "agent": "pi", "model": "<model>" } ]
-  }
+  },
+  "employees": [
+    {
+      "builtin": "artist",
+      "name": "画师",
+      "description": "插画、海报、图标等视觉素材",
+      "agent": "codex",
+      "model": "",
+      "effort": "none"
+    },
+    {
+      "name": "小明",
+      "description": "需要排查 Go 并发问题时使用",
+      "agent": "claude",
+      "model": "<model>",
+      "effort": "high"
+    }
+  ]
 }
 ```
 
@@ -303,11 +320,13 @@ v1 只读全局配置。路径：
 
 | 字段 | 规则 |
 |---|---|
-| 顶层 | `levels`、`artist`、`workflow`；兼容旧字段 `worktree_root`、`agent_kind`、`ready_timeout_ms`、`wait_timeout_s`、`team_lead_permission_mode` |
+| 顶层 | `levels`、`employees`、`workflow`；旧顶层 `artist` 只读兼容；兼容旧字段 `worktree_root`、`agent_kind`、`ready_timeout_ms`、`wait_timeout_s`、`team_lead_permission_mode` |
 | 等级 | `senior`、`mid`、`junior`、`temp` |
-| `agent` | 可省略，默认 `claude`；允许 `claude`、`codex`、`pi`、`omp` |
+| `employees[]` | 数组；每项 `builtin`（空或 `artist`）、`name`、`description`、`agent`、`model`、`effort`；存在时必须恰好一个 `builtin:"artist"`，不能删除、名字可改；自定义员工无 `builtin` 且 `description` 必填 |
+| 员工名字 | 去空白后必填、最长 40 字符、不含控制字符；全表唯一（ASCII 大小写不敏感）；自定义员工不能占用 `lead`、`all`、四个等级名、`artist`、`画师` |
+| `agent` | 可省略；等级候选和自定义员工默认 `claude`，内置画师默认 `codex`；允许 `claude`、`codex`、`pi`、`omp` |
 | `model` | 可省略；省略或空字符串表示使用该 agent 的 CLI 默认模型 |
-| `effort` | 可省略；允许 `low`、`medium`、`high`、`none`；等级默认 senior=high、mid=medium、junior=low、temp=low |
+| `effort` | 可省略；接受 `^[a-z][a-z0-9_-]{0,23}$` 的小写 token（如 `low`、`high`、`xhigh`），不是封闭枚举；等级默认 senior=high、mid=medium、junior=low、temp=low，员工（含画师）默认 `none`；App 在有模型目录时再按目录校验 |
 | 候选 | 对象或数组；数组顺序就是失败转移顺序 |
 
 解析使用 `json.Decoder.DisallowUnknownFields()`；未知字段报错并给出字段名。
@@ -315,6 +334,8 @@ v1 只读全局配置。路径：
 内置默认：四个等级各一个 `{agent: claude, model: "", effort: "none"}`，不传模型参数。
 
 旧顶层字段中，`ready_timeout_ms`/`wait_timeout_s` 在 `workflow` 缺省时作为回退读取；`worktree_root`、`agent_kind`、`team_lead_permission_mode` 只接受不报错，运行参数由代码默认值和命令行控制。
+
+`employees` 是唯一的员工来源：没有 `employees` 也没有旧 `artist` 时使用内置画师默认值；只有旧 `artist` 时它被迁移为一个内置画师条目；两者同时存在时 `employees` 优先，旧 `artist` 完全忽略并记录一条 `Legacy` 提示（即使内容非法也不阻塞）。`SaveGlobal` 只写 `employees`，不写旧 `artist`。
 
 `config init` / `config check`：
 
@@ -325,11 +346,15 @@ weeco config init --project    # v1 明确报错：项目配置已停用
 weeco config check
 ```
 
+`config check` 在等级候选后输出 `employees:` 列表，包含内置画师标记、名字、agent/model/effort 与描述；`config show --json` 同时返回 `employees`。
+
 ## 10. `start` 参数行为
 
 | 输入 | 行为 |
 |---|---|
-| `--role artist` 或 `--role 画师` | 使用全局 `artist` 单候选（默认 `agent=codex`）；拒绝 `--agent`、`--level`、`--model` |
+| `--role <员工名>` | 先按 `employees[].name` 精确匹配（去首尾空白、ASCII 大小写不敏感）；使用该员工单候选，`Role` 存员工名字快照、`Level` 为空；拒绝 `--agent`、`--level`、`--model`；启动失败不换等级候选 |
+| `--role artist` 或 `--role 画师` | 指向内置画师（即使画师名字被改过也生效），行为同上 |
+| 其他 `--role` | 未命中员工时按 `--level`/默认等级解析，`Role` 保留传入文本 |
 | `--level` | 使用该等级候选；默认 `mid` |
 | `--model` | 在等级候选中精确过滤；无匹配报错并列出候选 |
 | `--level` + `--agent` | 再按 agent 过滤；为空报错 |
@@ -371,13 +396,14 @@ weeco accept [ALIAS] --turn N --result pass|fail --file NOTE [--run ID]
 | `internal/commands/report.go` | 成员报告 |
 | `internal/commands/accept.go` | 验收结论与备注 |
 | `internal/commands/agentstart.go` | guard 配置和 native 参数 |
-| `internal/config/config.go` | 等级候选加载、合并、校验、解析 |
+| `internal/config/config.go` | 等级候选与 `employees` 的加载、合并、校验、解析 |
 | `internal/commands/testdata/fakeherdr/main.go` | 测试用 Herdr 状态机：workspace、tab、pane、agent |
 | `internal/commands/runtime_test.go` | 生命周期、身份、权限 |
 | `internal/commands/runtime_edge_test.go` | 失败转移、关闭重试、错误边界 |
 | `internal/commands/team_pane_test.go` | `--team-pane` / 借用 workspace |
 | `internal/commands/workspace_test.go` | owned workspace、每成员 tab、清理、无 TabID 的 pane 成员、替换 |
-| `internal/commands/start_level_test.go` | 等级、模型、画师、候选转移 |
+| `internal/commands/start_level_test.go` | 等级、模型、候选转移 |
+| `internal/commands/start_employee_test.go` | 指定员工与内置画师、拒绝 flag、单候选失败、角色快照 |
 | `internal/assets/files/skills/weeco/` | 负责人 Skill 和成员提示 |
 | `docs/weeco-quickstart.md`、`README.md`、`docs/weeco-team-model.md` | 使用说明和团队模型 |
 

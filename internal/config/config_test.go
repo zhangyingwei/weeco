@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,25 @@ func TestBuiltinDefaults(t *testing.T) {
 			t.Fatalf("level %s default = %+v", level, got)
 		}
 	}
+	want := Employee{
+		Builtin:     BuiltinArtist,
+		Name:        "画师",
+		Description: "插画、海报、图标等视觉素材",
+		Agent:       "codex",
+		Model:       "",
+		Effort:      "none",
+	}
+	if len(cfg.Employees) != 1 || cfg.Employees[0] != want {
+		t.Fatalf("employees default = %+v, want %+v", cfg.Employees, want)
+	}
+	for _, role := range []string{"artist", "画师", " 画师 "} {
+		if employee, ok := cfg.EmployeeForRole(role); !ok || employee != want {
+			t.Fatalf("EmployeeForRole(%q) = %+v, %v", role, employee, ok)
+		}
+	}
+	if _, ok := cfg.EmployeeForRole("missing"); ok {
+		t.Fatal("unknown role matched an employee")
+	}
 }
 
 func TestLoadMissingFilesUsesDefaults(t *testing.T) {
@@ -40,6 +60,9 @@ func TestLoadMissingFilesUsesDefaults(t *testing.T) {
 	}
 	if got := cfg.Levels["mid"]; len(got) != 1 || got[0].Model != "" {
 		t.Fatalf("mid default = %+v", got)
+	}
+	if len(cfg.Employees) != 1 || cfg.Employees[0].Builtin != BuiltinArtist {
+		t.Fatalf("employees default = %+v", cfg.Employees)
 	}
 }
 
@@ -326,7 +349,7 @@ func TestSaveGlobalPreservesWorkflow(t *testing.T) {
 
 	cfg := Builtin()
 	cfg.Levels["mid"] = []Candidate{{Agent: "codex", Model: "gpt-6", Effort: "high"}}
-	cfg.Workflow = nil // the desktop App edits levels and artist only
+	cfg.Workflow = nil // the desktop App edits levels only
 	if err := SaveGlobal(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -344,6 +367,12 @@ func TestSaveGlobalPreservesWorkflow(t *testing.T) {
 	}
 	if got := fc.Levels["mid"]; len(got) != 1 || got[0].Model != "gpt-6" {
 		t.Fatalf("levels = %+v", fc.Levels)
+	}
+	if fc.Employees == nil || len(*fc.Employees) != 1 || (*fc.Employees)[0].Builtin != BuiltinArtist {
+		t.Fatalf("employees not written: %+v", fc.Employees)
+	}
+	if fc.Artist != nil {
+		t.Fatalf("legacy artist written: %+v", fc.Artist)
 	}
 }
 
@@ -519,18 +548,82 @@ func TestMigrateProjectMissingFile(t *testing.T) {
 	}
 }
 
-func TestArtistBuiltinAndDescribe(t *testing.T) {
-	cfg := Builtin()
-	want := Candidate{Agent: "codex", Model: "", Effort: "none"}
-	if cfg.Artist != want {
-		t.Fatalf("builtin artist = %+v, want %+v", cfg.Artist, want)
+func TestLoadEmployeesConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"employees":[
+		{"builtin":"artist","name":" 插图师 ","agent":"","effort":""},
+		{"name":" 小明 ","description":" 排查 Go 并发 ","agent":"omp","model":" glm-5 ","effort":" high "}
+	]}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(cfg.Describe(), "artist:") {
-		t.Fatalf("config check hides the artist: %s", cfg.Describe())
+	if len(cfg.Employees) != 2 {
+		t.Fatalf("employees = %+v", cfg.Employees)
+	}
+	artist := cfg.Employees[0]
+	if artist.Name != "插图师" || artist.Description != "插画、海报、图标等视觉素材" ||
+		artist.Agent != "codex" || artist.Effort != "none" {
+		t.Fatalf("artist defaults = %+v", artist)
+	}
+	custom := cfg.Employees[1]
+	if custom.Name != "小明" || custom.Description != "排查 Go 并发" || custom.Agent != "omp" ||
+		custom.Model != "glm-5" || custom.Effort != "high" || custom.Builtin != "" {
+		t.Fatalf("custom employee = %+v", custom)
+	}
+	if got, ok := cfg.EmployeeForRole(" 小明 "); !ok || got.Name != "小明" {
+		t.Fatalf("EmployeeForRole(小明) = %+v, %v", got, ok)
+	}
+	// artist and 画师 always select the built-in artist even after a rename.
+	for _, role := range []string{"artist", "画师"} {
+		if got, ok := cfg.EmployeeForRole(role); !ok || got.Name != "插图师" {
+			t.Fatalf("EmployeeForRole(%q) = %+v, %v", role, got, ok)
+		}
+	}
+	if got, ok := cfg.BuiltinArtist(); !ok || got.Name != "插图师" {
+		t.Fatalf("BuiltinArtist = %+v, %v", got, ok)
 	}
 }
 
-func TestLoadArtistConfig(t *testing.T) {
+func TestEmployeeAgentAndEffortDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"employees":[
+		{"builtin":"artist","name":"画师"},
+		{"name":"小明","description":"并发排查"}
+	]}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artist := cfg.Employees[0]; artist.Agent != "codex" || artist.Effort != "none" {
+		t.Fatalf("builtin artist defaults = %+v", artist)
+	}
+	if custom := cfg.Employees[1]; custom.Agent != "claude" || custom.Effort != "none" {
+		t.Fatalf("custom employee defaults = %+v", custom)
+	}
+}
+
+func TestEmployeeNameMatchIsASCIIOnlyCaseInsensitive(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"employees":[
+		{"builtin":"artist","name":"画师"},
+		{"name":"XiaoMing","description":"并发排查"}
+	]}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"xiaoming", "XIAOMING", " XiaoMing "} {
+		if employee, ok := cfg.EmployeeForRole(role); !ok || employee.Name != "XiaoMing" {
+			t.Fatalf("EmployeeForRole(%q) = %+v, %v", role, employee, ok)
+		}
+	}
+}
+
+func TestLoadLegacyArtistMigratesToBuiltin(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 	writeConfig(t, path, `{"levels":{},"artist":{"agent":"claude","model":"claude-sonnet-4-5","effort":"high"}}`)
@@ -538,33 +631,192 @@ func TestLoadArtistConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Candidate{Agent: "claude", Model: "claude-sonnet-4-5", Effort: "high"}
-	if cfg.Artist != want {
-		t.Fatalf("artist = %+v, want %+v", cfg.Artist, want)
+	want := Employee{
+		Builtin:     BuiltinArtist,
+		Name:        "画师",
+		Description: "插画、海报、图标等视觉素材",
+		Agent:       "claude",
+		Model:       "claude-sonnet-4-5",
+		Effort:      "high",
+	}
+	if len(cfg.Employees) != 1 || cfg.Employees[0] != want {
+		t.Fatalf("migrated employees = %+v, want %+v", cfg.Employees, want)
+	}
+	if len(cfg.Legacy) != 0 {
+		t.Fatalf("legacy fields = %v", cfg.Legacy)
 	}
 }
 
-func TestArtistDefaultsWhenTheFileOmitsIt(t *testing.T) {
+func TestEmployeesWinOverLegacyArtist(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	writeConfig(t, path, `{"levels":{"mid":[{"model":"m"}]}}`)
+	// The legacy artist is deliberately invalid: employees must win without
+	// validating it.
+	writeConfig(t, path, `{"levels":{},"artist":{"agent":"gemini","effort":"MAX!"},"employees":[
+		{"builtin":"artist","name":"画师","agent":"codex","effort":"none"},
+		{"name":"小明","description":"并发排查","agent":"claude","model":"m","effort":"high"}
+	]}`)
 	cfg, err := LoadFiles(path, "")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("legacy artist blocked an employees config: %v", err)
 	}
-	if cfg.Artist != (Candidate{Agent: "codex", Model: "", Effort: "none"}) {
-		t.Fatalf("artist default = %+v", cfg.Artist)
+	if len(cfg.Employees) != 2 || cfg.Employees[1].Name != "小明" {
+		t.Fatalf("employees = %+v", cfg.Employees)
+	}
+	found := false
+	for _, legacy := range cfg.Legacy {
+		if legacy == "artist (ignored because employees is set)" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("legacy = %v, missing ignored-artist hint", cfg.Legacy)
+	}
+	if !strings.Contains(cfg.Describe(), "artist (ignored because employees is set)") {
+		t.Fatalf("config check hides the ignored artist: %s", cfg.Describe())
 	}
 }
 
-func TestArtistRejectsUnknownAgentAndEffort(t *testing.T) {
+func TestEmployeeFieldsTrimWhitespace(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"employees":[
+		{"builtin":" artist ","name":" 画师 ","description":" ","agent":" codex ","model":" m ","effort":" high "},
+		{"name":" 小明 ","description":" 并发排查 ","agent":" claude ","model":" n ","effort":" low "}
+	]}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatalf("trimmed employee fields were rejected: %v", err)
+	}
+	artist := cfg.Employees[0]
+	if artist.Builtin != BuiltinArtist || artist.Name != "画师" || artist.Agent != "codex" ||
+		artist.Model != "m" || artist.Effort != "high" || artist.Description != "插画、海报、图标等视觉素材" {
+		t.Fatalf("artist = %+v", artist)
+	}
+	custom := cfg.Employees[1]
+	if custom.Name != "小明" || custom.Description != "并发排查" || custom.Agent != "claude" ||
+		custom.Model != "n" || custom.Effort != "low" {
+		t.Fatalf("custom = %+v", custom)
+	}
+}
+
+func TestEmployeeFieldsTrimThenValidate(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
 		want string
 	}{
-		{"agent", `{"levels":{},"artist":{"agent":"gemini"}}`, "artist.agent must be"},
-		{"effort", `{"levels":{},"artist":{"effort":"MAX!"}}`, "artist.effort must be"},
+		{
+			"unknown builtin",
+			`{"employees":[{"builtin":" painter ","name":"画师","agent":" codex "}]}`,
+			"builtin must be empty or",
+		},
+		{
+			"unknown agent",
+			`{"employees":[
+				{"builtin":"artist","name":"画师"},
+				{"name":"小明","description":"d","agent":" gemini "}
+			]}`,
+			"agent must be claude, codex, pi or omp",
+		},
+		{
+			"unknown effort",
+			`{"employees":[
+				{"builtin":"artist","name":"画师"},
+				{"name":"小明","description":"d","effort":" HIGH! "}
+			]}`,
+			"effort must be a lowercase CLI level",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			writeConfig(t, path, tc.body)
+			if _, err := LoadFiles(path, ""); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestEmployeesIgnoreMalformedLegacyArtist(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"artist":"not-an-object","employees":[
+		{"builtin":"artist","name":"画师"},
+		{"name":"小明","description":"并发排查","agent":"claude","model":"m","effort":"high"}
+	]}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatalf("malformed legacy artist blocked an employees config: %v", err)
+	}
+	if len(cfg.Employees) != 2 || cfg.Employees[1].Name != "小明" {
+		t.Fatalf("employees = %+v", cfg.Employees)
+	}
+}
+
+func TestLegacyArtistShapeIsValidatedWhenAlone(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"artist":"not-an-object"}`)
+	if _, err := LoadFiles(path, ""); err == nil || !strings.Contains(err.Error(), "artist") {
+		t.Fatalf("malformed sole artist error = %v", err)
+	}
+}
+
+func TestEmployeeValidation(t *testing.T) {
+	longName := strings.Repeat("a", 41)
+	longDescription := strings.Repeat("d", 501)
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"missing builtin", fmt.Sprintf(`{"employees":[{"name":"小明","description":"d"}]}`), `exactly one builtin "artist"`},
+		{"duplicate builtin", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"builtin":"artist","name":"画师二"}
+		]}`), `exactly one builtin "artist" entry (found 2)`},
+		{"unknown builtin", fmt.Sprintf(`{"employees":[{"builtin":"painter","name":"画师"}]}`), "builtin must be empty or"},
+		{"duplicate name", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"Drawing","description":"d"},
+			{"name":"drawing","description":"d"}
+		]}`), "duplicates"},
+		{"reserved custom lead", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"Lead","description":"d"}
+		]}`), "reserved"},
+		{"reserved custom artist", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"ARTIST","description":"d"}
+		]}`), "reserved"},
+		{"reserved custom 画师", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"画师","description":"d"}
+		]}`), "reserved"},
+		{"reserved builtin lead", fmt.Sprintf(`{"employees":[{"builtin":"artist","name":"lead"}]}`), "reserved"},
+		{"reserved builtin level", fmt.Sprintf(`{"employees":[{"builtin":"artist","name":"Mid"}]}`), "reserved"},
+		{"empty name", fmt.Sprintf(`{"employees":[{"builtin":"artist","name":"   "}]}`), "name is required"},
+		{"long name", fmt.Sprintf(`{"employees":[{"builtin":"artist","name":%q}]}`, longName), "at most 40"},
+		{"control character", `{"employees":[{"builtin":"artist","name":"a\nb"}]}`, "control characters"},
+		{"custom description required", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"小明"}
+		]}`), "description is required"},
+		{"long description", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"小明","description":%q}
+		]}`, longDescription), "at most 500"},
+		{"bad agent", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"小明","description":"d","agent":"gemini"}
+		]}`), "agent must be claude, codex, pi or omp"},
+		{"bad effort", fmt.Sprintf(`{"employees":[
+			{"builtin":"artist","name":"画师"},
+			{"name":"小明","description":"d","effort":"HIGH!"}
+		]}`), "effort must be a lowercase CLI level"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -579,10 +831,32 @@ func TestArtistRejectsUnknownAgentAndEffort(t *testing.T) {
 	}
 }
 
-func TestSaveGlobalWritesArtist(t *testing.T) {
+func TestDescribeListsEmployees(t *testing.T) {
+	cfg := Builtin()
+	cfg.Employees = append(cfg.Employees, Employee{
+		Name: "小明", Description: "需要排查 Go 并发问题时使用", Agent: "claude", Model: "claude-sonnet-5-5", Effort: "high",
+	})
+	description := cfg.Describe()
+	for _, want := range []string{
+		"employees:",
+		"画师 [builtin: artist] agent=codex model=<CLI default> effort=none — 插画、海报、图标等视觉素材",
+		"小明 agent=claude model=claude-sonnet-5-5 effort=high — 需要排查 Go 并发问题时使用",
+	} {
+		if !strings.Contains(description, want) {
+			t.Errorf("describe missing %q:\n%s", want, description)
+		}
+	}
+	if strings.Contains(description, "\nartist:") {
+		t.Fatalf("describe still prints the legacy artist line:\n%s", description)
+	}
+}
+
+func TestSaveGlobalWritesEmployeesOnly(t *testing.T) {
 	home := useHome(t)
 	cfg := Builtin()
-	cfg.Artist = Candidate{Agent: "pi", Model: "glm-5", Effort: "low"}
+	cfg.Employees = append(cfg.Employees, Employee{
+		Name: "小明", Description: "并发排查", Agent: "claude", Model: "m", Effort: "high",
+	})
 	if err := SaveGlobal(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -590,14 +864,144 @@ func TestSaveGlobalWritesArtist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"artist"`) || !strings.Contains(string(data), `"glm-5"`) {
-		t.Fatalf("artist not written: %s", data)
+	if strings.Contains(string(data), `"artist":`) {
+		t.Fatalf("legacy artist key written:\n%s", data)
+	}
+	var fc fileConfig
+	if err := json.Unmarshal(data, &fc); err != nil {
+		t.Fatal(err)
+	}
+	if fc.Artist != nil {
+		t.Fatalf("legacy artist written: %+v", fc.Artist)
+	}
+	if fc.Employees == nil || len(*fc.Employees) != 2 || (*fc.Employees)[1].Name != "小明" {
+		t.Fatalf("employees not written: %+v", fc.Employees)
 	}
 	reloaded, err := LoadFiles(filepath.Join(home, "config.json"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reloaded.Artist; got.Agent != "pi" || got.Model != "glm-5" || got.Effort != "low" {
-		t.Fatalf("reloaded artist = %+v", got)
+	if len(reloaded.Employees) != 2 || reloaded.Employees[1].Model != "m" {
+		t.Fatalf("reloaded employees = %+v", reloaded.Employees)
+	}
+}
+
+func TestExplicitEmptyEmployeesIsInvalid(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"employees":[]}`)
+	if _, err := LoadFiles(path, ""); err == nil || !strings.Contains(err.Error(), `exactly one builtin "artist"`) {
+		t.Fatalf("explicit empty employees error = %v", err)
+	}
+}
+
+func TestNullEmployeesFallsBackToDefault(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	writeConfig(t, path, `{"levels":{},"employees":null}`)
+	cfg, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Employees) != 1 || cfg.Employees[0].Builtin != BuiltinArtist {
+		t.Fatalf("employees = %+v", cfg.Employees)
+	}
+}
+
+func TestSaveGlobalRejectsExplicitEmptyEmployees(t *testing.T) {
+	home := useHome(t)
+	path := filepath.Join(home, "config.json")
+	body := `{"levels":{},"employees":[]}`
+	writeConfig(t, path, body)
+	cfg := Builtin()
+	cfg.Employees = nil // an App that edits levels only
+	err := SaveGlobal(cfg)
+	if err == nil || !strings.Contains(err.Error(), `exactly one builtin "artist"`) {
+		t.Fatalf("SaveGlobal error = %v, want the missing builtin error", err)
+	}
+	data, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(data) != body {
+		t.Fatalf("invalid config was rewritten:\n%s", data)
+	}
+}
+
+func TestSaveGlobalMigratesLegacyArtistWhenEmployeesOmitted(t *testing.T) {
+	home := useHome(t)
+	path := filepath.Join(home, "config.json")
+	writeConfig(t, path, `{"levels":{},"artist":{"agent":"pi","model":"glm-5","effort":"low"}}`)
+	cfg := Builtin()
+	cfg.Employees = nil // an App that edits levels only
+	if err := SaveGlobal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"artist":`) {
+		t.Fatalf("legacy artist key written:\n%s", data)
+	}
+	reloaded, err := LoadFiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artist, ok := reloaded.BuiltinArtist()
+	if !ok {
+		t.Fatalf("no builtin artist: %+v", reloaded.Employees)
+	}
+	if artist.Agent != "pi" || artist.Model != "glm-5" || artist.Effort != "low" {
+		t.Fatalf("legacy artist not migrated: %+v", artist)
+	}
+}
+
+func TestSaveGlobalPreservesEmployeesWhenCallerOmitsThem(t *testing.T) {
+	useHome(t)
+	writeConfig(t, GlobalPath(), `{"employees":[
+		{"builtin":"artist","name":"画师"},
+		{"name":"小明","description":"并发排查","agent":"claude","model":"m","effort":"high"}
+	]}`)
+	cfg := Builtin()
+	cfg.Employees = nil // an App that edits levels only
+	if err := SaveGlobal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadFiles(GlobalPath(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.Employees) != 2 || reloaded.Employees[1].Name != "小明" {
+		t.Fatalf("employees lost: %+v", reloaded.Employees)
+	}
+}
+
+func TestTemplateAndExampleAreValid(t *testing.T) {
+	for name, body := range map[string][]byte{"template": Template(), "example": []byte(Example)} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			if err := os.WriteFile(path, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadFiles(path, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal(body, &raw); err != nil {
+				t.Fatalf("not valid JSON: %v", err)
+			}
+			if _, ok := raw["artist"]; ok {
+				t.Fatalf("writes the legacy artist key:\n%s", body)
+			}
+			if _, ok := raw["employees"]; !ok {
+				t.Fatalf("missing employees:\n%s", body)
+			}
+			if _, ok := cfg.BuiltinArtist(); !ok {
+				t.Fatalf("no builtin artist: %+v", cfg.Employees)
+			}
+		})
 	}
 }

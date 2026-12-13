@@ -105,11 +105,12 @@ func TestMemberPolicyBlock(t *testing.T) {
 	workflow.CodeGC = "always"
 	workflow.StopBefore = []string{"生产发布", "数据库\n迁移"}
 	workflow.Language = "en"
-	block := memberPolicyBlock(workflow, false)
+	block := memberPolicyBlock(workflow)
 	for _, want := range []string{
 		"执行上限：P1",
 		"生产发布；数据库 迁移",
 		"语言：en",
+		"流程门禁由实际改动、影响和风险决定，不由成员身份或任务类型决定",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("block missing %q:\n%s", want, block)
@@ -118,16 +119,43 @@ func TestMemberPolicyBlock(t *testing.T) {
 	if strings.Contains(block, "code_gc") {
 		t.Errorf("lead-only code_gc must not be injected into regular member block:\n%s", block)
 	}
+	for _, forbidden := range []string{"画师", "不适用", "豁免"} {
+		if strings.Contains(block, forbidden) {
+			t.Errorf("member block still carries an identity exemption %q:\n%s", forbidden, block)
+		}
+	}
 
 	workflow.ExecutionCeiling = "ask"
-	block = memberPolicyBlock(workflow, false)
+	block = memberPolicyBlock(workflow)
 	if !strings.Contains(block, "执行上限：策略未预设") {
 		t.Fatalf("ask block:\n%s", block)
 	}
+}
 
-	artist := memberPolicyBlock(workflow, true)
-	if strings.Contains(artist, "执行上限：") || strings.Contains(artist, "代码清理（code_gc）：") || !strings.Contains(artist, "画师任务按任务文件验收") {
-		t.Fatalf("artist block:\n%s", artist)
+func TestResolveStartCandidatesLegacyAgentKeepsWorkflow(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WEECO_HOME", home)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"workflow":{
+		"execution_ceiling":"P1",
+		"stop_before":["生产发布"],
+		"language":"en"
+	}}`
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveStartCandidates(&store.Run{Dir: t.TempDir()}, "写作", "", "", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resolved.legacy || resolved.employee != "" || len(resolved.candidates) != 1 || resolved.candidates[0].Agent != "claude" {
+		t.Fatalf("resolution = %+v", resolved)
+	}
+	if resolved.workflow.ExecutionCeiling != "P1" || resolved.workflow.Language != "en" ||
+		strings.Join(resolved.workflow.StopBefore, ",") != "生产发布" {
+		t.Fatalf("legacy agent lost the configured workflow: %+v", resolved.workflow)
 	}
 }
 
@@ -147,14 +175,17 @@ func TestResolveStartCandidatesUsesWorkflowDefaultLevel(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	candidates, level, workflow, err := resolveStartCandidates(&store.Run{Dir: t.TempDir()}, false, "", "", "", "")
+	resolved, err := resolveStartCandidates(&store.Run{Dir: t.TempDir()}, "写作", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if level != "senior" || len(candidates) != 1 || candidates[0].Model != "s" {
-		t.Fatalf("candidates = %+v level=%s", candidates, level)
+	if resolved.level != "senior" || len(resolved.candidates) != 1 || resolved.candidates[0].Model != "s" {
+		t.Fatalf("resolution = %+v", resolved)
 	}
-	if workflow.DefaultLevel != "senior" {
-		t.Fatalf("workflow = %+v", workflow)
+	if resolved.workflow.DefaultLevel != "senior" {
+		t.Fatalf("workflow = %+v", resolved.workflow)
+	}
+	if resolved.employee != "" {
+		t.Fatalf("level member matched employee %q", resolved.employee)
 	}
 }

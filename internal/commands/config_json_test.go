@@ -124,6 +124,17 @@ func TestConfigShowJSON(t *testing.T) {
 				Agent string `json:"agent"`
 				Model string `json:"model"`
 			} `json:"levels"`
+			Employees []struct {
+				Builtin string `json:"builtin"`
+				Name    string `json:"name"`
+				Agent   string `json:"agent"`
+				Model   string `json:"model"`
+				Effort  string `json:"effort"`
+			} `json:"employees"`
+			Artist struct {
+				Agent string `json:"agent"`
+				Model string `json:"model"`
+			} `json:"artist"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
@@ -134,6 +145,17 @@ func TestConfigShowJSON(t *testing.T) {
 	}
 	if got := payload.Config.Levels["mid"]; len(got) != 1 || got[0].Agent != "omp" || got[0].Model != "m" {
 		t.Fatalf("mid = %+v", got)
+	}
+	if len(payload.Config.Employees) != 1 {
+		t.Fatalf("employees = %+v", payload.Config.Employees)
+	}
+	artist := payload.Config.Employees[0]
+	if artist.Builtin != "artist" || artist.Name != "画师" || artist.Agent != "codex" || artist.Effort != "none" {
+		t.Fatalf("builtin employee = %+v", artist)
+	}
+	// The legacy artist field stays as a compatibility mirror.
+	if payload.Config.Artist.Agent != "codex" || payload.Config.Artist.Model != "" {
+		t.Fatalf("artist mirror = %+v", payload.Config.Artist)
 	}
 }
 
@@ -210,12 +232,10 @@ func TestStartWarnsIgnoredProjectOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var candidates []config.Candidate
-	var level string
-	var workflow config.Workflow
+	var resolved startResolution
 	code, _, stderr := captureOutput(t, func() int {
 		var err error
-		candidates, level, workflow, err = resolveStartCandidates(&store.Run{Dir: dir}, false, "", "mid", "", "")
+		resolved, err = resolveStartCandidates(&store.Run{Dir: dir}, "写作", "mid", "", "")
 		if err != nil {
 			return 1
 		}
@@ -224,11 +244,11 @@ func TestStartWarnsIgnoredProjectOnce(t *testing.T) {
 	if code != 0 {
 		t.Fatal("start candidate resolution failed")
 	}
-	if level != "mid" || len(candidates) != 1 || candidates[0].Model != "" {
-		t.Fatalf("candidates = %+v level=%s", candidates, level)
+	if resolved.level != "mid" || len(resolved.candidates) != 1 || resolved.candidates[0].Model != "" {
+		t.Fatalf("resolution = %+v", resolved)
 	}
-	if workflow.ExecutionCeiling != "ask" || workflow.DefaultLevel != "mid" {
-		t.Fatalf("workflow = %+v", workflow)
+	if resolved.workflow.ExecutionCeiling != "ask" || resolved.workflow.DefaultLevel != "mid" {
+		t.Fatalf("workflow = %+v", resolved.workflow)
 	}
 	if strings.Count(stderr, "warning: ignoring") != 1 {
 		t.Fatalf("warning count: %q", stderr)

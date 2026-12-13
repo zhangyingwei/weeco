@@ -1,7 +1,7 @@
 // Package config loads the small user-facing model configuration.
 //
-// The model candidates for each level, the single artist candidate and the
-// workflow policy are configurable. The team protocol, retry policy, guard
+// The model candidates for each level, the employee list and the workflow
+// policy are configurable. The team protocol, retry policy, guard
 // files and role presets stay in code so a mistyped user file cannot silently
 // change runtime behavior; workflow values only supply defaults and gates the
 // Skill reads.
@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"weeco/internal/store"
 	"weeco/internal/sysutil"
@@ -34,6 +36,30 @@ var defaultEffort = map[string]string{
 }
 
 var validAgents = map[string]bool{"claude": true, "codex": true, "pi": true, "omp": true}
+
+const (
+	// BuiltinArtist marks the one employee that cannot be deleted.
+	BuiltinArtist = "artist"
+
+	defaultArtistName        = "画师"
+	defaultArtistDescription = "插画、海报、图标等视觉素材"
+	maxEmployeeNameRunes     = 40
+	maxEmployeeDescription   = 500
+)
+
+// reservedCustomEmployeeNames are level and team words a custom employee may
+// not use as a name; reservedArtistNames is the same set without 画师, so the
+// built-in artist may keep its default name.
+var (
+	reservedCustomEmployeeNames = map[string]bool{
+		"lead": true, "all": true, "senior": true, "mid": true,
+		"junior": true, "temp": true, "artist": true, "画师": true,
+	}
+	reservedArtistNames = map[string]bool{
+		"lead": true, "all": true, "senior": true, "mid": true,
+		"junior": true, "temp": true, "artist": true,
+	}
+)
 
 // Workflow is the policy the Skill follows. It does not change the team
 // protocol: it supplies defaults for decisions that otherwise need a question
@@ -92,13 +118,24 @@ type Candidate struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-// Config is the resolved set of level candidates, the artist candidate and the
-// workflow policy.
+// Employee is one named member configuration. Builtin is empty for custom
+// employees and "artist" for the one built-in skill employee.
+type Employee struct {
+	Builtin     string `json:"builtin,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Agent       string `json:"agent,omitempty"`
+	Model       string `json:"model"`
+	Effort      string `json:"effort,omitempty"`
+}
+
+// Config is the resolved set of level candidates, employees and the workflow
+// policy.
 type Config struct {
 	Levels map[string][]Candidate
-	// Artist is the one skill member, chosen by work type rather than level.
-	// It is a single candidate, not a fallback chain.
-	Artist Candidate
+	// Employees is the only employee source. A valid Config always has exactly
+	// one BuiltinArtist entry.
+	Employees []Employee
 	// Workflow is nil only for a zero Config; use WorkflowPolicy for the
 	// resolved values. Load always fills it.
 	Workflow *Workflow
@@ -112,9 +149,17 @@ type Config struct {
 
 type fileConfig struct {
 	Levels map[string][]Candidate `json:"levels"`
-	// Artist configures the one skill member. Missing means the built-in
-	// Codex artist, so an existing file keeps working unchanged.
-	Artist *Candidate `json:"artist,omitempty"`
+	// Employees configures the named members. Nil means the field is absent or
+	// null, so the legacy artist or the built-in default applies; a non-nil
+	// empty slice is an explicit configuration error.
+	Employees *[]Employee `json:"employees,omitempty"`
+	// Artist is the legacy single skill member. It stays raw so an employees
+	// config ignores it even when its values or shape are invalid; it is
+	// decoded only when Employees is empty and never written by SaveGlobal.
+	Artist json.RawMessage `json:"artist,omitempty"`
+	// legacyArtist is filled by validateFile when Artist is the only employee
+	// source. It is not part of the JSON shape.
+	legacyArtist *Candidate
 
 	// Workflow configures the Skill's policy. Missing fields use the built-in
 	// defaults, so a partial block is valid.
@@ -139,10 +184,71 @@ func Builtin() *Config {
 	for _, level := range LevelNames {
 		c.Levels[level] = []Candidate{{Agent: "claude", Model: "", Effort: "none"}}
 	}
-	c.Artist = Candidate{Agent: "codex", Model: "", Effort: "none"}
+	c.Employees = []Employee{defaultArtist()}
 	workflow := DefaultWorkflow()
 	c.Workflow = &workflow
 	return c
+}
+
+// defaultArtist is the employee used when no employee is configured.
+func defaultArtist() Employee {
+	return Employee{
+		Builtin:     BuiltinArtist,
+		Name:        defaultArtistName,
+		Description: defaultArtistDescription,
+		Agent:       "codex",
+		Model:       "",
+		Effort:      "none",
+	}
+}
+
+// EmployeeForRole matches an employee by its current name (trimmed, ASCII
+// case-insensitive). The built-in artist also answers the fixed selectors
+// "artist" and "画师", so renaming it never breaks a workflow that names the
+// role by kind.
+func (c *Config) EmployeeForRole(role string) (Employee, bool) {
+	if c == nil {
+		return Employee{}, false
+	}
+	name := strings.TrimSpace(role)
+	if name == "" {
+		return Employee{}, false
+	}
+	folded := foldASCII(name)
+	for _, employee := range c.Employees {
+		if foldASCII(strings.TrimSpace(employee.Name)) == folded {
+			return employee, true
+		}
+	}
+	if folded == BuiltinArtist || name == defaultArtistName {
+		return c.BuiltinArtist()
+	}
+	return Employee{}, false
+}
+
+// BuiltinArtist returns the employee the configuration marks as built-in.
+func (c *Config) BuiltinArtist() (Employee, bool) {
+	if c == nil {
+		return Employee{}, false
+	}
+	for _, employee := range c.Employees {
+		if employee.Builtin == BuiltinArtist {
+			return employee, true
+		}
+	}
+	return Employee{}, false
+}
+
+// foldASCII lowercases ASCII letters only; Chinese names and other scripts are
+// compared exactly.
+func foldASCII(value string) string {
+	b := []byte(value)
+	for i := range b {
+		if 'A' <= b[i] && b[i] <= 'Z' {
+			b[i] += 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // GlobalPath is the one configuration file v1 reads.
@@ -189,8 +295,16 @@ func LoadFiles(globalPath, projectPath string) (*Config, error) {
 			for level, candidates := range fc.Levels {
 				cfg.Levels[level] = applyDefaults(level, candidates)
 			}
-			if fc.Artist != nil {
-				cfg.Artist = *fc.Artist
+			switch {
+			case fc.Employees != nil:
+				cfg.Employees = append([]Employee(nil), (*fc.Employees)...)
+				if len(bytes.TrimSpace(fc.Artist)) > 0 {
+					cfg.Legacy = append(cfg.Legacy, "artist (ignored because employees is set)")
+				}
+			case fc.legacyArtist != nil:
+				// Migrate the legacy single artist into the built-in employee
+				// entry. validateFile already filled its defaults.
+				cfg.Employees = []Employee{legacyArtistEmployee(*fc.legacyArtist)}
 			}
 			workflow := workflowFromFile(fc)
 			cfg.Workflow = &workflow
@@ -212,20 +326,48 @@ func LoadFiles(globalPath, projectPath string) (*Config, error) {
 func SaveGlobal(cfg *Config) error {
 	path := GlobalPath()
 	workflow := cfg.Workflow
-	if workflow == nil {
-		// The desktop App edits levels and artist only. Preserve the workflow
-		// block (and migrate legacy timeout fields) instead of dropping it.
+	employees := cfg.Employees
+	if workflow == nil || employees == nil {
 		existing, err := readFile(path)
 		if err != nil {
 			return err
 		}
-		if existing != nil && fileHasWorkflow(existing) {
-			resolved := workflowFromFile(existing)
-			workflow = &resolved
+		if existing != nil {
+			// The desktop App edits levels only. Preserve the workflow block
+			// (and migrate legacy timeout fields) instead of dropping it, and
+			// keep employees the caller did not load.
+			if workflow == nil && fileHasWorkflow(existing) {
+				resolved := workflowFromFile(existing)
+				workflow = &resolved
+			}
+			if employees == nil {
+				switch {
+				case existing.Employees != nil:
+					// Copy without collapsing an explicit empty slice to nil:
+					// validateFile must reject "employees": [] instead of
+					// silently replacing it with the default artist.
+					copied := make([]Employee, len(*existing.Employees))
+					copy(copied, *existing.Employees)
+					employees = copied
+				case len(bytes.TrimSpace(existing.Artist)) > 0:
+					artist, err := decodeLegacyArtist(existing.Artist)
+					if err != nil {
+						return fmt.Errorf("%s: artist: %w", path, err)
+					}
+					if artist != nil {
+						if err := normalizeLegacyArtist(artist); err != nil {
+							return fmt.Errorf("%s: %w", path, err)
+						}
+						employees = []Employee{legacyArtistEmployee(*artist)}
+					}
+				}
+			}
 		}
 	}
-	artist := cfg.Artist
-	fc := &fileConfig{Levels: make(map[string][]Candidate, len(cfg.Levels)), Artist: &artist, Workflow: workflow}
+	if employees == nil {
+		employees = []Employee{defaultArtist()}
+	}
+	fc := &fileConfig{Levels: make(map[string][]Candidate, len(cfg.Levels)), Employees: &employees, Workflow: workflow}
 	for level, candidates := range cfg.Levels {
 		fc.Levels[level] = candidates
 	}
@@ -353,21 +495,25 @@ func validateFile(path string, fc *fileConfig) error {
 			fc.Levels[level][i] = candidate
 		}
 	}
-	if fc.Artist != nil {
-		artist := *fc.Artist
-		if artist.Agent == "" {
-			artist.Agent = "codex"
+	if fc.Employees != nil {
+		if err := validateEmployees(path, *fc.Employees); err != nil {
+			return err
 		}
-		if !validAgents[artist.Agent] {
-			return fmt.Errorf("%s: artist.agent must be claude, codex, pi or omp", path)
+	}
+	// The legacy artist is decoded and validated only when employees is absent
+	// or null: when both are present employees wins and even a malformed artist
+	// must not block.
+	if fc.Employees == nil {
+		artist, err := decodeLegacyArtist(fc.Artist)
+		if err != nil {
+			return fmt.Errorf("%s: artist: %w", path, err)
 		}
-		if artist.Effort == "" {
-			artist.Effort = "none"
+		if artist != nil {
+			if err := normalizeLegacyArtist(artist); err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			fc.legacyArtist = artist
 		}
-		if !validEffort(artist.Effort) {
-			return fmt.Errorf("%s: artist.effort must be a lowercase CLI level such as low, medium, high, xhigh, max, ultra, minimal, off or none", path)
-		}
-		fc.Artist = &artist
 	}
 	if fc.Workflow != nil {
 		workflow := normalizeWorkflow(*fc.Workflow)
@@ -413,6 +559,122 @@ func validateFile(path string, fc *fileConfig) error {
 	}
 	if fc.WaitTimeoutS < 0 || fc.WaitTimeoutS > 3600 {
 		return fmt.Errorf("%s: wait_timeout_s must be between 0 and 3600", path)
+	}
+	return nil
+}
+
+// decodeLegacyArtist decodes the legacy artist object. Absent and null both
+// mean "not configured".
+func decodeLegacyArtist(raw json.RawMessage) (*Candidate, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, nil
+	}
+	var artist Candidate
+	if err := json.Unmarshal(raw, &artist); err != nil {
+		return nil, err
+	}
+	return &artist, nil
+}
+
+// normalizeLegacyArtist fills the legacy artist defaults and validates it.
+func normalizeLegacyArtist(artist *Candidate) error {
+	if artist.Agent == "" {
+		artist.Agent = "codex"
+	}
+	if !validAgents[artist.Agent] {
+		return fmt.Errorf("artist.agent must be claude, codex, pi or omp")
+	}
+	if artist.Effort == "" {
+		artist.Effort = "none"
+	}
+	if !validEffort(artist.Effort) {
+		return fmt.Errorf("artist.effort must be a lowercase CLI level such as low, medium, high, xhigh, max, ultra, minimal, off or none")
+	}
+	return nil
+}
+
+// legacyArtistEmployee turns a validated legacy artist into the built-in
+// employee entry.
+func legacyArtistEmployee(artist Candidate) Employee {
+	return Employee{
+		Builtin:     BuiltinArtist,
+		Name:        defaultArtistName,
+		Description: defaultArtistDescription,
+		Agent:       artist.Agent,
+		Model:       artist.Model,
+		Effort:      artist.Effort,
+	}
+}
+
+// validateEmployees normalizes and checks the employee list in place. A valid
+// list has exactly one builtin artist, unique names, and defaults filled from
+// the employee kind.
+func validateEmployees(path string, employees []Employee) error {
+	artistCount := 0
+	seen := make(map[string]int, len(employees))
+	for i := range employees {
+		employee := employees[i]
+		employee.Builtin = strings.TrimSpace(employee.Builtin)
+		employee.Name = strings.TrimSpace(employee.Name)
+		employee.Description = strings.TrimSpace(employee.Description)
+		employee.Agent = strings.TrimSpace(employee.Agent)
+		employee.Model = strings.TrimSpace(employee.Model)
+		employee.Effort = strings.TrimSpace(employee.Effort)
+		if employee.Name == "" {
+			return fmt.Errorf("%s: employees[%d].name is required", path, i)
+		}
+		if utf8.RuneCountInString(employee.Name) > maxEmployeeNameRunes {
+			return fmt.Errorf("%s: employees[%d].name must be at most %d characters", path, i, maxEmployeeNameRunes)
+		}
+		if strings.ContainsFunc(employee.Name, unicode.IsControl) {
+			return fmt.Errorf("%s: employees[%d].name must not contain control characters or a newline", path, i)
+		}
+		folded := foldASCII(employee.Name)
+		if previous, ok := seen[folded]; ok {
+			return fmt.Errorf("%s: employees[%d].name %q duplicates employees[%d].name", path, i, employee.Name, previous)
+		}
+		seen[folded] = i
+		switch employee.Builtin {
+		case "":
+			if reservedCustomEmployeeNames[folded] {
+				return fmt.Errorf("%s: employees[%d].name %q is reserved", path, i, employee.Name)
+			}
+			if employee.Description == "" {
+				return fmt.Errorf("%s: employees[%d].description is required for a custom employee", path, i)
+			}
+			if employee.Agent == "" {
+				employee.Agent = "claude"
+			}
+		case BuiltinArtist:
+			artistCount++
+			if reservedArtistNames[folded] {
+				return fmt.Errorf("%s: employees[%d].name %q is reserved", path, i, employee.Name)
+			}
+			if employee.Description == "" {
+				employee.Description = defaultArtistDescription
+			}
+			if employee.Agent == "" {
+				employee.Agent = "codex"
+			}
+		default:
+			return fmt.Errorf("%s: employees[%d].builtin must be empty or %q", path, i, BuiltinArtist)
+		}
+		if utf8.RuneCountInString(employee.Description) > maxEmployeeDescription {
+			return fmt.Errorf("%s: employees[%d].description must be at most %d characters", path, i, maxEmployeeDescription)
+		}
+		if !validAgents[employee.Agent] {
+			return fmt.Errorf("%s: employees[%d].agent must be claude, codex, pi or omp", path, i)
+		}
+		if employee.Effort == "" {
+			employee.Effort = "none"
+		}
+		if !validEffort(employee.Effort) {
+			return fmt.Errorf("%s: employees[%d].effort must be a lowercase CLI level such as low, medium, high, xhigh, max, ultra, minimal, off or none", path, i)
+		}
+		employees[i] = employee
+	}
+	if artistCount != 1 {
+		return fmt.Errorf("%s: employees must contain exactly one builtin %q entry (found %d)", path, BuiltinArtist, artistCount)
 	}
 	return nil
 }
@@ -650,16 +912,36 @@ func (c *Config) Describe() string {
 	for _, level := range LevelNames {
 		fmt.Fprintf(&b, "%-7s %s\n", level+":", FormatCandidates(c.Levels[level]))
 	}
-	fmt.Fprintf(&b, "%-7s %s\n", "artist:", formatCandidate(c.Artist, false))
+	b.WriteString("employees:\n")
+	for _, employee := range c.Employees {
+		fmt.Fprintf(&b, "  %s\n", formatEmployee(employee))
+	}
 	return b.String()
+}
+
+// formatEmployee renders one employee for config check.
+func formatEmployee(employee Employee) string {
+	builtin := ""
+	if employee.Builtin != "" {
+		builtin = " [builtin: " + employee.Builtin + "]"
+	}
+	model := employee.Model
+	if model == "" {
+		model = "<CLI default>"
+	}
+	description := employee.Description
+	if description == "" {
+		description = "-"
+	}
+	return fmt.Sprintf("%s%s agent=%s model=%s effort=%s — %s", employee.Name, builtin, employee.Agent, model, employee.Effort, description)
 }
 
 // Template is written by config init. It is intentionally valid: an empty
 // levels map means "use the built-in defaults".
 func Template() []byte {
-	artist := Candidate{Agent: "codex", Effort: "none"}
+	employees := []Employee{defaultArtist()}
 	workflow := DefaultWorkflow()
-	data, _ := json.MarshalIndent(fileConfig{Levels: map[string][]Candidate{}, Artist: &artist, Workflow: &workflow}, "", "  ")
+	data, _ := json.MarshalIndent(fileConfig{Levels: map[string][]Candidate{}, Employees: &employees, Workflow: &workflow}, "", "  ")
 	return append(data, '\n')
 }
 
@@ -674,7 +956,10 @@ const Example = `{
     "junior": [ { "model": "<模型名>", "effort": "low" } ],
     "temp":   [ { "agent": "omp", "model": "<模型名>" } ]
   },
-  "artist": { "agent": "codex", "model": "<模型名>", "effort": "none" },
+  "employees": [
+    { "builtin": "artist", "name": "画师", "description": "插画、海报、图标等视觉素材", "agent": "codex", "model": "<模型名>", "effort": "none" },
+    { "name": "小明", "description": "需要排查 Go 并发问题时使用", "agent": "claude", "model": "<模型名>", "effort": "high" }
+  ],
   "workflow": {
     "execution_ceiling": "ask",
     "prototype": "ask",

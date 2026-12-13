@@ -1,6 +1,6 @@
 # weeco 快速开始
 
-本页介绍 v0.12.3 的接口：在 v0.11.0 的扁平命令上增加成员等级、画师角色、验收记录、报告摘要和 `prune` 未知 flag 校验。下方示例描述操作方法，实际验证范围与限制见页末。
+本页介绍当前接口：在 v0.11.0 的扁平命令上增加成员等级、指定员工（含内置画师）、验收记录、报告摘要和 `prune` 未知 flag 校验。下方示例描述操作方法，实际验证范围与限制见页末。
 
 ## 安装
 
@@ -14,7 +14,7 @@ App 首次启动会把内置的 weeco CLI 和技能源安装到 `~/.weeco`，并
 
 升级时，安装器在内容变化时把旧二进制、技能源和 PATH shim 重命名到 `~/.weeco/backups/` 后再写入新内容；缺失的已知技能文件会原地补齐；未知用户文件会报告冲突，需 `--force` 才备份并替换。安装不再写 Agent 技能目录或旧 slash 命令；不会回滚历史信任设置。归档位置和处理结果以安装输出为准。
 
-## 配置等级模型
+## 配置等级与指定员工
 
 不配置也能用，默认全部等级使用 Claude 的 CLI 默认模型。需要指定模型时：
 
@@ -23,7 +23,7 @@ weeco config init
 weeco config check
 ```
 
-`config init` 写入唯一的全局配置 `~/.weeco/config.json`。项目级 `.weeco/config.json` 不再读取；`config init --project` 会明确报错。若旧项目里有配置，用 `weeco config migrate --project <项目目录>` 复制到全局，再按需删除旧文件。文件里除 `levels` / `artist` 外，还可以有 `workflow` 块；用 `weeco policy show` 查看解析后的生效策略。
+`config init` 写入唯一的全局配置 `~/.weeco/config.json`。项目级 `.weeco/config.json` 不再读取；`config init --project` 会明确报错。若旧项目里有配置，用 `weeco config migrate --project <项目目录>` 复制到全局，再按需删除旧文件。文件里除 `levels` / `employees` 外，还可以有 `workflow` 块；用 `weeco policy show` 查看解析后的生效策略。
 
 ```json
 {
@@ -43,8 +43,37 @@ weeco config check
 - `model` 可省略；省略或空字符串表示使用该 agent 的 CLI 默认模型。例如让 OMP 使用自己的默认模型：`{ "agent": "omp", "effort": "high" }`；显式给 OMP 指定模型时通常要带 provider 前缀，如 `anthropic/claude-sonnet-4-5`；
 - `effort` 省略时按等级取默认：资深 high、中级 medium、初级和临时 low；写 `none` 表示不传强度参数；
 - 候选按顺序失败转移，只在一轮工作开始前尝试下一个；
-- 未知字段会直接报错，不会静默忽略；
-- 画师不读等级配置；内置默认 Codex，可在全局配置的 `artist` 里设置 Agent、模型与强度。
+- 未知字段会直接报错，不会静默忽略。
+
+指定员工写在顶层 `employees` 数组，按名字启动；默认团队仍只用上面四个等级：
+
+```json
+{
+  "employees": [
+    {
+      "builtin": "artist",
+      "name": "画师",
+      "description": "插画、海报、图标等视觉素材",
+      "agent": "codex",
+      "model": "",
+      "effort": "none"
+    },
+    {
+      "name": "小明",
+      "description": "需要排查 Go 并发问题时使用",
+      "agent": "claude",
+      "model": "<模型名>",
+      "effort": "high"
+    }
+  ]
+}
+```
+
+- 员工字段只有 `name`、`description`（什么场景需要他）、`agent`、`model`、`effort`；`<模型名>` 是占位符，不是有效值，`model` 留空表示使用该 Agent 的 CLI 默认模型。
+- 内置画师是唯一 `builtin: "artist"` 的条目，不能删除，名字可以修改；`--role artist` / `--role 画师` 仍兼容。
+- 自定义员工没有 `builtin`，`description` 必填；`name` 全局唯一，自定义员工不能占用 `lead`、`all`、`senior`、`mid`、`junior`、`temp`、`artist`、`画师` 等保留名。内置画师可以继续使用或改为 `画师`，但不能使用 `artist`、`lead`、`all` 或等级名。
+- 旧顶层 `artist` 只做读取兼容：只有 `artist` 时读取为内置画师，`employees` 与 `artist` 同时存在时 `employees` 优先并提示；保存只写 `employees`。
+- 用户点名某名指定员工时负责人必须优先使用；员工不可用（配置里找不到、Agent 未安装、配置非法）时必须阻塞让用户修复，不能静默换成等级员工。完整规则见[团队工作模型](weeco-team-model.md#4-派发)。
 
 `workflow` 块可选，缺省行为与旧版本一致；只写想改的字段，其余取默认值：
 
@@ -63,7 +92,7 @@ weeco config check
 }
 ```
 
-`execution_ceiling` 为 `ask`（默认）时按旧规则询问；`P0`/`P1`/`P2`/`all` 直接执行到该级别。`prototype` 为 `ask`（默认）/`always`/`never`；`workspace` 为 `ask`（默认）/`worktree`/`current`；`independent_check` 为 `risky`（默认）/`always`/`never`；`code_gc` 控制代码清理审计（`weeco-gc`），为 `major`（默认，大节点由负责人自治完成诊断与安全区重构）/`always`（每次代码任务自治清理）/`ask`（大节点跑只读诊断后交用户勾选）/`never`。团队成员不设硬人数上限，按分工收益决定。
+`execution_ceiling` 为 `ask`（默认）时按旧规则询问；`P0`/`P1`/`P2`/`all` 直接执行到该级别。`prototype` 为 `ask`（默认）/`always`/`never`；`workspace` 为 `ask`（默认）/`worktree`/`current`；`independent_check` 为 `risky`（默认）/`always`/`never`；`code_gc` 控制代码清理审计（`weeco-gc`），为 `major`（默认，大节点由负责人自治完成诊断与安全区重构）/`always`（每次代码任务自治清理）/`ask`（大节点跑只读诊断后交用户勾选）/`never`。`code_gc` 是否触发看实际代码改动和阈值，不看成员类型或任务标签；无代码改动时在交付报告记录“无代码改动，未触发 GC”。团队成员不设硬人数上限，按分工收益决定。
 
 ## 用目标启动协作
 
@@ -77,7 +106,7 @@ weeco config check
 
 动手前，负责人会先用简短要点说明：我理解的目标与交付物、不做什么、准备怎么分工、执行顺序、验收方式和关键假设。说明后直接开始，不等待确认；如果发现理解偏差，可以直接打断并提出修改。只有明确要求“先确认”、`policy.prototype=ask` 且涉及 UI 原型确认、或 `policy.execution_ceiling=ask` 且计划有分级需要确认执行上限时，负责人才会暂停等待。
 
-每个成员定一个等级，默认取 `policy.default_level`；定级标准与画师规则见[团队工作模型](weeco-team-model.md#2-等级)。需要生成图片时直接派画师；画师内置默认 Codex，可在全局配置 `artist` 中调整。
+等级成员各定一个等级，默认取 `policy.default_level`；定级标准与员工规则见[团队工作模型](weeco-team-model.md#2-等级)。指定员工按名字启动，不需要等级。需要专业能力时按名字引入 `employees` 中的指定员工；需要生成图片时派内置画师（默认 Codex，可在 `employees` 中调整）。用户点名的指定员工优先；不可用时阻塞让用户修复，不能静默替换。
 
 只有缺失信息会改变行动时才询问。用户已允许事实缺项留空，就按该边界成稿；用户只要计划或方案，就以方案交付为止，不实施其中的真实操作。
 
@@ -158,6 +187,7 @@ weeco start --name ui-proto --role "原型设计" --level senior --task "/tmp/we
 ```bash
 weeco start --name checker --role "核对材料与成稿" --level senior --task "/tmp/weeco-<slug>/notice-check-task.md"
 weeco start --name coder --role "实现后端" --level mid --task "/tmp/weeco-<slug>/backend-task.md"
+weeco start --name xiaoming --role 小明 --task "/tmp/weeco-<slug>/employee-task.md"
 weeco start --name illustrator --role artist --task "/tmp/weeco-<slug>/poster-brief.md"
 weeco status
 weeco status checker --wait
@@ -167,7 +197,9 @@ weeco status checker --wait
 
 任务文件、报告、验收备注、GC 日志和探针放 `/tmp/weeco-<slug>/`；项目文档、代码、设计、原型和需要长期保留的共享材料放项目内。CLI 只自动快照 `--task` 指向的任务文件、`report` 报告和 `accept` 备注到 `~/.weeco/runs/<id>/`，其他过程文件不会被快照，需要留存时写进报告或自己保存。`weeco start` 只复制单个任务文件进 run 目录，任务里引用的共享材料必须在项目内或 run 目录有副本。
 
-首名成员自动建立 run，记下输出中的 run ID。等级默认取 `workflow.default_level`（未配置时 `mid`）；`--model` 在等级候选里精确选择，用 `weeco config show` 查看可用候选。成员来自当前等级配置的候选；候选可以指定 `agent` 为 `claude`、`codex`、`pi` 或 `omp`。画师读取全局配置的 `artist` 候选（内置默认 Codex），不接受 `--agent`、`--level`、`--model`。成员是独立 tab 中的真实 Herdr Agent，不能用 Agent/Task 工具代替。共享文件需明确写入归属。需要替换同名成员时，先检查当前状态并保存必要成果，再使用 `start` 的 `--replace`。
+首名成员自动建立 run，记下输出中的 run ID。等级默认取 `workflow.default_level`（未配置时 `mid`）；`--model` 在等级候选里精确选择，用 `weeco config show` 查看可用候选。成员来自当前等级配置的候选；候选可以指定 `agent` 为 `claude`、`codex`、`pi` 或 `omp`。
+
+`--role` 命中 `employees` 中的员工名字时按指定员工启动，只有一个候选，并拒绝 `--agent`、`--level`、`--model`；`--role artist` / `画师` 始终指向内置画师；都未命中才按等级成员解析。员工改名只影响之后的 `start`，已有成员保留启动时的 `Role` 快照。成员是独立 tab 中的真实 Herdr Agent，不能用 Agent/Task 工具代替。共享文件需明确写入归属。需要替换同名成员时，先检查当前状态并保存必要成果，再使用 `start` 的 `--replace`。
 
 测试目录之外的破坏性命令会被拦截：Claude/PI/OMP 由 weeco guard 检查，Codex 由 workspace-write 沙箱限制写入。Codex 成员会开启 `sandbox_workspace_write.network_access`，否则它无法通过 Herdr socket 上报；同时允许写 `~/.weeco/runs` 以便加锁和提交报告，其它位置仍不可写。Claude/PI/OMP 的 guard 是护栏，脚本混淆仍可能绕过，且只覆盖 Bash 命令，文件写入工具不受其检查；不要把栅栏当成绝对沙箱。
 
@@ -213,6 +245,8 @@ weeco status checker --wait
 向成员 `send` 会开启新 turn，CLI 在消息中给出轮次。补充文件说明承接哪轮与要解决的问题，成员随后使用新轮次报告。`send` 发送后会等待成员真正进入工作状态；如果成员 tab 停在确认提示或模态向导上，命令会返回未确认错误，先检查并处理该 tab，再重试。投递未被确认时 `send` 返回未确认错误并保留新 turn（不会退回旧完成），`status` 显示该成员 `delivery: pending`；重试前先检查成员 pane，不要把 pending 当作已送达。
 
 验收按交付物类型选择证据，方案完整不能证明生产迁移已执行，模拟检查也不能冒称真实用户反馈；核验方式与独立检查要求见[团队工作模型](weeco-team-model.md#6-验收)。独立检查必须从原始目标和来源重新核验，并尝试找反例。
+
+收尾前的门禁按实际改动、影响和风险判断，不看成员身份或任务类型：用 `git diff --name-only <base>...HEAD` 加 `git status --porcelain` 分类，排除 `docs/**`、`*.md`、原型、资产与生成物；没有代码改动就记录“无代码改动，未触发 GC”，有代码改动才按阈值和 `policy.code_gc` 进入 `weeco-gc`。交付报告逐项写明门禁是否触发及证据。
 
 检查完成后必须给出验收结论：
 

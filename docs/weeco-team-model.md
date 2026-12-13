@@ -2,7 +2,7 @@
 
 本文描述 weeco 组织团队、拆分任务、派发、开发和验收的操作规则。
 
-**实现状态**：v0.12.3 已实现 `--level`、等级模型候选、画师角色、`config init/check` 和 `accept`。自动回归覆盖这些路径；真实 Herdr 冒烟尚未执行（本文所述流程只有 fake Herdr 测试覆盖），画师出图能力需要在真实环境单独确认。成员布局为团队 workspace + 每成员一个 tab；团队关闭时移除 weeco 创建的 workspace，worktree workspace 只移除成员 tab。UI 原型确认是 Skill 层约定，CLI 不会自动识别 UI 或强制询问。
+**实现状态**：当前源码已包含 `--level`、等级模型候选、`employees` 指定员工（内置画师是其中一项）、`config init/check` 和 `accept`；此前版本只有等级员工和单候选画师。自动回归与真实 Herdr 冒烟的覆盖范围以仓库测试和负责人验收为准，本文不预写测试结果；画师出图能力需要在真实环境单独确认。成员布局为团队 workspace + 每成员一个 tab；团队关闭时移除 weeco 创建的 workspace，worktree workspace 只移除成员 tab。UI 原型确认是 Skill 层约定，CLI 不会自动识别 UI 或强制询问。
 
 ---
 
@@ -13,15 +13,18 @@
 | 老板 | 用户 | 提目标、定验收边界、决定是否接受 | 不直接管理成员 |
 | 负责人 | 当前 Herdr 会话 | 拆任务、招募、派发、参与执行、整合、验收、返工、关闭 | 不能把自己的验收责任转给作者 |
 | 工程成员 | 真实 Herdr agent pane | 按任务和 turn 执行、提交报告 | 不能招募、不能验收、不能关闭团队 |
-| 画师 | 按工作类型使用的技能成员，默认以 Codex 启动 | 完成图像类交付物并报告 | 不能验收、不能关闭团队 |
+| 指定员工 | 全局配置 `employees` 中的专业员工，按名字调用 | 完成 `description` 所述的专业交付物并报告 | 不能招募、不能验收、不能关闭团队 |
+| 内置画师 | `employees` 中唯一 `builtin: "artist"` 的指定员工，默认以 Codex 启动 | 完成图像类交付物并报告 | 不能验收、不能关闭团队 |
 
 负责人是唯一有招募和关闭权的角色。资深成员也不例外。
+
+默认团队只用内置等级员工：`senior`、`mid`、`junior`、`temp`。指定员工按任务需要引入，不是默认编制。
 
 ---
 
 ## 2. 等级
 
-等级只回答“任务要多强、多贵”，不回答“做什么领域”。领域写在 `role` 里。
+等级只回答“任务要多强、多贵”，不回答“做什么领域”。领域写在 `role` 里。指定员工不参与定级，按名字和 `description` 选择；下面的等级只用于等级员工。
 
 | 等级 | 判断标准 | 典型任务 |
 |---|---|---|
@@ -65,7 +68,7 @@
 1. 写清最终交付物和验收标准。
 2. 列出能独立验收的交付物，一个交付物一个负责人。
 3. 给每个交付物定级（第 2 节）。
-4. 标注是否为画师任务（第 4 节）。
+4. 标注是否需要指定员工（名称/理由；用户点名则记录）。
 5. 标注依赖和共享文件归属。
 6. 决定合并还是独立派发（第 5 节）。
 7. 依赖不清或需要用户决定时，先派 `temp` 探查，或只暂停依赖该决定的工作。
@@ -82,22 +85,13 @@
 | 查线上接口 500 | 复现与定位 `temp`；需要改代码升 `mid`；跨服务根因升 `senior` |
 | 批量替换文档旧术语 | 替换 `junior`；抽样核对 `temp` |
 
-### 画师任务标注
+### 是否需要指定员工
 
-画师不是独立的能力系统，而是按工作类型使用的技能成员，默认以 Codex 启动。需要生成图片时，派一名画师即可。
+默认用等级员工完成；只有任务确实需要 `employees` 中某名员工的专业能力时才指定，没有合适员工就按等级派发。用户点名某名指定员工时，在任务拆分里记录名称和理由。
 
-标记为画师任务：
+内置画师负责无法用代码或文本生成的位图：海报背景、插画、封面、照片质感素材；找不到可用授权素材时才交画师。图表、二维码、截图、精确排版文字、产品界面、事实性示意图交给 `junior` 做确定性生成或合成。视频暂不纳入。
 
-- 交付物包含无法用代码或文本生成的位图：海报背景、插画、封面、照片质感素材；
-- 找不到可用的现成授权素材。
-
-以下内容不交给画师，交给 `junior` 做确定性生成或合成：
-
-- 图表、二维码、截图、精确排版文字、产品界面、事实性示意图。
-
-视频暂不纳入。
-
-混合任务继续拆。例如“带确定文案和二维码的活动海报”拆成：背景图（画师，Codex）＋ 文字/二维码合成（`junior`）＋ 成图检查（`temp`）。
+混合任务继续拆。例如“带确定文案和二维码的活动海报”拆成：背景图（画师）＋ 文字/二维码合成（`junior`）＋ 成图检查（`temp`）。
 
 ---
 
@@ -156,21 +150,22 @@
 - 一轮工作开始后的失败不自动换模型。成员报 `--blocked` 后，由负责人决定 `send` 返工或 `start --replace --level ...` 换人。
 - 记录实际选中的等级、候选、agent 和失败尝试。正式验收用 `--model` 固定模型。
 
-### 画师
+### 指定员工（含内置画师）
 
-画师是内置角色，不参与等级切换和等级候选选择。它的 Agent、模型和强度来自全局配置的 `artist` 单候选，默认 Codex、CLI 默认模型、无强度。`--agent`、`--level`、`--model` 对画师无效；需要调整时改配置。画师没有备选链，配置的 Agent 启动失败时直接报错。
+指定员工是全局配置 `employees` 中的专业员工，按名字调用。字段只有 `name`、`description`（什么场景需要他）、`agent`、`model`、`effort`；没有 key、内部 ID、Profile、工作类型或权限开关。内置画师是唯一 `builtin: "artist"` 的员工，不能删除，名字可以修改；`--role artist` / `--role 画师` 始终兼容。
 
 ```bash
+weeco start --name xiaoming --role 小明 --task /abs/employee-task.md
 weeco start --name illustrator --role artist --task /abs/poster-brief.md
 ```
 
-- 凡是需要生成图片的任务，直接派画师，等价于启动一个 Codex 成员。
-- 画师的任务文件里写清用途、风格、尺寸、必须出现和禁止出现的元素、版权与使用范围、输出目录。
-- 画师的产出由负责人或 `junior` 按第 6 节检查实际文件；画师不能验收自己的成果。
-- 精确文字、二维码、图表仍交给 `junior` 合成，不用画师生成。
-- 画师没有额外权限：不能招募、不能验收、不能关闭团队。
-
-`role artist` 是内置映射；全局配置可以出现 `artist` 字段，缺省时使用默认画师。
+- **启动匹配**：`--role` 先按 `employees[].name` 精确匹配（去首尾空白，ASCII 大小写不敏感），命中即按该员工启动，只有一个候选；再尝试 `artist`/`画师` 内置别名；都未命中才按等级成员解析，`--role` 作为角色说明。员工模式拒绝 `--agent`、`--level`、`--model`，要改 Agent、模型或强度就改配置。员工启动失败直接报错，不切换等级候选。
+- **主动引入**：负责人可以根据 `description` 和当前任务直接决定使用某名指定员工，不需要用户确认；引入前必须确认该员工存在（`weeco config check` 或 `weeco config show --json`）且其 Agent 已安装（`weeco agents`）。
+- **用户点名绝对优先**：用户明确要求用某名指定员工时，负责人必须优先使用。负责人认为这次不需要该员工，或发现该员工不可用，必须先和用户二次确认；用户坚持使用就必须用。
+- **不可用阻塞**：用户点名但员工不可用（配置里找不到、Agent 未安装、配置非法）时，阻塞并让用户修复配置/安装，不得静默换成等级员工或其他员工。负责人主动想用但不可用时，明确告诉用户并让用户选择“修复后使用”还是“明确同意改用等级员工”。
+- **改名**：员工名字允许修改；已有成员保留启动时的 `Role` 快照，改名只影响之后的 `start`。用户点名时先用 `weeco config check` 或 `weeco config show --json` 确认当前名字，不靠猜测。
+- **同一生命周期**：指定员工与等级员工使用同一套 `start → 任务 → report → accept → close`，没有流程豁免；仍需按实际任务写任务文件，不自动获得验收、关闭、招募权限。
+- **画师交付物**：任务文件写清用途、风格、尺寸、必须出现和禁止出现的元素、版权与使用范围、输出目录；产出由负责人或 `junior` 按第 6 节检查实际文件，画师不能验收自己的成果。
 
 ---
 
@@ -182,15 +177,17 @@ weeco start --name illustrator --role artist --task /abs/poster-brief.md
 - 中大型任务：跨文件/模块、新功能、多人并行、数据迁移/发布/安全/不可逆操作，使用 Herdr worktree。
 - 不确定时按中大型处理或问用户。
 
+工作区按改动规模、风险和隔离需要选择；纯文档/调研可在当前树，中大型、迁移和发布优先 worktree。判断不看成员身份或任务标签。
+
 worktree 必须在第一个 `weeco start` 之前创建，通过 `--dir` 和 `--team-pane` 指定；`--dir` 是成员工作目录，`--team-pane` 是 worktree 的 root pane，成员会在该 worktree workspace 中各自使用一个 tab，负责人留在原 workspace。已有 run 后不能切换目录或团队 workspace。worktree 从 HEAD 创建，不包含未提交改动；脏工作区先让用户决定提交、stash 或直接在当前树做。已在 linked worktree 中时直接使用，不再嵌套。启动 Claude 成员前，weeco 会把成员工作目录和 worktree 主检出根写入 `~/.claude.json` 的 `projects[].hasTrustDialogAccepted`，避免卡在目录信任弹窗；只写成员使用的路径。交付前在 worktree 内执行 `git status --porcelain` 和 `git branch --show-current`，报告路径、分支、workspace 与未提交文件；是否合并、保留或删除由用户决定。删除前确认没有未提交改动，或用户明确接受丢失，再执行 `herdr worktree remove --workspace <id>`；有未提交内容时不能自动 `--force`。`weeco close` 只关闭成员，不删除 worktree；不要用 `workspace close` 代替清理。
 
 ### 计划分级与执行上限
 
-文档或计划里有 P0、P1、P2 等优先级章节时，先读 `workflow.execution_ceiling`：`ask`（默认）时负责人开工前问一次“执行到 P 几”并等待回答；`P0`/`P1`/`P2`/`all` 时直接执行到该级别，不再询问。用户明确说了级别就不再问；“全部执行”“执行完”有歧义，仍要问清；“你定”时默认做到最后一个级别。确认结果写入任务文件的执行上限和验收标准，确认的级别没有全部完成不算交付完成。
+文档或计划里有 P0、P1、P2 等优先级章节时，先读 `workflow.execution_ceiling`：`ask`（默认）时负责人开工前问一次“执行到 P 几”并等待回答；`P0`/`P1`/`P2`/`all` 时直接执行到该级别，不再询问。用户明确说了级别就不再问；“全部执行”“执行完”有歧义，仍要问清；“你定”时默认做到最后一个级别。确认结果写入任务文件的执行上限和验收标准，确认的级别没有全部完成不算交付完成。执行上限只看计划或文档是否有 P0/P1/P2，与成员身份、工作类型无关。
 
 ### UI 原型
 
-涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，先读 `workflow.prototype`：`ask`（默认）时负责人先确认是否需要原型；`always` 直接做原型；`never` 跳过专门原型但仍写 UI 验收标准。
+涉及用户可见界面、布局、视觉、交互、响应式或深色模式时，先读 `workflow.prototype`：`ask`（默认）时负责人先确认是否需要原型；`always` 直接做原型；`never` 跳过专门原型但仍写 UI 验收标准。纯后端、CLI、迁移、内部重构和纯文档不触发；是否触发由实际改动决定，不看成员身份或任务标签。
 
 - 需要：原型作为独立交付物，放 `docs/prototypes/<feature>/`；只写静态原型、关键状态、交互和 `notes.md`，不写生产 UI、不接真实后端。复杂流程用 `senior`，简单组件可用 `mid`。负责人检查、用户确认后，用 `accept` 记录；UI 实现任务引用原型路径。
 - 不需要：记录用户决定，任务写清布局、状态、交互、窄屏和深色模式等 UI 验收标准。
@@ -208,7 +205,7 @@ UI 范围：
 是否需要原型（用户确认）：
 原型路径：
 计划分级与执行上限（执行到 P 几）：
-是否画师任务（是则使用画师配置，默认 Codex）：
+指定员工（名称/理由，没有写无）：
 原始材料位置：
 负责的产物或文件：
 依赖：
@@ -285,11 +282,25 @@ weeco send lead --run <id> --file /abs/question.md
 
 有独立检查价值时，让检查者从原始要求和证据重新核验，并尝试找反例。另一名作者重复同一结论、或换角色签字，都不算独立。
 
-检查深度按错误代价调整：
+是否安排由错误代价和影响面决定，不因成员身份或任务标签自动豁免：
 
-- 低风险小改动：负责人抽查实际产物；
-- 常规功能：作者自查 + 负责人实测；
-- 高风险或对外结果：独立检查者按第 4 节配对规则核验。
+- 公开发布或公开说明、生产数据迁移/有损变更、安全与权限边界、跨模块根因、不可逆操作、验收依赖主观判断 → 安排独立检查；
+- 低风险、单文件、有完整测试覆盖的小改 → 负责人抽查实际产物即可；
+- 常规功能 → 作者自查 + 负责人实测。
+
+独立检查者按第 4 节配对规则选择，并从原始要求出发构造反例。
+
+### 代码清理（`weeco-gc`）
+
+收尾前先看实际改动，不由成员类型或任务标签决定：
+
+1. 运行 `git diff --name-only <base>...HEAD`，加 `git status --porcelain`（含未跟踪文件）。
+2. 排除文档、原型、资产与生成物：`docs/**`、`*.md`、`docs/prototypes/**`、`desktop/screenshots/**`、`desktop/resources/**`、图片/字体等资产、`.weeco/tasks/**`、`/tmp` 过程文件；其余按代码/测试/构建配置处理。
+3. 没有任何代码文件改动 → 跳过 `weeco-gc`，在交付报告记录“无代码改动，未触发 GC”。
+4. 有代码改动 → 按大节点判定（worktree 中大型任务、改动文件 ≥ 5、净增代码 ≥ 200 行、同模块 ≥ 2 轮返工、用户要求清理）和 `policy.code_gc` 执行。
+5. 混合改动只对代码部分做 GC；文档/原型/资产不因和代码一起提交而被强制清理。
+
+`code_gc` 的执行细节与两轮 Turn 闭环见负责人 Skill 的「检查、清理与交付」和 `weeco-gc.md`。
 
 ### 返工
 
@@ -344,7 +355,31 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 
 ### 用户可配的内容
 
-每个等级有一组模型候选；画师有单候选 `artist`；`workflow` 块配置执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、默认等级、语言、停止条件和超时。未写的字段由内置默认值决定，`weeco policy show` 显示最终生效策略。
+每个等级有一组模型候选；顶层 `employees` 数组配置指定员工，内置画师是其中 `builtin: "artist"` 的一项；`workflow` 块配置执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、默认等级、语言、停止条件和超时。未写的字段由内置默认值决定，`weeco policy show` 显示最终生效策略。
+
+```json
+{
+  "employees": [
+    {
+      "builtin": "artist",
+      "name": "画师",
+      "description": "插画、海报、图标等视觉素材",
+      "agent": "codex",
+      "model": "",
+      "effort": "none"
+    },
+    {
+      "name": "小明",
+      "description": "需要排查 Go 并发问题时使用",
+      "agent": "claude",
+      "model": "<模型名>",
+      "effort": "high"
+    }
+  ]
+}
+```
+
+`<模型名>` 是占位符，不是有效值；`model` 留空表示使用该 Agent 的 CLI 默认模型。自定义员工没有 `builtin`；`name` 全局唯一，自定义员工不能占用 `lead`、`all`、`senior`、`mid`、`junior`、`temp`、`artist`、`画师` 等保留名，内置画师可以继续使用或改为 `画师`，但不能使用 `artist`、`lead`、`all` 或等级名；自定义员工的 `description` 必填。旧顶层 `artist` 只做读取兼容：只有 `artist` 时读取为内置画师，`employees` 与 `artist` 同时存在时 `employees` 优先并提示，保存只写 `employees`。
 
 ```json
 {
@@ -372,15 +407,19 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 
 加载配置时必须检查：
 
-- `--level` 指向存在的等级；缺某个等级时给出警告并使用内置默认；
+- `--level` 指向存在的等级；缺某个等级时静默使用内置默认（当前不输出警告）；
 - 每个等级至少一个候选；
 - 候选的 `agent` 只能是 `claude/codex/pi/omp`；
 - 模型名为空时使用该 agent 的 CLI 默认模型；
-- `effort` 只能是内置允许的取值。
+- `effort` 接受小写 CLI 级别形状 `^[a-z][a-z0-9_-]{0,23}$`，不是封闭枚举；App 在有模型目录时再按目录校验；
+- `employees` 存在时必须恰好有一个 `builtin: "artist"`，缺失、重复或未知 `builtin` 都报错；
+- 员工 `name` 去空白后必填、最长 40 字符、不含控制字符，全表唯一（ASCII 大小写不敏感），自定义员工不得占用保留名；
+- 自定义员工 `description` 必填、最长 500 字符；内置画师为空时填默认描述；
+- 员工 `agent` 只能是 `claude/codex/pi/omp`，空值内置画师默认 `codex`、自定义员工默认 `claude`；`effort` 沿用等级校验，空值默认 `none`。
 
 未知字段必须报错并指出字段名，不能静默忽略。文件缺失时使用内置默认；文件存在但非法时直接报错，不带着错误配置运行。
 
-`weeco config init` 生成最小模板，`weeco config check` 输出解析后的等级、候选和实际模型。
+`weeco config init` 生成最小模板，`weeco config check` 输出解析后的等级、候选、实际模型和 `employees` 列表（含内置画师标记与描述）；`weeco config show --json` 同时返回 `employees`。
 
 ### 命令行
 
@@ -390,12 +429,13 @@ weeco config check
 weeco policy show
 weeco start --name checker --role "独立核验" --level senior --task /abs/check.md
 weeco start --name coder --role "实现后端" --level mid --model <中级模型名> --task /abs/backend.md
+weeco start --name xiaoming --role 小明 --task /abs/employee.md
 weeco start --name illustrator --role artist --task /abs/poster-brief.md
 weeco accept checker --turn 2 --result pass --file /abs/accept-note.txt
 weeco status --json
 ```
 
-`status` 显示每个成员的等级、角色、实际候选和 agent。`config check` 输出示例：
+`start` 输出用 `employee: <名字>` 标识指定员工，`level` 显示 `-`；`status` 用角色快照、`level=-`、实际 `model` 和 agent 展示成员。`config check` 的等级部分示例：
 
 ```text
 senior: 2 candidates → <资深模型名> (effort=high), <另一个资深模型名> (fallback)
@@ -418,3 +458,5 @@ temp:   1 candidate  → <临时模型名> (effort=low)
 8. 成员不递归招人；负责人不把验收外包给作者。
 9. `idle`、超时、“已完成”文字都不构成验收证据。
 10. 正常关闭必须有匹配当前报告的验收 `pass`；取消结果不能冒充完成。
+11. 指定员工按名字启动；用户点名绝对优先，不可用时必须阻塞，不能静默换成等级员工或其他员工。
+12. 门禁由实际改动、影响和风险决定，不因成员身份或任务类型豁免；交付报告写明每项门禁是否触发及证据。

@@ -143,13 +143,36 @@ var (
 		s.Background(fieldBG), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 	)
-	artistCard = s.Of(
-		s.Width(s.Fill), s.MinHeight(54), s.Direction(s.Horizontal), s.Align(s.Center),
-		s.Padding(0, 14), s.Gap(10), s.Radius(12),
+	employeeRow = s.Of(
+		s.Width(s.Fill), s.Direction(s.Vertical), s.Radius(10),
 		s.Background(cardBG), s.BorderWidth(1), s.BorderColor(cardBorder),
+		s.Overflow(s.Clip),
 	)
-	artistTitle   = s.Of(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.NoWrap(true))
-	artistSub     = s.Of(s.FontSize(9.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+	employeeSummary = s.Of(
+		s.Width(s.Fill), s.MinHeight(54), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Padding(0, 14), s.Gap(10),
+		s.Hover(s.Background(hoverRow)),
+	)
+	employeeIdentity = s.Of(s.Direction(s.Vertical), s.Gap(2), s.Grow(1), s.MinWidth(0))
+	employeeName     = s.Of(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text), s.SingleLine(true))
+	employeeDesc     = s.Of(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+	employeeMeta     = s.Of(s.Width(190), s.Direction(s.Vertical), s.Gap(1), s.NoShrink(true))
+	employeeEditor   = s.Of(
+		s.Width(s.Fill), s.Direction(s.Vertical), s.Padding(2, 14, 12, 14), s.Gap(8),
+	)
+	employeeLabel = s.Of(s.FontSize(10.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+	employeeField = s.Of(
+		s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Radius(6),
+		s.Background(fieldBG), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.FontSize(12), s.TextColor(s.Palette.Text),
+	)
+	employeeDeleteButton = s.Of(
+		s.Height(24), s.Padding(0, 8), s.Radius(6), s.Direction(s.Horizontal),
+		s.Align(s.Center), s.Gap(4), s.NoShrink(true),
+		s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.FontSize(11), s.TextColor(dangerFg),
+		s.Hover(s.Background(dangerBG)),
+	)
 	catalogButton = s.Of(
 		s.Height(22), s.Padding(0, 8), s.Radius(5), s.Background(s.Transparent),
 		s.BorderWidth(0), s.FontSize(11), s.TextColor(s.Palette.Accent),
@@ -172,7 +195,7 @@ func (a *App) membersPage() {
 				a.configNotices()
 				a.levelGrid()
 				a.levelEditor()
-				a.artistCardView()
+				a.employeeSection()
 			})
 		})
 	})
@@ -216,9 +239,9 @@ func (a *App) levelGrid() {
 			ui.Text("等级梯队").Style(quickStartTitle)
 			ui.Text("4 级 · 按序降级").Style(quickStartHint)
 			ui.Spacer()
-			ui.Show(func() bool { return len(a.problems()) > 0 }, func() {
+			ui.Show(func() bool { return a.levelProblemTotal() > 0 }, func() {
 				ui.Text(func() string {
-					return fmt.Sprintf("⚠ %d 处待修正", len(a.problems()))
+					return fmt.Sprintf("⚠ %d 处待修正", a.levelProblemTotal())
 				}).Style(s.FontSize(10.5), s.TextColor(dangerFg), s.NoShrink(true))
 			})
 		})
@@ -565,12 +588,18 @@ func (a *App) candidateActions(level *levelState, c *candidateState, index, coun
 // agentPopup is the compact Agent picker: a badge, the name and the up/down
 // chevrons, opening the same menu of installed Agents the row always had.
 func (a *App) agentPopup(c *candidateState, narrow bool) {
+	a.agentPopupLabeled(c, narrow, "Agent")
+}
+
+// agentPopupLabeled is agentPopup with a caller-specific accessible name, so
+// an employee's Agent control is not confused with a candidate's.
+func (a *App) agentPopupLabeled(c *candidateState, narrow bool, label string) {
 	style := agentButton
 	if narrow {
 		style = agentButtonTn
 	}
 	btn := ui.Row().Style(style)
-	btn.Label(func() string { return "Agent，" + c.agent.Get() })
+	btn.Label(func() string { return label + "，" + c.agent.Get() })
 	btn.Children(func() {
 		ui.DynamicOn(func() string { return c.agent.Get() }, func(name string) {
 			agentMark(name, 16)
@@ -606,8 +635,8 @@ func (a *App) modelCombo(c *candidateState, narrow, wide, flex bool, label strin
 	var frameStyle s.Attr
 	switch {
 	case flex && narrow:
-		// The artist's controls share one row even at 760: the model takes
-		// what is left, never enough to push the effort button out.
+		// Candidate and employee controls share one row even at 760: the model
+		// takes what is left, never enough to push the effort button out.
 		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(130))
 	case flex:
 		frameStyle = s.Of(fieldBox, s.Grow(1), s.MinWidth(160))
@@ -711,21 +740,25 @@ func (a *App) modelCombo(c *candidateState, narrow, wide, flex bool, label strin
 // effortControl is the segmented control on a desktop window and a compact
 // pop-up on a narrow one, where six segments would not fit beside the model.
 func (a *App) effortControl(c *candidateState, narrow bool) {
-	if narrow {
-		a.effortPopup(c, "")
-		return
-	}
-	a.effortSegments(c)
+	a.effortControlLabeled(c, narrow, "思考强度")
 }
 
-func (a *App) effortSegments(c *candidateState) {
+func (a *App) effortControlLabeled(c *candidateState, narrow bool, label string) {
+	if narrow {
+		a.effortPopup(c, label)
+		return
+	}
+	a.effortSegments(c, label)
+}
+
+func (a *App) effortSegments(c *candidateState, labelPrefix string) {
 	ui.DynamicOn(func() string { return strings.Join(c.efforts.Get(), "\x00") }, func(_ string) {
 		choices := c.efforts.Peek()
 		if len(choices) == 0 {
 			choices = []string{"none"}
 		}
 		parts := ui.SegmentedBase(c.effort)
-		parts.Group.Label("思考强度").Style(effortTrack)
+		parts.Group.Label(labelPrefix).Style(effortTrack)
 		parts.Group.OnChange(func() {
 			c.invalidEffort.Set("")
 			a.settleEdit()
@@ -735,7 +768,7 @@ func (a *App) effortSegments(c *candidateState) {
 				text := effortLabel(value)
 				seg := parts.Segment()
 				seg.Style(effortSegment)
-				seg.Label("思考强度，" + text)
+				seg.Label(labelPrefix + "，" + text)
 				seg.Children(func() {
 					ui.Text(text).Style(effortText)
 				})
@@ -744,8 +777,8 @@ func (a *App) effortSegments(c *candidateState) {
 	})
 }
 
-// effortPopup is the narrow control and the artist's: a small button that
-// opens the same effort levels as a menu.
+// effortPopup is the narrow candidate and employee control: a small button
+// that opens the same effort levels as a menu.
 func (a *App) effortPopup(c *candidateState, labelPrefix string) {
 	label := func() string {
 		if labelPrefix != "" {
@@ -771,54 +804,193 @@ func (a *App) effortPopup(c *candidateState, labelPrefix string) {
 	}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 }
 
-type artistLayout struct {
+// employeeSection is the designated-employee list: the built-in artist
+// first, then custom employees in configuration order. A summary row expands
+// its editor in place; there is no drawer or scrim.
+func (a *App) employeeSection() {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text("指定员工").Style(quickStartTitle)
+			ui.Text("默认不用；负责人按描述或用户点名引入").Style(quickStartHint, s.SingleLine(true))
+			ui.Spacer()
+			ui.Show(func() bool { return a.employeeProblemTotal() > 0 }, func() {
+				ui.Text(func() string {
+					return fmt.Sprintf("%d 处待修正", a.employeeProblemTotal())
+				}).Style(s.FontSize(10.5), s.TextColor(dangerFg), s.NoShrink(true))
+			})
+			add := ui.Button("").Label("添加员工").Style(compactButton)
+			add.OnClick(a.addEmployee)
+			add.Children(func() {
+				ui.Icon(iconPlus).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+				ui.Text("添加员工").Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(s.Palette.Accent), s.NoWrap(true))
+			})
+		})
+		ui.Show(func() bool { return app.EmployeeProblem(a.problems(), -1) != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 2), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconWarning).Style(s.Width(11), s.Height(11), s.TextColor(dangerFg), s.NoShrink(true))
+				ui.Text(func() string { return app.EmployeeProblem(a.problems(), -1) }).
+					Style(s.FontSize(10.5), s.TextColor(dangerFg), s.Grow(1))
+			})
+		})
+		ui.For(a.employees, func(st *employeeState) int { return st.id }, func(st *employeeState) {
+			a.employeeRowView(st)
+		})
+	})
+}
+
+func (a *App) employeeRowView(st *employeeState) {
+	ui.Column().Style(employeeRow).Children(func() {
+		summary := ui.Row().Style(employeeSummary)
+		summary.Label(func() string { return "编辑员工，" + employeeDisplayName(st) })
+		summary.OnClick(func() { a.toggleEmployee(st) })
+		summary.Children(func() {
+			employeeAvatar(st, 30)
+			ui.Column().Style(employeeIdentity).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {
+					ui.Text(func() string { return employeeDisplayName(st) }).
+						Style(employeeName, s.Shrink(1), s.MinWidth(0))
+					ui.Show(func() bool { return st.builtin.Get() != "" }, func() {
+						ui.Text("内置").Style(microBadge, s.Background(infoBG), s.TextColor(infoFg))
+					})
+					ui.Spacer()
+				})
+				ui.Text(func() string { return employeeDescription(st) }).Style(employeeDesc, s.Width(s.Fill))
+			})
+			ui.Column().Style(employeeMeta).Children(func() {
+				ui.DynamicOn(func() string { return st.cand.agent.Get() }, func(agent string) {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4), s.MinWidth(0)).Children(func() {
+						agentMark(agent, 14)
+						ui.Text(agent).Style(agentButtonTx, s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+						ui.Text(func() string { return effortLabel(currentEffortReactive(st.cand)) }).
+							Style(microBadge)
+					})
+				})
+				ui.Text(func() string { return modelLabel(st.cand.model.Get()) }).
+					Style(employeeDesc, s.Width(s.Fill))
+			})
+			ui.Show(func() bool { return a.employeeProblemCount(st) > 0 }, func() {
+				ui.Text(func() string {
+					return fmt.Sprintf("● %d", a.employeeProblemCount(st))
+				}).Style(microBadge, s.Background(dangerBG), s.TextColor(dangerFg))
+			})
+		})
+		ui.Show(func() bool { return st.open.Get() }, func() {
+			a.employeeEditorView(st)
+		})
+	})
+}
+
+// employeeDisplayName and employeeDescription read with Get: every caller is
+// a summary or accessible-label binding, so an edit must update the row at
+// once instead of waiting for an unrelated signal to repaint it.
+func employeeDisplayName(st *employeeState) string {
+	name := strings.TrimSpace(st.name.Get())
+	if name == "" {
+		return "未命名"
+	}
+	return name
+}
+
+func employeeDescription(st *employeeState) string {
+	description := strings.TrimSpace(st.description.Get())
+	if description == "" {
+		return "未填写使用场景"
+	}
+	return description
+}
+
+func employeeAvatar(st *employeeState, size float32) {
+	ui.Box().Style(
+		s.Width(size), s.Height(size), s.Radius(7), s.Background(insetBG),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	).Children(func() {
+		isArtist := st.builtin.Peek() == app.BuiltinArtist
+		if isArtist {
+			ui.Icon(iconBrush).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+			return
+		}
+		ui.Text(func() string {
+			runes := []rune(strings.TrimSpace(st.name.Get()))
+			if len(runes) == 0 {
+				return "?"
+			}
+			return strings.ToUpper(string(runes[0]))
+		}).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+	})
+}
+
+type employeeLayout struct {
 	narrow bool
 	wide   bool
 }
 
-func (a *App) artistCardView() {
-	size := ui.Current().Size()
-	ui.DynamicOn(func() artistLayout {
-		w := size.Get().Width
-		return artistLayout{narrow: w < 860, wide: w >= 1100}
-	}, func(layout artistLayout) {
-		card := ui.Column().Style(artistCard)
-		card.Label("画师卡片")
-		card.Children(func() {
-			ui.Box().Style(
-				s.Width(28), s.Height(28), s.Radius(7), s.Background(insetBG),
-				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-			).Children(func() {
-				ui.Icon(iconBrush).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+func (a *App) employeeEditorView(st *employeeState) {
+	ui.Column().Style(employeeEditor).Children(func() {
+		a.employeeTextField(st, "名称", "员工名称", "name", st.name)
+		a.employeeTextField(st, "使用场景", "什么时候需要这名员工", "description", st.description)
+		size := ui.Current().Size()
+		ui.DynamicOn(func() employeeLayout {
+			w := size.Get().Width
+			return employeeLayout{narrow: w < 860, wide: w >= 1100}
+		}, func(layout employeeLayout) {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				a.agentPopupLabeled(st.cand, layout.narrow, "员工 Agent")
+				a.modelCombo(st.cand, layout.narrow, layout.wide, true, "员工模型", nil)
+				a.effortControlLabeled(st.cand, layout.narrow, "员工思考强度")
 			})
-			ui.Column().Style(s.Gap(1), s.NoShrink(true)).Children(func() {
-				ui.Text("画师").Style(artistTitle)
-				ui.Text("专职插画 · 单候选").Style(artistSub).Tooltip("专职插画，单候选，没有备选")
+		})
+		ui.Show(func() bool { return a.employeeControlProblem(st) != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconWarning).Style(s.Width(11), s.Height(11), s.TextColor(dangerFg), s.NoShrink(true))
+				ui.Text(func() string { return a.employeeControlProblem(st) }).
+					Style(s.FontSize(10.5), s.TextColor(dangerFg), s.Grow(1))
 			})
-			a.agentPopup(a.artist, layout.narrow)
-			a.modelCombo(a.artist, layout.narrow, layout.wide, true, "画师模型", nil)
-			a.effortPopup(a.artist, "画师思考强度")
+		})
+		ui.Show(func() bool { return a.agentAvailabilityNotice(st.cand, true) != "" }, func() {
+			a.agentAvailabilityRow(st.cand, true)
+		})
+		ui.Show(func() bool { return a.catalogNotice(st.cand) != "" }, func() {
+			a.catalogNoticeRowIn(st.cand, true)
+		})
+		ui.Show(func() bool { return st.builtin.Get() == "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+				del := ui.Button("").Label(func() string { return "删除员工 " + employeeDisplayName(st) }).
+					Style(employeeDeleteButton)
+				del.Tooltip("删除员工，可用 ⌘Z 撤销")
+				del.OnClick(func() { a.removeEmployee(st) })
+				del.Children(func() {
+					ui.Icon(iconTrash).Style(s.Width(11), s.Height(11), s.TextColor(dangerFg), s.NoShrink(true))
+					ui.Text("删除").Style(s.FontSize(11), s.TextColor(dangerFg), s.NoWrap(true))
+				})
+			})
 		})
 	})
-	ui.Show(func() bool { return a.agentAvailabilityNotice(a.artist, true) != "" }, func() {
-		a.agentAvailabilityRow(a.artist, true)
-	})
-	ui.Show(func() bool { return a.artistProblem() != "" }, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 4), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Icon(iconWarning).Style(s.Width(11), s.Height(11), s.TextColor(dangerFg))
-			ui.Text(func() string { return a.artistProblem() }).
-				Style(s.FontSize(10.5), s.TextColor(dangerFg), s.Grow(1))
+}
+
+func (a *App) employeeTextField(st *employeeState, label, placeholder, field string, value *ui.Signal[string]) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+		ui.Text(label).Style(employeeLabel)
+		input := ui.TextInputBase(value)
+		input.Placeholder(placeholder).Label(label)
+		input.Style(employeeField)
+		input.OnChange(a.emitState)
+		input.OnSubmit(func() { a.commitEmployeeText(st) })
+		input.OnFocus(func(on bool) {
+			if !on {
+				a.commitEmployeeText(st)
+			}
 		})
-	})
-	ui.Show(func() bool { return a.catalogNotice(a.artist) != "" }, func() {
-		a.catalogNoticeRow(a.artist)
+		ui.Show(func() bool { return a.employeeFieldProblem(st, field) != "" }, func() {
+			ui.Text(func() string { return a.employeeFieldProblem(st, field) }).
+				Style(s.FontSize(10.5), s.TextColor(dangerFg))
+		})
 	})
 }
 
 // agentAvailabilityNotice explains an Agent that detection did not find on
 // this machine, in the place the candidate would start it. It is a warning,
 // not a validation problem: the configuration can still be saved.
-func (a *App) agentAvailabilityNotice(c *candidateState, artist bool) string {
+func (a *App) agentAvailabilityNotice(c *candidateState, employee bool) string {
 	if c == nil {
 		return ""
 	}
@@ -843,26 +1015,38 @@ func (a *App) agentAvailabilityNotice(c *candidateState, artist bool) string {
 	if name == "" {
 		name = app.AgentLabel(id)
 	}
-	if artist {
-		return fmt.Sprintf("未检测到 %s CLI；画师启动会失败。", name)
+	if employee {
+		return fmt.Sprintf("未检测到 %s CLI；这名员工启动时会失败。", name)
 	}
 	return fmt.Sprintf("未检测到 %s CLI；这个候选启动时会失败。", name)
 }
 
-func (a *App) agentAvailabilityRow(c *candidateState, artist bool) {
+func (a *App) agentAvailabilityRow(c *candidateState, employee bool) {
+	left := float32(64)
+	if employee {
+		left = 0
+	}
 	ui.Row().Style(
-		s.Width(s.Fill), s.Padding(0, 12, 5, 64), s.Gap(6), s.Align(s.Center),
+		s.Width(s.Fill), s.Padding(0, 12, 5, left), s.Gap(6), s.Align(s.Center),
 	).Children(func() {
 		ui.Icon(iconWarning).Style(s.Width(11), s.Height(11), s.TextColor(warningFg), s.NoShrink(true))
-		ui.Text(func() string { return a.agentAvailabilityNotice(c, artist) }).Style(
+		ui.Text(func() string { return a.agentAvailabilityNotice(c, employee) }).Style(
 			s.FontSize(10.5), s.TextColor(warningFg), s.Grow(1), s.LineHeight(1.45),
 		)
 	})
 }
 
 func (a *App) catalogNoticeRow(c *candidateState) {
+	a.catalogNoticeRowIn(c, false)
+}
+
+func (a *App) catalogNoticeRowIn(c *candidateState, employee bool) {
+	left := float32(64)
+	if employee {
+		left = 0
+	}
 	ui.Row().Style(
-		s.Width(s.Fill), s.Padding(0, 12, 5, 64), s.Gap(6), s.Align(s.Center),
+		s.Width(s.Fill), s.Padding(0, 12, 5, left), s.Gap(6), s.Align(s.Center),
 	).Children(func() {
 		ui.Icon(iconWarning).Style(
 			s.Width(11), s.Height(11), s.TextColor(warningFg), s.NoShrink(true),
@@ -902,8 +1086,69 @@ func (a *App) dropSide(level *levelState, c *candidateState, after bool) bool {
 	return m.Set && m.Level == level.name && m.ID == c.id && m.After == after
 }
 
-func (a *App) artistProblem() string {
-	return app.ArtistProblem(a.problems())
+// levelProblemTotal counts the problems in the four level sections, so the
+// employee list's own errors do not mark the level ladder.
+func (a *App) levelProblemTotal() int {
+	problems := a.problems()
+	n := 0
+	for _, level := range app.LevelNames {
+		n += app.LevelProblems(problems, level)
+	}
+	return n
+}
+
+// employeeProblemTotal counts every designated-employee problem, including a
+// missing or duplicated built-in artist.
+func (a *App) employeeProblemTotal() int {
+	n := 0
+	for _, problem := range a.problems() {
+		if problem.Level == app.EmployeeScope {
+			n++
+		}
+	}
+	return n
+}
+
+// employeeIndex finds one row's position in the current list. Reading the
+// list subscribes the binding that shows its problems.
+func (a *App) employeeIndex(st *employeeState) int {
+	for i, row := range a.employees.Get() {
+		if row == st {
+			return i
+		}
+	}
+	return -1
+}
+
+func (a *App) employeeProblemCount(st *employeeState) int {
+	index := a.employeeIndex(st)
+	n := 0
+	for _, problem := range a.problems() {
+		if problem.Level == app.EmployeeScope && problem.Candidate == index {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *App) employeeFieldProblem(st *employeeState, field string) string {
+	return app.EmployeeFieldProblem(a.problems(), a.employeeIndex(st), field)
+}
+
+// employeeControlProblem is the inline message for the Agent, model and
+// effort controls, the same place a candidate row shows its problem.
+func (a *App) employeeControlProblem(st *employeeState) string {
+	index := a.employeeIndex(st)
+	for _, problem := range a.problems() {
+		if problem.Level != app.EmployeeScope || problem.Candidate != index {
+			continue
+		}
+		switch problem.Field {
+		case "agent", "effort", "builtin":
+			return problem.Message
+		}
+	}
+	return ""
 }
 
 func (a *App) level(name string) *levelState {

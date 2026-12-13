@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -217,6 +218,9 @@ func TestRealConfigRoundTrip(t *testing.T) {
 		t.Fatalf("defaults have %d levels", len(defaults.Levels))
 	}
 	defaults.Levels["mid"] = []Candidate{{Agent: "codex", Model: "gpt-5.2", Effort: "high"}}
+	defaults.Employees = append(defaults.Employees, Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "sonnet", Effort: "high",
+	})
 	if err := store.Save(defaults); err != nil {
 		t.Fatal(err)
 	}
@@ -230,11 +234,97 @@ func TestRealConfigRoundTrip(t *testing.T) {
 	if got := loaded.Levels["mid"]; len(got) != 1 || got[0].Agent != "codex" || got[0].Model != "gpt-5.2" || got[0].Effort != "high" {
 		t.Errorf("mid = %+v", got)
 	}
+	if got := loaded.Employees; len(got) != 2 || got[0].Builtin != BuiltinArtist ||
+		got[1].Name != "发布负责人" || got[1].Description != "发布前的回归与回滚" {
+		t.Errorf("employees = %+v", got)
+	}
 	if got := store.Validate(loaded); len(got) != 0 {
 		t.Errorf("validate = %+v", got)
 	}
 	if err := store.Save(Config{Levels: map[string][]Candidate{"mid": {}}}); err == nil {
 		t.Errorf("empty level saved")
+	}
+}
+
+func TestRealConfigLoadsLegacyArtistAsEmployee(t *testing.T) {
+	isolateHome(t)
+	path := filepath.Join(os.Getenv("WEECO_HOME"), "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"levels":{"mid":[{"agent":"claude","model":"sonnet","effort":"medium"}]},"artist":{"agent":"pi","model":"pi-model","effort":"low"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := realConfig{}
+	cfg, _, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Employees) != 1 {
+		t.Fatalf("employees = %+v", cfg.Employees)
+	}
+	artist := cfg.Employees[0]
+	if artist.Builtin != BuiltinArtist || artist.Name != "画师" ||
+		artist.Description != "插画、海报、图标等视觉素材" ||
+		artist.Agent != "pi" || artist.Model != "pi-model" || artist.Effort != "low" {
+		t.Errorf("legacy artist = %+v", artist)
+	}
+
+	// Saving the migrated configuration writes employees and drops artist.
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Artist    json.RawMessage `json:"artist"`
+		Employees []struct {
+			Builtin string `json:"builtin"`
+			Name    string `json:"name"`
+			Agent   string `json:"agent"`
+		} `json:"employees"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(parsed.Artist)) != 0 {
+		t.Errorf("legacy artist still written: %s", parsed.Artist)
+	}
+	if len(parsed.Employees) != 1 || parsed.Employees[0].Builtin != BuiltinArtist ||
+		parsed.Employees[0].Name != "画师" || parsed.Employees[0].Agent != "pi" {
+		t.Errorf("employees JSON = %+v", parsed.Employees)
+	}
+}
+
+func TestRealConfigRejectsInvalidEmployeesWithoutWriting(t *testing.T) {
+	isolateHome(t)
+	path := filepath.Join(os.Getenv("WEECO_HOME"), "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := []byte(`{"levels":{"mid":[{"agent":"claude","model":"","effort":"medium"}]},"employees":[{"builtin":"artist","name":"画师","description":"插画、海报、图标等视觉素材","agent":"codex","model":"","effort":"none"}]}`)
+	if err := os.WriteFile(path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := realConfig{}
+	cfg, _, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Employees = append(cfg.Employees, Employee{Name: "", Description: "", Agent: "claude", Effort: "none"})
+	if err := store.Save(cfg); err == nil {
+		t.Fatal("invalid employee list was saved")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("invalid save changed the file:\n%s", after)
 	}
 }
 
@@ -265,6 +355,11 @@ func TestRealConfigSavePreservesWorkflow(t *testing.T) {
 			CodeGC     string   `json:"code_gc"`
 			StopBefore []string `json:"stop_before"`
 		} `json:"workflow"`
+		Employees []struct {
+			Builtin string `json:"builtin"`
+			Name    string `json:"name"`
+		} `json:"employees"`
+		Artist json.RawMessage `json:"artist"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatal(err)
@@ -273,6 +368,74 @@ func TestRealConfigSavePreservesWorkflow(t *testing.T) {
 		parsed.Workflow.CodeGC != "always" ||
 		strings.Join(parsed.Workflow.StopBefore, ",") != "生产发布" {
 		t.Fatalf("workflow not preserved: %+v", parsed.Workflow)
+	}
+	if len(parsed.Employees) != 1 || parsed.Employees[0].Builtin != BuiltinArtist || parsed.Employees[0].Name != "画师" {
+		t.Errorf("employees not written: %+v", parsed.Employees)
+	}
+	if len(bytes.TrimSpace(parsed.Artist)) != 0 {
+		t.Errorf("legacy artist written: %s", parsed.Artist)
+	}
+}
+
+func TestRealConfigEmployeeEditPreservesWorkflow(t *testing.T) {
+	isolateHome(t)
+	path := filepath.Join(os.Getenv("WEECO_HOME"), "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := []byte(`{"workflow":{"prototype":"never","code_gc":"always","stop_before":["生产发布"]},"levels":{"mid":[{"agent":"claude","model":"sonnet","effort":"medium"}]},"employees":[{"builtin":"artist","name":"画师","description":"插画、海报、图标等视觉素材","agent":"codex","model":"","effort":"none"}]}`)
+	if err := os.WriteFile(path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := realConfig{}
+	cfg, _, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Employees[0].Description = "插画、海报、图标与品牌视觉"
+	cfg.Employees = append(cfg.Employees, Employee{
+		Name: "发布负责人", Description: "发布前的回归与回滚", Agent: "claude", Model: "sonnet", Effort: "high",
+	})
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Workflow *struct {
+			Prototype  string   `json:"prototype"`
+			CodeGC     string   `json:"code_gc"`
+			StopBefore []string `json:"stop_before"`
+		} `json:"workflow"`
+		Employees []struct {
+			Builtin     string `json:"builtin"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"employees"`
+		Artist json.RawMessage `json:"artist"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Workflow == nil || parsed.Workflow.Prototype != "never" ||
+		parsed.Workflow.CodeGC != "always" ||
+		strings.Join(parsed.Workflow.StopBefore, ",") != "生产发布" {
+		t.Fatalf("workflow not preserved after an employee edit: %+v", parsed.Workflow)
+	}
+	if len(parsed.Employees) != 2 {
+		t.Fatalf("employees not written: %+v", parsed.Employees)
+	}
+	if parsed.Employees[0].Builtin != BuiltinArtist ||
+		parsed.Employees[0].Description != "插画、海报、图标与品牌视觉" ||
+		parsed.Employees[1].Name != "发布负责人" {
+		t.Errorf("employee edits not written: %+v", parsed.Employees)
+	}
+	if len(bytes.TrimSpace(parsed.Artist)) != 0 {
+		t.Errorf("legacy artist written: %s", parsed.Artist)
 	}
 }
 

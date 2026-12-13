@@ -14,7 +14,7 @@ import (
 
 type runtimeFixture struct {
 	home, root, state, task, result string
-	claudeDir                       string
+	bin, claudeDir                  string
 }
 
 type runtimeMemberSnapshot struct {
@@ -61,8 +61,8 @@ type runtimeSnapshot struct {
 
 func setupRuntime(t *testing.T) runtimeFixture {
 	t.Helper()
-	f := runtimeFixture{home: t.TempDir(), root: t.TempDir(), state: filepath.Join(t.TempDir(), "herdr.json"), claudeDir: t.TempDir()}
-	bin := t.TempDir()
+	f := runtimeFixture{home: t.TempDir(), root: t.TempDir(), state: filepath.Join(t.TempDir(), "herdr.json"), bin: t.TempDir(), claudeDir: t.TempDir()}
+	bin := f.bin
 	_, source, _, _ := runtime.Caller(0)
 	fakeSource := filepath.Join(filepath.Dir(source), "testdata", "fakeherdr", "main.go")
 	cmd := exec.Command("go", "build", "-o", filepath.Join(bin, "herdr"), fakeSource)
