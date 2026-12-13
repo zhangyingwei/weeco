@@ -301,7 +301,7 @@ weeco status --run RUN_ID
 - 报告轮次不符：成员按自己收到的明确 turn 报告；过期结果不能改成最新轮次补报。
 - 需要用户决定：负责人只暂停依赖该决定的工作，保留相关成员，其余已授权工作可以继续。
 
-v0.13.1 的自动回归、race 检查、静态检查与构建结果以根 README「开发与验证」和仓库 CI 记录为准，本页不重复声明；本次仅统一术语与文档，未改变成员行为。自定义员工的启动、配置可见、报告、验收与关闭链路已在真实 Herdr 环境用 OMP 冒烟；另用小型 Go 修复任务验证了实现、隐藏验收、独立核对与返工闭环。等级、候选失败转移、画师、`accept`、`send` 投递确认与 `close` 的 run 结束提示仍主要只在 fake Herdr 测试桩上验证；`status --wait` 超时、多成员 close 和运行锁并发同样只有 fake Herdr 覆盖。画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。v0.11.0 的真实 Herdr 验证仍可作为基础参考：用 Python + Vue 记事本项目验证了 Claude 成员的主要协作流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复。前端成员当时因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是全部成员正常提交。以上为文档自述：日期、机器、命令与原始输出未留存，仓库内无法复核。
+v0.13.2 的自动回归、race 检查、静态检查与构建结果以根 README「开发与验证」和仓库 CI 记录为准，本页不重复声明。v0.13.2 已在真实 Herdr 环境用贪吃蛇 HTML 项目验证 `start → report → 独立核对 → accept fail → send 返工 → accept pass 自动关闭 → run completed → workspace 自动关闭` 主路径；`finish` 重试与 `close --cancel` 路径目前由自动化测试（fake Herdr）覆盖。自定义员工的启动、配置可见、报告、验收与关闭链路已在 v0.13.0 真实 Herdr 环境用 OMP 冒烟；另用小型 Go 修复任务验证了实现、隐藏验收、独立核对与返工闭环。等级、候选失败转移、画师、`send` 投递确认、`status --wait` 超时、多成员并发关闭和运行锁并发仍主要只在 fake Herdr 测试桩上验证。画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。v0.11.0 的真实 Herdr 验证仍可作为基础参考：用 Python + Vue 记事本项目验证了 Claude 成员的主要协作流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复。前端成员当时因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是全部成员正常提交。以上为文档自述：日期、机器、命令与原始输出未留存，仓库内无法复核。
 
 真实测试暴露并修复了两个审批相关问题：成员上报曾被 auto 分类器判为缺少授权；成员 pane 停在模态提示时 herdr 仍报告 prompt 成功。现在 Claude 成员以 `bypassPermissions` 启动并挂 PreToolUse guard，Codex 使用 `workspace-write` 沙箱，PI 使用 `tool_call` guard；`send` 会等待成员真正进入 `working`。Claude/PI/OMP 的 guard 是护栏，脚本混淆或解释器内删除仍可能绕过；Codex 的沙箱限制写入范围。测试时必须写清成员可操作范围；小样本也不代表所有任务质量已获证明。
 

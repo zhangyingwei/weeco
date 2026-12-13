@@ -1,5 +1,20 @@
 # Weeco 更新记录
 
+## 1.1.2
+
+### 成员验收与收尾流程
+
+- `accept --result pass` 记录验收结论后立即自动关闭成员；`pass` 为该成员终态，之后禁止 `send`、`report` 或复用，避免验收通过后遗留未关闭成员。
+- `accept --result fail` 保持成员打开，继续通过 `send` 发起返工轮。
+- 新增 `weeco finish` 命令，用于关闭残留的已验收成员并重试 workspace 清理；存在 running/pending/fail 成员时拒绝执行。
+- 统一由 `finalizeRun` 收尾团队 run：仅当全部成员关闭且 weeco 自建 workspace 清理完成后才标记 run 结束，区分 `outcome`（`completed` / `canceled`）；清理失败时保留 `cleanup_error` 与打开状态供重试。
+- `status` 新增 `outcome`、`pending_close` 与 `cleanup_error` 字段；存在已验收未关闭（accepted-open）成员时，`start` 会拒绝在当前 run 中启动新成员。
+- 同步更新负责人 Skill 与文档。
+
+### 验证
+
+- 真实 Herdr 环境用贪吃蛇 HTML 项目验证了 `start → report → 独立核对 → accept fail → send 返工 → accept pass 自动关闭 → run completed → workspace 自动关闭` 主路径；`finish` 重试与 `close --cancel` 路径由自动化测试覆盖。
+
 ## 1.1.1
 
 ### 文案修正
