@@ -112,21 +112,21 @@ weeco start --name ... --role ... \
 
 - 按交付成果、依赖、并行机会和能力分工，不按领域预设岗位，不设固定人数上限；简单任务负责人 + 1 名成员，复杂任务只在分工有收益时加人，负责人可承担具体工作。
 
-### 等级员工与指定员工
+### 等级员工与自定义员工
 
-默认团队只用内置等级员工：`senior`、`mid`、`junior`、`temp`。`--role` 命中全局配置 `employees` 中的员工名字时按指定员工启动；未命中仍按等级成员启动，`--role` 作为角色说明。
+默认团队只用内置等级员工：`senior`、`mid`、`junior`、`temp`。`--role` 命中全局配置 `employees` 中的员工名字时按自定义员工启动；未命中仍按等级成员启动，`--role` 作为角色说明。
 
 - 等级：`senior` 用于需求模糊、跨模块、根因定位、方案设计、高风险验收与代码清理审计；`mid` 用于边界清晰的常规实现与审查；`junior` 用于机械、单文件、规则明确的修改；`temp` 用于一次性探查；未指定用 `policy.default_level`。
-- 指定员工：全局配置 `employees` 中的专业员工，按名字调用；字段只有 `name`、`description`（什么场景需要他）、`agent`、`model`、`effort`，没有 key、内部 ID、Profile、工作类型或权限开关。用 `--role <员工名>` 启动；员工模式只有一个候选，拒绝 `--agent`/`--level`/`--model`，要改资源就改配置。
-- 主动引入：负责人可根据 `description` 和当前任务直接决定使用某名指定员工，不需要用户确认；引入前确认该员工存在且其 Agent 已安装（`weeco config check`、`weeco agents`）。
-- 用户点名绝对优先：用户明确要求某名指定员工时必须优先使用。负责人认为这次不需要该员工，或发现该员工不可用，先和用户二次确认；用户坚持使用就必须用。
+- 自定义员工（含内置画师）：全局配置 `employees` 中的非等级员工，按名字调用。用户新增的员工字段只有 `name`、`description`（什么场景需要他）、`agent`、`model`、`effort`，没有 key、内部 ID、Profile、工作类型或权限开关；内置画师额外有固定的 `builtin: "artist"` 标记。用 `--role <员工名>` 启动；员工模式只有一个候选，拒绝 `--agent`/`--level`/`--model`，要改资源就改配置。
+- 主动引入：负责人可根据 `description` 和当前任务直接决定使用某名自定义员工，不需要用户确认；引入前确认该员工存在且其 Agent 已安装（`weeco config check`、`weeco agents`）。
+- 用户点名绝对优先：用户明确要求某名自定义员工时必须优先使用。负责人认为这次不需要该员工，或发现该员工不可用，先和用户二次确认；用户坚持使用就必须用。
 - 不可用不得静默替换：配置里找不到、Agent 未安装或配置非法时，阻塞并让用户修复配置/安装；负责人主动想用但不可用时，明确告诉用户并让用户选择“修复后使用”还是“明确同意改用等级员工”，不能悄悄换成等级员工或其他员工。
 - 名字：允许修改；已有成员保留启动时的 `Role` 快照，改名只影响之后的 `start`。用户点名时先用 `weeco config check` 或 `weeco config show --json` 确认当前名字，不要靠猜测。
-- 生命周期：指定员工与等级员工使用同一套 `start → 任务 → report → accept → close`，没有流程豁免；负责人主动引入或用户点名后仍按实际任务写任务文件，指定员工不自动获得验收、关闭、招募权限。
+- 生命周期：自定义员工与等级员工使用同一套 `start → 任务 → report → accept → close`，没有流程豁免；负责人主动引入或用户点名后仍按实际任务写任务文件，自定义员工不自动获得验收、关闭、招募权限。
 - 画师：内置画师是 `employees` 中唯一 `builtin: "artist"` 的员工，不能删除，名字可改；`--role artist` / `--role 画师` 仍兼容，启动前确认其 Agent 已安装（`weeco agents`），未安装先改配置或说明阻塞。精确文字、二维码、图表交 `junior` 合成。
 - 语言：文档、报告、提交信息与面向用户说明用 `policy.language`；代码、命令和项目既有文档保持原语言。
 - 文件落盘：项目代码、文档、设计、原型放项目内；**任务文件、成员报告、验收备注、GC 日志与探针等过程文件放系统临时目录（如 `/tmp/weeco-<slug>/`）**，避免污染项目 Git 工作区。CLI 只自动快照 `--task` 指向的任务文件、`report` 提交的报告和 `accept` 的验收备注到 `~/.weeco/runs/<id>/`；GC 日志、探针、命令输出等其他过程文件不会被快照，需要留存时写进报告或自己保存。任务引用的共享材料须在项目或 run 目录有可读副本。
-- 任务文件必备项：目标、等级或指定员工、边界、原始材料位置、负责产物或文件（共享工作区写明归属）、依赖、交付位置、执行上限、核验标准（UI 任务另写原型路径或 UI 验收标准）。
+- 任务文件必备项：目标、等级或自定义员工、边界、原始材料位置、负责产物或文件（共享工作区写明归属）、依赖、交付位置、执行上限、核验标准（UI 任务另写原型路径或 UI 验收标准）。
 - 运行与安全：成员须为真实 Herdr pane，缺 `herdr` 或 Agent CLI 时说明阻塞，不把单会话模拟成团队。成员以最大权限启动（Claude `bypassPermissions` + PreToolUse guard / PI·OMP 最大权限 + `tool_call` guard / Codex `workspace-write` 沙箱）；启动 Claude 前自动写工作目录与 worktree 主检出根信任记录。guard 仅覆盖 Bash 不覆盖文件写入工具，不得通过 `send` 要求成员绕过。
 
 ### 协作命令
@@ -149,7 +149,7 @@ weeco policy show
 ```
 
 - 首次 `start` 自动建 run，记录 run ID，跨 run 定位加 `--run ID`。普通成员推荐 `--level`/`--model` 在全局 `levels` 中选候选（只传 `--agent` 走兼容直选，允许 `claude|codex|pi|omp`）；`--replace` 仅在明确替换同名成员时使用。
-- `--role` 先按 `employees[].name` 精确匹配（去首尾空白，ASCII 大小写不敏感），命中按指定员工单候选启动并拒绝 `--agent`/`--level`/`--model`；`--role artist`/`画师` 始终指向内置画师；都未命中才按等级成员解析。不新增 `--work-type`、`--employee` 或工作类型标签。
+- `--role` 先按 `employees[].name` 精确匹配（去首尾空白，ASCII 大小写不敏感），命中按自定义员工单候选启动并拒绝 `--agent`/`--level`/`--model`；`--role artist`/`画师` 始终指向内置画师；都未命中才按等级成员解析。不新增 `--work-type`、`--employee` 或工作类型标签。
 - **run 生命周期**：关闭 run 中最后一个未关闭成员会自动结束该 run（`close` 输出 `run closed; next start creates a new run` 并给出保留的 run 目录）；之后的 `start` 不会复用已结束的 run，而是新建 run。需要留在同一 run 内继续派活时，先 `start` 新成员再关闭已验收成员；worktree 场景的新 run 必须重新显式传入 `--dir` 和 `--team-pane`。若 owned workspace 清理失败，`close` 返回非零并提示 `close incomplete: ... workspace cleanup failed ... retry close`；run 保持未关闭并保留 layout，重试 `close` 即可继续清理。
 - `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。`send` 时成员仍在 `working` 会被拒绝，先等报告或检查 tab。发送后未确认进入新 turn 时，`send` 返回未确认错误并保留新 turn（不把旧完成当新完成），`status` 显示该成员 `delivery: pending`；重试前先检查成员 pane。
 - **等待报告（硬性）**：`start`/`send` 之后，负责人必须用 `status --wait` 等到本轮所有预期报告或阻塞到齐。`status --wait` 默认超时取 `policy.wait_timeout_s`（可 `--timeout SEC` 临时覆盖），但超时只表示这一次没等到：核对状态后必须重新执行 `status --wait`，不能结束回合改为“等待成员主动汇报”。正常 `report` 不会通知负责人 pane，只有 `send lead` 会；`idle`、无输出、超时均不代表完成。超时退出码保持 0，机器可读信号是 JSON 的 `reason: timeout`（文本输出的 `reason:` 行），不新增失败退出码或 flag。

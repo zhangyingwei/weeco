@@ -204,7 +204,7 @@ type Member struct {
 
 说明：
 
-- `Role / Level / Model / Effort`：等级成员记录启动时的角色文本、等级与实际候选；指定员工把启动时的员工名字快照写入 `Role`，`Level` 为空，`Model`/`Effort` 来自 `employees` 中的单候选。成员记录没有 Profile、工作类型或权限字段。
+- `Role / Level / Model / Effort`：等级成员记录启动时的角色文本、等级与实际候选；自定义员工把启动时的员工名字快照写入 `Role`，`Level` 为空，`Model`/`Effort` 来自 `employees` 中的单候选。成员记录没有 Profile、工作类型或权限字段。
 - `Attempts`：每次候选尝试的 agent、model、effort、错误和时间。
 - `Verdict` 为 `pass` 或 `fail`，绑定 `AcceptedTurn` 和 `AcceptedRev`；与当前 turn/revision 不一致时验收过期。
 - 缺少 `TabID` 的成员使用 pane 关闭路径。
@@ -269,7 +269,7 @@ writer  state=submitted live=idle turn=2 level=mid model=... role=写作 tab=w2:
 - Codex 使用原生 `workspace-write` 沙箱；额外允许写 `~/.weeco/runs` 以便上报。
 - guard 是护栏，不是完整沙箱；脚本混淆和文件写入工具不保证被拦截。
 
-## 9. 等级、指定员工与配置
+## 9. 等级、自定义员工与配置
 
 配置优先级：
 
@@ -403,7 +403,7 @@ weeco accept [ALIAS] --turn N --result pass|fail --file NOTE [--run ID]
 | `internal/commands/team_pane_test.go` | `--team-pane` / 借用 workspace |
 | `internal/commands/workspace_test.go` | owned workspace、每成员 tab、清理、无 TabID 的 pane 成员、替换 |
 | `internal/commands/start_level_test.go` | 等级、模型、候选转移 |
-| `internal/commands/start_employee_test.go` | 指定员工与内置画师、拒绝 flag、单候选失败、角色快照 |
+| `internal/commands/start_employee_test.go` | 自定义员工与内置画师、拒绝 flag、单候选失败、角色快照 |
 | `internal/assets/files/skills/weeco/` | 负责人 Skill 和成员提示 |
 | `docs/weeco-quickstart.md`、`README.md`、`docs/weeco-team-model.md` | 使用说明和团队模型 |
 

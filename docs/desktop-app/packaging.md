@@ -82,9 +82,9 @@ App 侧读取顺序固定：
 ```json
 {
   "schema": 1,
-  "appVersion": "1.1.0",
-  "cliVersion": "0.13.0",
-  "skillsVersion": "0.13.0",
+  "appVersion": "1.1.1",
+  "cliVersion": "0.13.1",
+  "skillsVersion": "0.13.1",
   "skillsHash": "<构建时计算的 64 位十六进制>"
 }
 ```
@@ -95,9 +95,9 @@ App 侧读取顺序固定：
 
 | 名称 | 来源 | 当前值 |
 |---|---|---|
-| App 版本 | `desktop/mygo.json` 的 `version` | `1.1.0`（App v1） |
-| CLI 版本 | 仓库根 `VERSION` 文件；同时必须等于 `internal/commands/root.go` 的默认 `Version` | `0.13.0` |
-| 技能版本 | 随 CLI 同一次提交发布，取 CLI 版本 | `0.13.0` |
+| App 版本 | `desktop/mygo.json` 的 `version` | `1.1.1`（App v1） |
+| CLI 版本 | 仓库根 `VERSION` 文件；同时必须等于 `internal/commands/root.go` 的默认 `Version` | `0.13.1` |
+| 技能版本 | 随 CLI 同一次提交发布，取 CLI 版本 | `0.13.1` |
 | 技能哈希 | `SKILL.md` + `member-prompt.md` + `weeco-gc.md` 的确定性 SHA-256 | 构建时计算 |
 
 独立 CLI release 不再是产品入口：CLI 与技能随 App 发布，`desktop-v*` release 是唯一的用户安装/升级渠道；`VERSION` 仍用于 App 内置 CLI 的版本标识。
@@ -126,8 +126,8 @@ go tool mygo build -platform darwin/universal,windows/amd64,windows/arm64,linux/
 
 | 平台 | 产物（`desktop/build/<target>/`） | 说明 |
 |---|---|---|
-| `darwin/universal` | `Weeco.app`、`weeco-1.1.0.dmg` | 需要 macOS 做签名与 DMG；未配置签名时 ad hoc |
-| `windows/amd64` | `Weeco.exe` + 资源、`weeco-setup-1.1.0-amd64.exe` | 安装包需要 NSIS；macOS 上无 NSIS 时只出绿色版 |
+| `darwin/universal` | `Weeco.app`、`weeco-1.1.1.dmg` | 需要 macOS 做签名与 DMG；未配置签名时 ad hoc |
+| `windows/amd64` | `Weeco.exe` + 资源、`weeco-setup-1.1.1-amd64.exe` | 安装包需要 NSIS；macOS 上无 NSIS 时只出绿色版 |
 | `windows/arm64` | 同上 | 同上 |
 | `linux/amd64` | `weeco` + 资源、`.tar.gz`（含 App 安装脚本）、`.deb`、`.rpm`、PKGBUILD | `linux.webview=false`，只依赖 GTK4 |
 | `linux/arm64` | 同上 | 交叉编译；未做真机启动 |
@@ -182,7 +182,7 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 }
 ```
 
-- `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.1.0`，不会与旧 CLI 标签（`v0.12.x`）混淆；MyGo 通过 prefix 找最新的桌面 release。独立 CLI release 已停发，CLI 随 App 发布。
+- `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.1.1`，不会与旧 CLI 标签（`v0.12.x`）混淆；MyGo 通过 prefix 找最新的桌面 release。独立 CLI release 已停发，CLI 随 App 发布。
 - **普通构建不需要私钥**：没有 `MYGO_UPDATER_PRIVATE_KEY`（或仓库外的 `updates.privateKey`）时，`mygo build` 输出 `Not signing an update: set MYGO_UPDATER_PRIVATE_KEY or updates.privateKey`，仍正常产出 App、DMG、Windows 安装包、Linux 包；只是不产签名更新归档。`make desktop-build` / `make desktop-dist` 因此可离线复现。
 - 发布构建：设置 `MYGO_UPDATER_PRIVATE_KEY`（CI secret）后执行 `go tool mygo build -platform ... -upload`，生成签名归档、`update-<target>.json`、delta，并上传到该版本 GitHub release（草稿）或 `updates.s3` 桶。
 - 历史条件（1.0.0 发布前）：仓库没有 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“还没有可用的桌面版本（UPD-404）”。`desktop-v1.0.0`、`desktop-v1.0.1`、`desktop-v1.0.2`、`desktop-v1.1.0` 均已发布并带 `update-*.json`，当前读者不应再把 UPD-404 当成现状。

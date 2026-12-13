@@ -804,14 +804,14 @@ func (a *App) effortPopup(c *candidateState, labelPrefix string) {
 	}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 }
 
-// employeeSection is the designated-employee list: the built-in artist
-// first, then custom employees in configuration order. A summary row expands
+// employeeSection is the custom-employee list: the built-in artist first,
+// then user-added employees in configuration order. A summary row expands
 // its editor in place; there is no drawer or scrim.
 func (a *App) employeeSection() {
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Text("指定员工").Style(quickStartTitle)
-			ui.Text("默认不用；负责人按描述或用户点名引入").Style(quickStartHint, s.SingleLine(true))
+			ui.Text("自定义员工").Style(quickStartTitle)
+			ui.Text("含内置画师；默认不用，负责人按描述或用户点名引入").Style(quickStartHint, s.SingleLine(true))
 			ui.Spacer()
 			ui.Show(func() bool { return a.employeeProblemTotal() > 0 }, func() {
 				ui.Text(func() string {
@@ -1097,7 +1097,7 @@ func (a *App) levelProblemTotal() int {
 	return n
 }
 
-// employeeProblemTotal counts every designated-employee problem, including a
+// employeeProblemTotal counts every custom-employee problem, including a
 // missing or duplicated built-in artist.
 func (a *App) employeeProblemTotal() int {
 	n := 0

@@ -150,7 +150,7 @@ function renderEmployees() {
       <button id="edit-${e.uid}" class="employee-trigger" data-expand-employee="${e.uid}" aria-expanded="${ui.expanded.has(e.uid)}" aria-controls="detail-${e.uid}" aria-label="编辑${esc(e.label)}">${icon('right')}<span class="employee-identity"><span class="employee-name"><span id="name-${e.uid}">${esc(e.label || '未命名')}</span>${e.builtin ? '<span class="builtin" title="可编辑，不可删除">内置</span>' : ''}</span><span id="alias-${e.uid}" class="employee-alias">${esc(e.key)}</span></span></button>
       ${e.builtin === 'artist' ? fixedMeta() : modelButton(e,e.label) + effortSelect(e,e.label)}${moreButton(`more-${e.uid}`,`data-employee-menu="${e.uid}"`,`${e.label}选项`)}
     </div>
-    <div id="detail-${e.uid}" class="employee-detail"${ui.expanded.has(e.uid) ? '' : ' hidden'}><div class="employee-fields">${employeeField(e,'label','名称')}${employeeField(e,'key','别名','用于指定员工，需保持唯一。')}${employeeField(e,'description','职责')}</div>${e.builtin === 'artist' ? '<p class="field-help fixed-note">画师由 weeco 固定使用 Codex 与 CLI 默认模型；等级与模型不适用于画师。</p>' : ''}${renderAccess(e)}</div>
+    <div id="detail-${e.uid}" class="employee-detail"${ui.expanded.has(e.uid) ? '' : ' hidden'}><div class="employee-fields">${employeeField(e,'label','名称')}${employeeField(e,'key','别名','用于按名字调用员工，需保持唯一。')}${employeeField(e,'description','职责')}</div>${e.builtin === 'artist' ? '<p class="field-help fixed-note">画师由 weeco 固定使用 Codex 与 CLI 默认模型；等级与模型不适用于画师。</p>' : ''}${renderAccess(e)}</div>
   </article>`).join('');
 }
 function permissionSelect(profile,key,label,values) {

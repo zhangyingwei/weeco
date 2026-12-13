@@ -395,7 +395,7 @@ func TestMembersLevelCardsSwitchLevels(t *testing.T) {
 			t.Fatalf("level card %q missing; texts %q", text, tt.Texts())
 		}
 	}
-	if !tt.HasText("等级梯队") || !tt.HasText("指定员工") || !tt.HasText("默认不用；负责人按描述或用户点名引入") {
+	if !tt.HasText("等级梯队") || !tt.HasText("自定义员工") || !tt.HasText("含内置画师；默认不用，负责人按描述或用户点名引入") {
 		t.Fatalf("member sections missing; texts %q", tt.Texts())
 	}
 	if !tt.HasText("高级，2 个候选") || !tt.HasText("常规，1 个候选") {
@@ -885,7 +885,7 @@ func TestMembersEmployeeListShowsBuiltinFirstAndCollapses(t *testing.T) {
 	click(t, tt, "成员")
 	scroll(t, tt, 1400)
 	tt.Frame()
-	for _, text := range []string{"指定员工", "画师", "内置", "发布负责人", "发布前的回归与回滚", "文档员", "未填写使用场景", "默认"} {
+	for _, text := range []string{"自定义员工", "画师", "内置", "发布负责人", "发布前的回归与回滚", "文档员", "未填写使用场景", "默认"} {
 		if !tt.HasText(text) {
 			t.Errorf("employee list text %q missing; texts %q", text, tt.Texts())
 		}
@@ -1292,7 +1292,7 @@ func TestEmployeeSectionStructureInDarkMode(t *testing.T) {
 	scroll(t, tt, 1400)
 	click(t, tt, "编辑员工，发布负责人")
 	tt.Frame()
-	for _, text := range []string{"指定员工", "发布负责人", "员工模型", "员工思考强度，高"} {
+	for _, text := range []string{"自定义员工", "发布负责人", "员工模型", "员工思考强度，高"} {
 		if !tt.HasText(text) {
 			t.Errorf("dark employee structure %q missing; texts %q", text, tt.Texts())
 		}
@@ -1363,7 +1363,7 @@ func TestMembersLevelCardsExplainTheWork(t *testing.T) {
 	_, tt := open(t, m)
 
 	click(t, tt, "成员")
-	for _, text := range []string{"复杂 · 跨模块", "日常 · 单模块", "机械 · 单文件", "一次性 · 快速", "指定员工", "默认不用；负责人按描述或用户点名引入"} {
+	for _, text := range []string{"复杂 · 跨模块", "日常 · 单模块", "机械 · 单文件", "一次性 · 快速", "自定义员工", "含内置画师；默认不用，负责人按描述或用户点名引入"} {
 		if !tt.HasText(text) {
 			t.Errorf("level scene %q missing; texts %q", text, tt.Texts())
 		}

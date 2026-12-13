@@ -36,7 +36,7 @@ type levelState struct {
 	rows *ui.Signal[[]*candidateState]
 }
 
-// employeeState is one row of the designated-employee list: the built-in
+// employeeState is one row of the custom-employee list: the built-in
 // artist or a custom employee. Agent, model and effort reuse candidateState
 // so an employee row shares the candidate controls.
 type employeeState struct {
