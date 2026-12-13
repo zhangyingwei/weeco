@@ -7,7 +7,7 @@ import (
 )
 
 // Version is overridden by the build.
-var Version = "0.12.3"
+var Version = "0.13.0"
 
 const usageText = `weeco: a Skill and real Herdr agents for one team
 
