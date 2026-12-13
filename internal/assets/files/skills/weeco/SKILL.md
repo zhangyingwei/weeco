@@ -122,7 +122,7 @@ weeco start --name ... --role ... \
 - 用户点名绝对优先：用户明确要求某名自定义员工时必须优先使用。负责人认为这次不需要该员工，或发现该员工不可用，先和用户二次确认；用户坚持使用就必须用。
 - 不可用不得静默替换：配置里找不到、Agent 未安装或配置非法时，阻塞并让用户修复配置/安装；负责人主动想用但不可用时，明确告诉用户并让用户选择“修复后使用”还是“明确同意改用等级员工”，不能悄悄换成等级员工或其他员工。
 - 名字：允许修改；已有成员保留启动时的 `Role` 快照，改名只影响之后的 `start`。用户点名时先用 `weeco config check` 或 `weeco config show --json` 确认当前名字，不要靠猜测。
-- 生命周期：自定义员工与等级员工使用同一套 `start → 任务 → report → accept → close`，没有流程豁免；负责人主动引入或用户点名后仍按实际任务写任务文件，自定义员工不自动获得验收、关闭、招募权限。
+- 生命周期：自定义员工与等级员工使用同一套 `start → 任务 → report → accept`；`accept pass` 记录验收并立即关闭成员，之后禁止 `send`/新报告，成员不可复用；`accept fail` 后才用 `send` 返工。没有流程豁免；负责人主动引入或用户点名后仍按实际任务写任务文件，自定义员工不自动获得验收、关闭、招募权限。
 - 画师：内置画师是 `employees` 中唯一 `builtin: "artist"` 的员工，不能删除，名字可改；`--role artist` / `--role 画师` 仍兼容，启动前确认其 Agent 已安装（`weeco agents`），未安装先改配置或说明阻塞。精确文字、二维码、图表交 `junior` 合成。
 - 语言：文档、报告、提交信息与面向用户说明用 `policy.language`；代码、命令和项目既有文档保持原语言。
 - 文件落盘：项目代码、文档、设计、原型放项目内；**任务文件、成员报告、验收备注、GC 日志与探针等过程文件放系统临时目录（如 `/tmp/weeco-<slug>/`）**，避免污染项目 Git 工作区。CLI 只自动快照 `--task` 指向的任务文件、`report` 提交的报告和 `accept` 的验收备注到 `~/.weeco/runs/<id>/`；GC 日志、探针、命令输出等其他过程文件不会被快照，需要留存时写进报告或自己保存。任务引用的共享材料须在项目或 run 目录有可读副本。
@@ -142,15 +142,15 @@ weeco status
 weeco status checker --wait
 weeco send checker --file /tmp/weeco-<slug>/follow-up.md
 weeco accept checker --turn 1 --result pass --file /tmp/weeco-<slug>/accept-note.md
-weeco close checker
-weeco close
+weeco finish
+weeco close checker --cancel --reason "用户取消本轮核对"
 weeco config check
 weeco policy show
 ```
 
 - 首次 `start` 自动建 run，记录 run ID，跨 run 定位加 `--run ID`。普通成员推荐 `--level`/`--model` 在全局 `levels` 中选候选（只传 `--agent` 走兼容直选，允许 `claude|codex|pi|omp`）；`--replace` 仅在明确替换同名成员时使用。
 - `--role` 先按 `employees[].name` 精确匹配（去首尾空白，ASCII 大小写不敏感），命中按自定义员工单候选启动并拒绝 `--agent`/`--level`/`--model`；`--role artist`/`画师` 始终指向内置画师；都未命中才按等级成员解析。不新增 `--work-type`、`--employee` 或工作类型标签。
-- **run 生命周期**：关闭 run 中最后一个未关闭成员会自动结束该 run（`close` 输出 `run closed; next start creates a new run` 并给出保留的 run 目录）；之后的 `start` 不会复用已结束的 run，而是新建 run。需要留在同一 run 内继续派活时，先 `start` 新成员再关闭已验收成员；worktree 场景的新 run 必须重新显式传入 `--dir` 和 `--team-pane`。若 owned workspace 清理失败，`close` 返回非零并提示 `close incomplete: ... workspace cleanup failed ... retry close`；run 保持未关闭并保留 layout，重试 `close` 即可继续清理。
+- **run 生命周期**：`accept pass` 记录验收并关闭该成员；最后一个成员关闭后 finalizer 才设置 `run.closed`，并给出 `outcome=completed` 或 `canceled`，同时清理 weeco 创建的 workspace。`pass` 后成员不能 `send`、不能新报告，也不可复用；同一 run 继续派活必须先启动新成员，且存在 accepted-open 成员时 `start` 会被拒绝。需要在最后一个成员验收后继续同一 run：先 `start` 新成员，再对最后一个成员执行 `accept pass`。`finish` 用于关闭已验收但尚未关闭的成员、重试 owned workspace 清理；存在 running/pending/fail 成员时拒绝。`close --cancel --reason` 结束成员但 `outcome=canceled`，不能冒充完成。worktree 场景的新 run 必须重新显式传入 `--dir` 和 `--team-pane`。
 - `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。`send` 时成员仍在 `working` 会被拒绝，先等报告或检查 tab。发送后未确认进入新 turn 时，`send` 返回未确认错误并保留新 turn（不把旧完成当新完成），`status` 显示该成员 `delivery: pending`；重试前先检查成员 pane。
 - **等待报告（硬性）**：`start`/`send` 之后，负责人必须用 `status --wait` 等到本轮所有预期报告或阻塞到齐。`status --wait` 默认超时取 `policy.wait_timeout_s`（可 `--timeout SEC` 临时覆盖），但超时只表示这一次没等到：核对状态后必须重新执行 `status --wait`，不能结束回合改为“等待成员主动汇报”。正常 `report` 不会通知负责人 pane，只有 `send lead` 会；`idle`、无输出、超时均不代表完成。超时退出码保持 0，机器可读信号是 JSON 的 `reason: timeout`（文本输出的 `reason:` 行），不新增失败退出码或 flag。
 - 成员用 `report --turn N --file FILE` 提交（阻塞加 `--blocked`），必须用本轮收到的 N；`send lead --file FILE` 只通信，不等于授权。成员报告后等待返工或关闭，不自行验收、不自关团队、不用 `/weeco` 改角色。成员行为见 [member-prompt.md](member-prompt.md)，代码清理规范见 [weeco-gc.md](weeco-gc.md)。
@@ -172,17 +172,18 @@ weeco policy show
   - **大节点判定**（命中任一条即触发；可用 `git diff --stat <base>` 结合未跟踪文件快速核对）：使用 worktree 的中大型任务；跨模块改动或改动文件 ≥ 5 个 / 净增代码 ≥ 200 行；同一模块经历 ≥ 2 轮返工或多轮补丁叠加；用户当场要求清理。
   - **策略分流**：`major`（默认）命中大节点时负责人自治完成闭环，不打断用户；`always` 每次代码任务结束负责人自治完成闭环；`ask` 命中大节点时自动跑只读 Turn 1（零风险），再把清单交用户勾选决定是否进入 Turn 2；`never` 关闭（除非用户当场指定）。
   - **两轮 Turn 闭环**：
-    - 注意 run 生命周期（见「组织成员与协作命令」）：若想留在同一 run 内，先 `start gc` 再关闭其他已验收成员；旧 run 已结束时启 `gc` 会新建 run，worktree 场景必须重新显式传入 `--dir` 和 `--team-pane`。
+    - 注意 run 生命周期（见「组织成员与协作命令」）：若想留在同一 run 内，先 `start gc`，再对其他成员执行 `accept pass`；`accept pass` 会自动关闭成员，旧 run 已结束时启 `gc` 会新建 run，worktree 场景必须重新显式传入 `--dir` 和 `--team-pane`。
     - 派非主要作者的独立 `senior`（`weeco start --name gc --role "代码清理审计" --level senior`），任务文件写明范围（`branch` / `uncommitted` / `module`）、基线测试命令、规范绝对路径（缺省 `$WEECO_HOME/skills/weeco/weeco-gc.md`）以及过程文件写入临时目录。
     - **Turn 1（只读诊断）**：按 [weeco-gc.md](weeco-gc.md) 只读扫描（`branch` 覆盖该分支全部已提交 + 未提交 + 新增文件），严禁改源码或向仓库留临时文件，提交分级清单。
-    - **裁决**：① **本次改动新引入的 P0 缺陷**属于功能返工（先补测再修），不得跳过交付；② **安全区条目**（范围内 + 有测试覆盖 + 纯内部不改公开契约与外部行为）在 `major`/`always` 下由负责人过滤误报后直接 `weeco send gc` 写入批准 ID 清单与必跑测试命令进入 Turn 2（无安全区条目则直接 `accept gc --turn 1 --result pass` 并 `close gc`），在 `ask` 下交用户勾选；③ **非安全区条目**（存量历史债、无测试高风险清理、涉及公开契约或命中 `stop_before`）默认跳过，汇总进交付报告的「待确认清理建议」，不中途阻断流程。
-    - **Turn 2（定向重构）**：`gc` 仅改批准条目并逐批跑静态检查与测试，失败条目立即回滚标为跳过。负责人核验实际 `git diff` 与全量测试确认零回归后，`accept gc --turn 2 --result pass` 并 `close gc`（不再为安全区清理套娃派第二轮 `checker`），交付报告附精简清理对账摘要。
+    - **裁决**：① **本次改动新引入的 P0 缺陷**属于功能返工（先补测再修），不得跳过交付；② **安全区条目**（范围内 + 有测试覆盖 + 纯内部不改公开契约与外部行为）在 `major`/`always` 下由负责人过滤误报后直接 `weeco send gc` 写入批准 ID 清单与必跑测试命令进入 Turn 2（无安全区条目则直接 `accept gc --turn 1 --result pass`），在 `ask` 下交用户勾选；③ **非安全区条目**（存量历史债、无测试高风险清理、涉及公开契约或命中 `stop_before`）默认跳过，汇总进交付报告的「待确认清理建议」，不中途阻断流程。
+    - **Turn 2（定向重构）**：`gc` 仅改批准条目并逐批跑静态检查与测试，失败条目立即回滚标为跳过。负责人核验实际 `git diff` 与全量测试确认零回归后，`accept gc --turn 2 --result pass`（会自动关闭 gc 成员；不再为安全区清理套娃派第二轮 `checker`），交付报告附精简清理对账摘要。
 - **交付报告门禁段**：写清 `code_gc`、UI 原型、独立检查、执行上限、工作区是否触发及实际证据；未触发也要写判断依据。
 - **报告摘要**：`status` 先给报告开头摘要和完整报告路径。先读摘要判断是否需要打开全文；需要返工定位、核验细节或摘要不足以判断时才读完整报告。摘要不是验收证据，仍以实际产物和原始来源为准。
 - **返工、验收与关闭**：
   - 发现问题 → `accept <alias> --turn N --result fail --file NOTE` 并 `send <alias> --file NOTE` 开返工轮（写清现象、期望、依据、修复边界）；负责人也可自修并重查受影响结果。
-  - 验收结论 `accept <alias> --turn N --result pass|fail --file NOTE` 须记录核验产物、实际执行、未验证项与剩余问题。`pass` 绑定当前 turn 和 report revision，之后有新报告或新 turn 会变 `stale`；正常 `close` 要求有匹配 `pass`，否则拒绝。取消走 `close [ALIAS] --cancel --reason "原因"`（不冒充完成）。
+  - 验收结论 `accept <alias> --turn N --result pass|fail --file NOTE` 须记录核验产物、实际执行、未验证项与剩余问题。`pass` 绑定当前 turn 和 report revision，并立即关闭成员；之后成员不能 `send`、不能新报告，也不能复用。`fail` 后用 `send` 开返工轮。`close` 只用于关闭已验收但关闭失败的成员、重试 workspace 清理，或 `--cancel` 取消；取消结果不能冒充完成。
   - 阻塞需要用户决定 → 只暂停依赖该决定的工作，保留相关成员；仍待决定或返工时不关闭。
-  - 交付边界内全部验收完成后，说明交付位置、实际验证、未验证项与剩余问题，再 `close [ALIAS]` 或 `close`（保留负责人主 pane）。
-  - 用了 worktree → `close` 前在 worktree 路径运行 `git status --porcelain` 与 `git branch --show-current`，报告路径、分支、workspace ID 与未提交文件，由用户决定合并、保留或删除；删除用 `herdr worktree remove --workspace <workspace-id>`，有未提交改动不得自动 `--force`；`weeco close` 不删 worktree，不用 `workspace close` 代替清理。
+  - 交付边界内全部验收完成后，确认 `status` 的 `outcome=completed`；若 workspace 清理失败或仍有已验收未关闭成员，用 `finish` 重试。`close --cancel` 产生的 `outcome=canceled` 不能报告为完成。
+  - `finish` 只关闭已验收成员并重试 owned workspace 清理；存在 running、pending 或 fail 成员时拒绝，不替负责人决定放弃。
+  - 用了 worktree → 在最后一次 `accept pass` 前，先在 worktree 路径运行 `git status --porcelain` 与 `git branch --show-current`，报告路径、分支、workspace ID 与未提交文件，由用户决定合并、保留或删除；删除用 `herdr worktree remove --workspace <workspace-id>`，有未提交改动不得自动 `--force`；`accept pass`/`close` 不删 worktree，不用 `workspace close` 代替清理。
   - 运行记录保存在 `~/.weeco/runs/<id>/run.json` 及任务、报告快照；不手改记录，快照不能证明成果正确。

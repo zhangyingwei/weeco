@@ -79,6 +79,9 @@ func cmdSend(args []string) int {
 	if m.State == "closed" || m.State == "failed" {
 		return fail(fmt.Errorf("member %s is %s", target, m.State))
 	}
+	if acceptancePassed(m) {
+		return fail(fmt.Errorf("member %s already passed; close it before sending new work", target))
+	}
 	agents, err := herdr.List("agent", "")
 	if err != nil {
 		return fail(err)
@@ -106,6 +109,9 @@ func cmdSend(args []string) int {
 		current := latest.Members[target]
 		if current == nil {
 			return fmt.Errorf("unknown member %s", target)
+		}
+		if acceptancePassed(current) {
+			return fmt.Errorf("member %s already passed; close it before sending new work", target)
 		}
 		if current.Turn != old.Turn || current.State != old.State || current.Revision != old.Revision {
 			return fmt.Errorf("member %s changed while sending; inspect it and retry", target)

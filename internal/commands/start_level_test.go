@@ -270,43 +270,24 @@ func TestRuntimeAcceptFlow(t *testing.T) {
 	if code := Run([]string{"accept", "writer", "--turn", "1", "--result", "pass", "--file", f.result}); code != 0 {
 		t.Fatal("lead accept failed")
 	}
-	m := f.run(t).Members["writer"]
+	run := f.run(t)
+	m := run.Members["writer"]
 	if m.AcceptedTurn != 1 || m.AcceptedRev != 1 || m.Verdict != "pass" || m.AcceptNote == "" {
 		t.Fatalf("accept fields = %+v", m)
+	}
+	if m.State != "closed" || !run.Closed || run.Outcome != "completed" {
+		t.Fatalf("pass did not close the member/run: member=%+v run=%+v", m, run)
 	}
 	if _, err := os.Stat(m.AcceptNote); err != nil {
 		t.Fatalf("accept note missing: %v", err)
 	}
-	code, output = runtimeOutput(t, "status")
-	if code != 0 || !strings.Contains(output, "accept=pass") || !strings.Contains(output, "accepted: pass") {
+	code, output = runtimeOutput(t, "status", "--run", run.ID)
+	if code != 0 || !strings.Contains(output, "accept=pass") || !strings.Contains(output, "accepted: pass") || !strings.Contains(output, "outcome: completed") {
 		t.Fatalf("passing acceptance not shown: %d %s", code, output)
 	}
-	code, output = runtimeOutput(t, "status", "--json")
-	if code != 0 || !strings.Contains(output, `"accept": "pass"`) || !strings.Contains(output, `"verdict": "pass"`) {
+	code, output = runtimeOutput(t, "status", "--json", "--run", run.ID)
+	if code != 0 || !strings.Contains(output, `"accept": "pass"`) || !strings.Contains(output, `"verdict": "pass"`) || !strings.Contains(output, `"outcome": "completed"`) {
 		t.Fatalf("acceptance not exposed in JSON: %d %s", code, output)
-	}
-
-	f.asMember(t, "writer")
-	if code := Run([]string{"report", "--turn", "1", "--file", f.result}); code != 0 {
-		t.Fatal("second report failed")
-	}
-	f.asLead(t)
-	code, output = runtimeOutput(t, "status")
-	if code != 0 || !strings.Contains(output, "accepted: stale") {
-		t.Fatalf("stale acceptance not shown after a new revision: %d %s", code, output)
-	}
-	if code := Run([]string{"close"}); code == 0 {
-		t.Fatal("stale acceptance allowed close")
-	}
-	if code := Run([]string{"accept", "writer", "--turn", "1", "--result", "pass", "--file", f.result}); code != 0 {
-		t.Fatal("re-accept failed")
-	}
-	if code := Run([]string{"send", "writer", "--file", f.task}); code != 0 {
-		t.Fatal("send after accept failed")
-	}
-	code, output = runtimeOutput(t, "status")
-	if code != 0 || !strings.Contains(output, "accepted: stale") {
-		t.Fatalf("stale acceptance not shown after a new turn: %d %s", code, output)
 	}
 }
 
@@ -341,11 +322,9 @@ func TestRuntimeCloseRequiresPassedAcceptance(t *testing.T) {
 	if code := Run([]string{"accept", "writer", "--turn", "2", "--result", "pass", "--file", f.result}); code != 0 {
 		t.Fatal("pass verdict not recorded")
 	}
-	if Run([]string{"close"}) != 0 {
-		t.Fatal("close failed after a passing acceptance")
-	}
-	if !f.run(t).Closed {
-		t.Fatal("run still open after a passing acceptance")
+	run := f.run(t)
+	if !run.Closed || run.Outcome != "completed" {
+		t.Fatalf("passing acceptance did not close the run: %+v", run)
 	}
 }
 

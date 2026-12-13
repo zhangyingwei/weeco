@@ -151,7 +151,8 @@ HERDR_PANE_ID 和 HERDR_WORKSPACE_ID 存在
    - 有 `TabID` → `tab close`；`tab_not_found` 视为已关闭。
    - 没有 `TabID`（pane 直接管理）→ 在成员 workspace 中找到 pane，核对团队 tab 后 `pane close`。
    - 标记 `State=closed`，清空 pane、tab、workspace 和 session 字段。
-4. 所有成员都关闭后，`Run.Closed=true`；本次关闭使 run 结束时输出 `run closed; next start creates a new run` 与保留的 run 目录。之后 `resolveRun` 自动跳过已结束的 run，`start` 新建 run。若 owned workspace 清理失败，`Run.Closed` 保持 false、layout 保留，`close` 返回 `close incomplete: ... workspace cleanup failed ... retry close`，重试即可继续清理。
+4. 所有成员都关闭后，`finalizeRun` 才设置 `Run.Closed=true`，计算 `Outcome=completed/canceled`，并输出 `run completed` 或 `run closed (canceled)` 与保留的 run 目录。之后 `resolveRun` 自动跳过已结束的 run，`start` 新建 run。若 owned workspace 清理失败，`Run.Closed` 保持 false、`CleanupError` 保留、layout 保留，`accept`/`close`/`finish` 返回清理错误，重试 `finish` 即可继续清理。
+5. `finalizeRun` 只在所有成员 `closed` 且 workspace 清理成功后设置 `Closed`；存在 open 成员时保持 run 开放。
 5. 没有关闭失败且团队 workspace 由 weeco 拥有时：
    - 关闭 workspace；
    - `workspace_not_found` 视为成功（最后一个 tab 关闭时 Herdr 会自动移除 workspace）；
@@ -378,9 +379,9 @@ weeco accept [ALIAS] --turn N --result pass|fail --file NOTE [--run ID]
 5. 成员状态必须是 `submitted`；`blocked` 不接受。
 6. 备注写入该成员的 `accepts/` 目录（文件名含 turn，必要时含 revision，避免同 turn 覆盖）。
 7. 写入 `AcceptedTurn`、`AcceptedRev=Revision`、`Verdict`、`AcceptNote`、`AcceptedAt`。
-8. `fail` 时输出建议的 `send` 命令；后续同一轮出现新 revision 或新 turn，结论变为 `stale`。
+8. `pass` 立即调用 `closeMember` 关闭成员，再调用 `finalizeRun`；关闭失败时保留 pass 和错误，只能重试 `close`。`fail` 时成员保持开放，输出建议的 `send` 命令；新 revision 或新 turn 会让旧结论变 `stale`。
 
-`accept` 不改变成员状态。`close` 要求当前报告有匹配的 `pass`；`fail` 通过 `send` 开返工轮，取消通过 `close --cancel` 绕过验收门禁。缺少 `verdict` 的验收记录按 `stale` 处理，正常 `close` 前需要重新执行 `accept --result pass`。
+`accept pass` 是成员终态：之后 `send` 和新报告都被拒绝，成员不可复用。`close` 只用于关闭已验收但关闭失败的成员、重试 workspace 清理，或 `close --cancel` 取消；`finish` 统一关闭已验收成员并重试清理。缺少 `verdict` 的验收记录按 `stale` 处理。
 
 ## 12. 文件清单
 
@@ -423,10 +424,10 @@ make build
 - 默认启动创建 owned workspace，第一个成员复用 root tab，后续成员各自一个 tab；
 - 成员 tab 标签为成员别名，pane cwd 为 `run.Dir`；
 - 成员在自己的 tab 中执行 `report` / `send lead`；
-- `close` 关闭成员 tab，并在最后一个 tab 后移除 owned workspace；
+- `close` 关闭成员 tab，并在最后一个 tab 后由 `finalizeRun` 移除 owned workspace；`accept pass` 自动关闭成员并运行同一 finalizer；
 - `--team-pane` 模式在借用 workspace 中创建成员 tab，关闭后 workspace 和 root tab 保留；
 - `--replace` 在成员原 tab 已关闭后创建新 tab，turn 递增；
-- 未验收、`fail`、`stale` 都拒绝正常 `close`；匹配当前报告的 `pass` 才允许关闭；`--cancel` 绕过门禁；
+- `accept pass` 立即关闭成员；未验收、`fail`、`stale` 都拒绝正常关闭；匹配当前报告的 `pass` 才允许关闭；`--cancel` 绕过门禁并标记 `canceled`；
 - 首次启动设置失败会清理刚创建的 workspace；
 - 第二个成员 tab 创建失败不影响已有成员和 workspace；
 - 没有 `TabID` 的成员仍可按 pane 关闭，负责人 pane 不受影响。

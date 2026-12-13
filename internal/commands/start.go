@@ -128,6 +128,9 @@ func cmdStart(args []string) int {
 		if run.Closed {
 			return fmt.Errorf("run %s is closed", run.ID)
 		}
+		if names := acceptedOpenMembers(run); len(names) > 0 {
+			return fmt.Errorf("member %s has passed; close it before starting new work in this run", names[0])
+		}
 		agents, err := herdr.List("agent", "")
 		if err != nil {
 			return err
@@ -292,6 +295,9 @@ func addMemberToRun(runID, name string, m *store.Member) error {
 	return store.UpdateRun(runID, func(latest *store.Run) error {
 		if latest.Closed {
 			return fmt.Errorf("run %s is closed", runID)
+		}
+		if names := acceptedOpenMembers(latest); len(names) > 0 {
+			return fmt.Errorf("member %s has passed; close it before starting new work in this run", names[0])
 		}
 		latest.Members[name] = m
 		return nil

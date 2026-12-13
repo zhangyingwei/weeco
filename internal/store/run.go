@@ -32,6 +32,10 @@ type Run struct {
 	TeamWorkspaceOwned bool               `json:"team_workspace_owned,omitempty"`
 	Members            map[string]*Member `json:"members"`
 	Closed             bool               `json:"closed"`
+	// Outcome is completed only when every member closed normally after a
+	// matching pass. A run with a cancelled or unaccepted member is canceled.
+	Outcome      string `json:"outcome,omitempty"`
+	CleanupError string `json:"cleanup_error,omitempty"`
 }
 
 type Member struct {
@@ -62,6 +66,9 @@ type Member struct {
 	Verdict      string    `json:"verdict,omitempty"`
 	AcceptNote   string    `json:"accept_note,omitempty"`
 	AcceptedAt   string    `json:"accepted_at,omitempty"`
+	// Canceled marks a member closed through the explicit cancel path. A
+	// cancelled member never contributes to a completed run.
+	Canceled bool `json:"canceled,omitempty"`
 	// Delivery is "pending" when a prompt was accepted by Herdr but the member
 	// never visibly started the new turn. A confirmed send or start clears it.
 	Delivery string `json:"delivery,omitempty"`

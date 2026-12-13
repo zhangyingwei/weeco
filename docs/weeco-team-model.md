@@ -164,7 +164,7 @@ weeco start --name illustrator --role artist --task /abs/poster-brief.md
 - **用户点名绝对优先**：用户明确要求用某名自定义员工时，负责人必须优先使用。负责人认为这次不需要该员工，或发现该员工不可用，必须先和用户二次确认；用户坚持使用就必须用。
 - **不可用阻塞**：用户点名但员工不可用（配置里找不到、Agent 未安装、配置非法）时，阻塞并让用户修复配置/安装，不得静默换成等级员工或其他员工。负责人主动想用但不可用时，明确告诉用户并让用户选择“修复后使用”还是“明确同意改用等级员工”。
 - **改名**：员工名字允许修改；已有成员保留启动时的 `Role` 快照，改名只影响之后的 `start`。用户点名时先用 `weeco config check` 或 `weeco config show --json` 确认当前名字，不靠猜测。
-- **同一生命周期**：自定义员工与等级员工使用同一套 `start → 任务 → report → accept → close`，没有流程豁免；仍需按实际任务写任务文件，不自动获得验收、关闭、招募权限。
+- **同一生命周期**：自定义员工与等级员工使用同一套 `start → 任务 → report → accept`；`accept pass` 立即关闭成员，之后禁止 `send` 和新报告，成员不可复用；`accept fail` 后才用 `send` 返工。仍需按实际任务写任务文件，不自动获得验收、关闭、招募权限。
 - **画师交付物**：任务文件写清用途、风格、尺寸、必须出现和禁止出现的元素、版权与使用范围、输出目录；产出由负责人或 `junior` 按第 6 节检查实际文件，画师不能验收自己的成果。
 
 ---
@@ -224,14 +224,14 @@ weeco start --name coder --role "实现后端" --level mid --task /abs/backend-t
 weeco status
 weeco status checker --wait
 weeco send coder --file /abs/follow-up.md
-weeco close coder
-weeco close
+weeco accept checker --turn 1 --result pass --file /abs/accept-note.txt
+weeco finish
 ```
 
 - 首次 `start` 自动建立 run。记下 run ID；需要显式定位时加 `--run ID`。
 - `start` 会确认成员真正进入 `working`。未确认时保留成员 tab，检查后重试或取消，不当作启动失败清理。
 - `send` 给成员开新 turn。成员仍在 `working` 时拒绝发送；发送后未确认进入新 turn 会返回未确认错误并保留新 turn，`status` 显示 `delivery: pending`，先检查 pane 再重试。
-- `close` 保留负责人 pane。没有匹配当前报告 `pass` 的成员不能正常关闭，只能 `--cancel --reason`。
+- `accept pass` 会立即关闭成员；`close` 用于关闭已验收但关闭失败的成员、重试 owned workspace 清理，或 `--cancel --reason` 取消。没有匹配当前报告 `pass` 的成员不能正常关闭。
 
 ### 成员执行
 
@@ -329,17 +329,17 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 - 未验证项；
 - 剩余问题。
 
-`pass` 允许正常关闭；`fail` 后用 `send` 开返工轮，返工说明沿用同一份备注。之后出现新报告或新 turn，原结论变为 `stale`，需要重新验收。
+`pass` 会立即关闭成员；`fail` 后用 `send` 开返工轮，返工说明沿用同一份备注。`pass` 后成员不能接收新任务、不能提交新报告；需要同一 run 内继续工作时，必须新建成员。`close` 只用于关闭已验收但关闭失败的成员、重试 workspace 清理，或 `--cancel` 取消。
 
-### 关闭
+### 关闭与完成
 
-- 正常 `close` 要求成员当前报告有匹配的 `pass`；`pending`、`fail`、`stale` 都会被拒绝。
-- 交付边界内检查完成、验收 `pass`、必要返工完成后，说明交付位置、实际验证、未验证项和剩余问题，再 `close`。
-- 使用 worktree 时，`close` 前报告 worktree 路径、分支、workspace 和 `git status`，询问用户保留还是删除；用户未决定前不删除。删除用 `herdr worktree remove --workspace <id>`，有未提交内容时不得自动 `--force`。`close` 本身不删除 worktree。
-- `close` 不是验收通过的证明。
-- 关闭 run 中最后一个未关闭成员会结束该 run；之后的 `start` 新建 run。要留在同一 run 内继续派活，先 `start` 新成员再关闭已验收成员；worktree 场景的新 run 必须重新传 `--dir` 和 `--team-pane`。
+- 正常 `close` 只接受当前报告有匹配 `pass` 的已提交成员；`pending`、`fail`、`stale` 都会被拒绝。`accept pass` 正常路径已经自动关闭，通常不需要再手动 `close`。
+- 交付边界内检查完成、验收 `pass` 后，负责人确认 `status` 的 `outcome=completed`；若 workspace 清理失败或仍有已验收未关闭成员，用 `finish` 重试。
+- 使用 worktree 时，在最后一次 `accept pass` 前报告 worktree 路径、分支、workspace 和 `git status`，询问用户保留还是删除；用户未决定前不删除。删除用 `herdr worktree remove --workspace <id>`，有未提交内容时不得自动 `--force`。`accept pass`/`close` 本身不删除 worktree。
+- `run.closed` 不等于 `outcome=completed`：有成员被 `close --cancel`、或有交付物未验收时，outcome 为 `canceled`，不能冒充完成。
+- 关闭 run 中最后一个未关闭成员会结束该 run；之后的 `start` 新建 run。要留在同一 run 内继续派活，先 `start` 新成员，再对最后一个旧成员执行 `accept pass`；accepted-open 状态下 `start` 会被拒绝。worktree 场景的新 run 必须重新传 `--dir` 和 `--team-pane`。
 - 仍待用户决定或仍需返工时，保留成员。
-- 取消使用 `close --cancel --reason "原因"`；取消绕过验收门禁，但不能冒充完成。
+- 取消使用 `close --cancel --reason "原因"`；取消绕过验收门禁，但结果标记为 `canceled`。
 
 ---
 
@@ -457,6 +457,6 @@ temp:   1 candidate  → <临时模型名> (effort=low)
 7. 失败转移只发生在启动阶段；一轮内失败由负责人决定返工或换人。
 8. 成员不递归招人；负责人不把验收外包给作者。
 9. `idle`、超时、“已完成”文字都不构成验收证据。
-10. 正常关闭必须有匹配当前报告的验收 `pass`；取消结果不能冒充完成。
+10. `accept pass` 会立即关闭成员且成员不可复用；正常关闭必须有匹配当前报告的 `pass`；取消结果标记为 `canceled`，不能冒充完成。
 11. 自定义员工按名字启动；用户点名绝对优先，不可用时必须阻塞，不能静默换成等级员工或其他员工。
 12. 门禁由实际改动、影响和风险决定，不因成员身份或任务类型豁免；交付报告写明每项门禁是否触发及证据。

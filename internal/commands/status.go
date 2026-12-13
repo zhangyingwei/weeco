@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"weeco/internal/config"
@@ -129,6 +130,9 @@ type runtimeStatus struct {
 	TeamWorkspaceOwned bool                `json:"team_workspace_owned,omitempty"`
 	Dir                string              `json:"dir"`
 	Closed             bool                `json:"closed"`
+	Outcome            string              `json:"outcome,omitempty"`
+	CleanupError       string              `json:"cleanup_error,omitempty"`
+	PendingClose       []string            `json:"pending_close,omitempty"`
 	Reason             string              `json:"reason"`
 	Members            []runtimeMemberView `json:"members"`
 }
@@ -175,6 +179,9 @@ func cmdStatus(args []string) int {
 		out.TeamPane, out.TeamTab, out.TeamWorkspace = run.TeamPane, run.TeamTab, run.TeamWorkspace
 		out.TeamWorkspaceOwned = run.TeamWorkspaceOwned
 		out.Dir = run.Dir
+		out.Outcome = runOutcome(run)
+		out.CleanupError = run.CleanupError
+		out.PendingClose = acceptedOpenMembers(run)
 
 		agents, err := herdr.List("agent", "")
 		if err != nil {
@@ -249,7 +256,13 @@ func cmdStatus(args []string) int {
 					return 1
 				}
 			} else {
-				fmt.Printf("run: %s\nlead: %s\nteam_pane: %s\nteam_workspace: %s\ndir: %s\nreason: %s\n", out.Run, out.LeadPane, displayDash(out.TeamPane), displayDash(out.TeamWorkspace), out.Dir, out.Reason)
+				fmt.Printf("run: %s\nlead: %s\noutcome: %s\nteam_pane: %s\nteam_workspace: %s\ndir: %s\nreason: %s\n", out.Run, out.LeadPane, displayDash(out.Outcome), displayDash(out.TeamPane), displayDash(out.TeamWorkspace), out.Dir, out.Reason)
+				if len(out.PendingClose) > 0 {
+					fmt.Printf("pending_close: %s\n", strings.Join(out.PendingClose, ", "))
+				}
+				if out.CleanupError != "" {
+					fmt.Printf("warning: cleanup: %s\n", out.CleanupError)
+				}
 				for _, v := range out.Members {
 					fmt.Printf("%-16s state=%-10s live=%-10s turn=%d level=%s model=%s role=%s tab=%s accept=%s attempts=%d\n",
 						v.Name, v.State, v.Live, v.Turn, displayDash(v.Level), displayDash(v.Model), displayDash(v.Role), displayDash(v.TabID), displayDash(v.Accept), len(v.Attempts))

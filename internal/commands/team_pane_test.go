@@ -116,10 +116,11 @@ func TestRuntimeStartTeamPaneUsesWorktreeWorkspace(t *testing.T) {
 	}
 	f.asLead(t)
 	acceptPass(t, f, "writer", "2")
-	if Run([]string{"close"}) != 0 {
-		t.Fatal("close failed for team in worktree workspace")
+	run = f.run(t)
+	if !run.Closed || run.Outcome != "completed" {
+		t.Fatalf("accept did not complete the run: %+v", run)
 	}
-	if got := f.run(t).Members["writer"].State; got != "closed" {
+	if got := run.Members["writer"].State; got != "closed" {
 		t.Fatalf("member state = %q, want closed", got)
 	}
 	after := readFakeState(t, f)

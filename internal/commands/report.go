@@ -79,6 +79,9 @@ func cmdReport(args []string) int {
 		if m.Turn != turn {
 			return fmt.Errorf("stale report turn %d; current assignment is turn %d", turn, m.Turn)
 		}
+		if acceptancePassed(m) {
+			return fmt.Errorf("member %s already passed; close it instead of submitting another report", alias)
+		}
 		if m.State != "running" && m.State != "blocked" && m.State != "submitted" {
 			return fmt.Errorf("member %s is %s", alias, m.State)
 		}

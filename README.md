@@ -57,7 +57,7 @@ Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装
 - 成员必须是真实 Herdr Agent/pane，不能用 Agent/Task 工具或角色扮演代替；成员不能再招募成员。subagent 只用于成员本任务内的局部工作。
 - 每个成员一份任务文件，写清目标、等级、边界、原始材料、负责文件、依赖、交付位置、执行上限和核验标准；共享文件先定唯一写者。
 - 由 weeco 启动的成员默认获得最大授权：Claude `bypassPermissions` + PreToolUse guard，PI/OMP 最大权限 + `tool_call` guard，Codex `workspace-write` 沙箱（开启网络以访问 Herdr socket）。guard 只覆盖 Bash，不是完整沙箱；任务文件必须写明可操作范围。
-- 负责人必须核验实际产物和原始来源，`idle`、超时和“已完成”文字都不算证据；`pass` 之后才允许正常关闭，验收结论必须记录核验产物、实际执行、未验证项与剩余问题。
+- 负责人必须核验实际产物和原始来源，`idle`、超时和“已完成”文字都不算证据；`accept pass` 记录验收并立即关闭成员，验收结论必须记录核验产物、实际执行、未验证项与剩余问题。
 
 ## 命令
 
@@ -67,8 +67,9 @@ Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装
 | `status [ALIAS] [--wait --timeout SEC] [--json]` | 查询成员与当前工作，按需等待 |
 | `send <ALIAS\|lead> --file FILE` | 给成员开启新 turn，或向负责人通信 |
 | `report --turn N --file FILE [--blocked]` | 成员提交指定轮次的成果或阻塞 |
-| `accept [ALIAS] --turn N --result pass\|fail --file NOTE` | 负责人记录验收结论和依据；`pass` 后才允许正常 `close` |
-| `close [ALIAS] [--cancel --reason TEXT]` | 关闭指定成员或当前团队；取消需说明原因；不删除 worktree |
+| `accept [ALIAS] --turn N --result pass\|fail --file NOTE` | 负责人记录验收结论和依据；`pass` 立即关闭成员，之后禁止 `send`/新报告；`fail` 后保留成员返工 |
+| `close [ALIAS] [--cancel --reason TEXT]` | 关闭已验收但关闭失败的成员、重试 workspace 清理，或取消成员；取消需说明原因；不删除 worktree |
+| `finish` | 关闭已验收成员并重试 owned workspace 清理；存在 running/pending/fail 成员时拒绝 |
 | `prune [--dry-run]` | 删除已关闭 run 的本地记录；未关闭 run 保留，不触碰 pane 和 worktree |
 | `config init [--force]` / `config check` / `config show [--json]` | 生成、查看全局模型配置；`config init --project` 会明确报错 |
 | `config migrate --project PATH` | 把旧项目 `.weeco/config.json` 的等级复制到全局配置；不删除旧文件 |
@@ -81,13 +82,13 @@ Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装
 
 `weeco doctor` 通过交互登录 shell（读取 `.zshrc`/`.bashrc` 等）解析 Herdr 与 Agent 的绝对路径，避免从 GUI 启动时 PATH 缺项导致误报；`weeco doctor` 以 Herdr `0.9.3` 为已验证的最低版本；更低版本报告为 blocker，无法解析的版本报告为 warning。`config check` 和 `start` 会警告被忽略的项目配置；`config show`、`doctor` 与桌面 APP 只读全局文件，不扫描当前目录。`doctor`、`agents`、`config show`、`status`、`policy show` 与 `version --json` 的 JSON 输出带 `schema_version`；出错时同样返回 JSON 和非零退出码。Herdr 与 Agent 的修复只给命令和文档（L1），weeco 不代为安装或修改 Agent 配置。
 
-以上命令均以 `weeco` 为前缀；`start`、`status`、`send`、`report`、`accept`、`close` 额外支持 `--run ID` 显式定位。普通成员推荐用 `--level`/`--model` 在全局等级候选里选；只传 `--agent claude|codex|pi|omp` 时直接指定该 Agent（兼容旧用法）。`--role` 先按 `employees[].name` 精确匹配，命中即按该自定义员工单候选启动；`--role artist`/`画师` 指向内置画师；都未命中才按等级成员解析。员工改名只影响之后的 `start`，已有成员保留启动时的角色快照；不新增 `--work-type`、`--employee` 或工作类型标签。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
+以上命令均以 `weeco` 为前缀；`start`、`status`、`send`、`report`、`accept`、`close`、`finish` 额外支持 `--run ID` 显式定位。普通成员推荐用 `--level`/`--model` 在全局等级候选里选；只传 `--agent claude|codex|pi|omp` 时直接指定该 Agent（兼容旧用法）。`--role` 先按 `employees[].name` 精确匹配，命中即按该自定义员工单候选启动；`--role artist`/`画师` 指向内置画师；都未命中才按等级成员解析。员工改名只影响之后的 `start`，已有成员保留启动时的角色快照；不新增 `--work-type`、`--employee` 或工作类型标签。成员身份、任务、控制目录、当前 turn 和报告命令由 CLI 注入。报告归属成员 pane，必须携带收到的 turn，不能自动取最新轮次把旧结果冒充新结果。
 
-`send lead` 只通信，送达不等于取得决定或授权。负责人在交付边界内检查实际交付物后必须给出验收结论；待用户决定或仍需返工时保留相关成员 tab。`close` 保留负责人主 pane，关闭动作本身不证明成果通过；它也不会删除 worktree，worktree 的保留或删除要单独确认。`accept <alias> --turn N --result pass|fail --file NOTE` 记录结论和依据；`pass` 绑定当前 turn 和报告 revision，之后有新报告或新 turn 会过期，`fail` 后用 `send` 打回返工。正常 `close` 要求当前报告有匹配的 `pass`，`pending`、`fail`、`stale` 都会被拒绝；`close --cancel` 用于取消。`start` 会确认成员真正开始任务；未确认时保留成员 tab 并报错，负责人检查后用 `send` 重试或 `close --cancel` 结束。`send` 会等待成员真正开始新 turn；如果成员仍在 `working`，命令会拒绝，负责人应先等当前报告或检查成员 tab；如果 tab 停在确认提示或模态向导上，命令返回未确认错误，负责人需检查后重试。
+`send lead` 只通信，送达不等于取得决定或授权。负责人在交付边界内检查实际交付物后必须给出验收结论；待用户决定或仍需返工时保留相关成员 tab。`accept <alias> --turn N --result pass|fail --file NOTE` 记录结论和依据；`pass` 绑定当前 turn 和报告 revision，并立即关闭成员，之后不能 `send`、不能新报告，也不能复用；`fail` 后用 `send` 打回返工。`close` 用于关闭已验收但关闭失败的成员、重试 workspace 清理，或 `--cancel` 取消；`finish` 统一关闭已验收成员并重试清理，存在 running/pending/fail 成员时拒绝。`start` 会确认成员真正开始任务；未确认时保留成员 tab 并报错，负责人检查后用 `send` 重试或 `close --cancel` 结束。`send` 会等待成员真正开始新 turn；如果成员仍在 `working`，命令会拒绝，负责人应先等当前报告或检查成员 tab；如果 tab 停在确认提示或模态向导上，命令返回未确认错误，负责人需检查后重试。
 
 ## 运行记录与边界
 
-关闭 run 中最后一个未关闭成员即结束该 run（`close` 输出 `run closed; next start creates a new run`），下一次 `start` 新建 run；要留在同一 run 内继续派活，先 `start` 新成员再关闭已验收成员。
+`accept pass` 会立即关闭成员；关闭最后一个未关闭成员时结束 run，输出 `run completed` 或 `run closed (canceled)`，下一次 `start` 新建 run。要留在同一 run 内继续派活，先 `start` 新成员，再对最后一个旧成员执行 `accept pass`；accepted-open 状态下 `start` 会被拒绝。
 
 最小运行记录保存在 `~/.weeco/runs/<id>/run.json`，并保留任务、报告快照。`status` 先返回报告开头摘要和完整报告路径；负责人按摘要决定是否打开全文，验收仍以实际产物与原始来源为准。CLI 管理成员与通信，成果仍由团队按实际任务交付；负责人核对当前版本、原始来源和实际观察，说明未验证项与剩余问题。已关闭 run 的本地记录用 `weeco prune` 删除（`--dry-run` 先预览）；未关闭的 run 一律保留，`prune` 不关闭成员、不删除 worktree。
 

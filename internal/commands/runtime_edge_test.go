@@ -234,17 +234,30 @@ func TestRuntimePartialCloseIsRetryable(t *testing.T) {
 		t.Fatal("report failed")
 	}
 	f.asLead(t)
-	acceptPass(t, f, "writer", "1")
 	t.Setenv("FAKE_HERDR_FAIL", "tab close")
-	if Run([]string{"close"}) == 0 {
-		t.Fatal("close failure hidden")
+	code, stderr := runtimeErrorOutput(t, "accept", "writer", "--turn", "1", "--result", "pass", "--file", f.result)
+	if code == 0 || !strings.Contains(stderr, "close failed") {
+		t.Fatalf("close failure hidden: %d %s", code, stderr)
 	}
-	if f.run(t).Closed || f.run(t).Members["writer"].State == "closed" {
-		t.Fatal("failed close discarded context")
+	run := f.run(t)
+	if run.Closed || run.Members["writer"].State == "closed" || run.Members["writer"].Verdict != "pass" {
+		t.Fatalf("failed close discarded context: %+v", run.Members["writer"])
 	}
+	if code := Run([]string{"send", "writer", "--file", f.task}); code == 0 {
+		t.Fatal("send reused a passed member")
+	}
+	f.asMember(t, "writer")
+	if code := Run([]string{"report", "--turn", "1", "--file", f.result}); code == 0 {
+		t.Fatal("report was accepted after pass")
+	}
+	f.asLead(t)
 	t.Setenv("FAKE_HERDR_FAIL", "")
 	if Run([]string{"close"}) != 0 {
 		t.Fatal("retry failed")
+	}
+	after := f.run(t)
+	if !after.Closed || after.Outcome != "completed" {
+		t.Fatalf("retry did not complete: %+v", after)
 	}
 }
 

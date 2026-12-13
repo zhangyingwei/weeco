@@ -254,7 +254,7 @@ weeco status checker --wait
 weeco accept checker --turn 1 --result pass --file "/tmp/weeco-<slug>/notice-accept.md"
 ```
 
-备注里写核验了哪些产物、实际执行的命令或观察、未验证项和剩余问题。`pass` 绑定当前 turn 和报告 revision；之后成员又提交了新 revision 或新 turn，`status` 会显示 `accepted: stale`，`close` 会拒绝，需要重新核验。
+备注里写核验了哪些产物、实际执行的命令或观察、未验证项和剩余问题。`pass` 绑定当前 turn 和报告 revision，并立即关闭成员；之后成员不能 `send`、不能提交新报告，也不能复用。最后一个成员关闭后，run 输出 `outcome=completed` 并清理 weeco 创建的 workspace。
 
 不通过时记录失败结论，再用 `send` 打回：
 
@@ -263,23 +263,21 @@ weeco accept checker --turn 1 --result fail --file "/tmp/weeco-<slug>/notice-rew
 weeco send checker --file "/tmp/weeco-<slug>/notice-rework.md"
 ```
 
-`fail` 和 `pending`、`stale` 一样不能正常 `close`；只有匹配当前报告的 `pass` 才允许关闭。取消使用 `weeco close --cancel --reason "原因"`。
+`fail` 和 `pending`、`stale` 不能正常关闭；`pass` 会自动关闭。取消使用 `weeco close --cancel --reason "原因"`，结果标记为 `outcome=canceled`，不能冒充完成。
 
 ## 交付与关闭
 
-交付边界内检查完成且验收为 `pass` 后，负责人说明成果位置、实际核验、未验证项和剩余问题，再关闭。如果本轮使用了 worktree，先按“结束时清理 worktree”报告状态并确认保留或删除；`weeco close` 本身不删除 worktree。
+交付边界内检查完成且验收为 `pass` 后，负责人确认 `status` 的 `outcome=completed`，再说明成果位置、实际核验、未验证项和剩余问题。如果本轮使用了 worktree，在最后一次 `accept pass` 前报告状态并确认保留或删除；`accept pass`/`close` 本身不删除 worktree。
+
+`accept pass` 是正常收尾路径，通常不需要再执行 `close`。如果成员已验收但关闭失败，或 owned workspace 清理失败，用 `finish` 重试：
 
 ```bash
-weeco close checker
+weeco finish
 ```
 
-省略成员名会关闭当前团队的成员，保留负责人主 pane：
+`finish` 只关闭已验收成员并重试 workspace 清理；存在 running、pending 或 fail 成员时拒绝，不替负责人决定放弃。
 
-```bash
-weeco close
-```
-
-关闭 run 中最后一个未关闭成员时，输出 `run closed; next start creates a new run` 和保留的 run 目录；下一次 `start` 新建 run，不会复用已结束的 run。若 owned workspace 清理失败，`close` 返回非零并提示 `close incomplete: ... workspace cleanup failed ... retry close`；run 保持未关闭并保留 layout，重试 `close` 即可继续清理。
+run 完成时输出 `run completed; next start creates a new run` 和保留的 run 目录；取消结束时输出 `run closed (canceled)`。下一次 `start` 新建 run，不会复用已结束的 run。要留在同一 run 内继续派活，先 `start` 新成员，再对最后一个旧成员执行 `accept pass`；accepted-open 状态下 `start` 会被拒绝。
 
 仍待用户决定或需要返工时，先保留相关成员。取消用明确原因记录：
 

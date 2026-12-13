@@ -44,6 +44,7 @@ type runtimeMemberSnapshot struct {
 	AcceptedRev  int    `json:"accepted_revision"`
 	Verdict      string `json:"verdict"`
 	AcceptNote   string `json:"accept_note"`
+	Canceled     bool   `json:"canceled"`
 	Delivery     string `json:"delivery"`
 }
 
@@ -56,6 +57,8 @@ type runtimeSnapshot struct {
 	TeamWorkspaceOwned bool                             `json:"team_workspace_owned"`
 	Dir                string                           `json:"dir"`
 	Closed             bool                             `json:"closed"`
+	Outcome            string                           `json:"outcome"`
+	CleanupError       string                           `json:"cleanup_error"`
 	Members            map[string]runtimeMemberSnapshot `json:"members"`
 }
 
@@ -273,11 +276,9 @@ func TestRuntimeLifecycle(t *testing.T) {
 		t.Fatal("status failed")
 	}
 	acceptPass(t, f, "writer", "2")
-	if code := Run([]string{"close"}); code != 0 {
-		t.Fatal("close failed")
-	}
-	if !f.run(t).Closed {
-		t.Fatal("run still open")
+	run = f.run(t)
+	if !run.Closed || run.Outcome != "completed" {
+		t.Fatalf("passing acceptance did not complete the run: %+v", run)
 	}
 	b, _ := os.ReadFile(f.state)
 	var st struct {

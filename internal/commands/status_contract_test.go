@@ -234,7 +234,9 @@ func TestAcceptNotesIncludeRevision(t *testing.T) {
 		t.Fatal("report failed")
 	}
 	f.asLead(t)
-	acceptPass(t, f, "writer", "1")
+	if code := Run([]string{"accept", "writer", "--turn", "1", "--result", "fail", "--file", f.result}); code != 0 {
+		t.Fatal("first accept failed")
+	}
 	first := f.run(t).Members["writer"].AcceptNote
 	if !strings.Contains(first, "turn-1-rev-1-accept.md") {
 		t.Fatalf("first note = %q", first)
@@ -264,13 +266,15 @@ func TestClosePrintsLifecycleHint(t *testing.T) {
 		t.Fatal("report failed")
 	}
 	f.asLead(t)
-	acceptPass(t, f, "writer", "1")
 	dir := f.run(t).Dir
-	code, output := runtimeOutput(t, "close")
+	code, output := runtimeOutput(t, "accept", "writer", "--turn", "1", "--result", "pass", "--file", f.result)
 	if code != 0 {
-		t.Fatalf("close failed: %s", output)
+		t.Fatalf("accept failed: %s", output)
 	}
-	if !strings.Contains(output, "run closed; next start creates a new run") {
+	if !strings.Contains(output, "closed: writer") {
+		t.Fatalf("missing member close hint: %s", output)
+	}
+	if !strings.Contains(output, "run completed; next start creates a new run") {
 		t.Fatalf("missing run lifecycle hint: %s", output)
 	}
 	if !strings.Contains(output, "run dir kept: "+dir) {
@@ -445,7 +449,14 @@ func TestCloseValidatesAndClosesInOneCriticalSection(t *testing.T) {
 		t.Fatal("report failed")
 	}
 	f.asLead(t)
-	acceptPass(t, f, "writer", "1")
+	runID := f.run(t).ID
+	if err := store.UpdateRun(runID, func(run *store.Run) error {
+		m := run.Members["writer"]
+		m.AcceptedTurn, m.AcceptedRev, m.Verdict = 1, m.Revision, "pass"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	ready := filepath.Join(t.TempDir(), "tab-close-ready")
 	t.Setenv("FAKE_HERDR_DELAY_TAB_CLOSE_MS", "500")
@@ -471,7 +482,7 @@ func TestCloseValidatesAndClosesInOneCriticalSection(t *testing.T) {
 	if code == 0 {
 		t.Fatal("a report landed after close started and was accepted")
 	}
-	if !strings.Contains(stderr, "closed") {
+	if !strings.Contains(stderr, "closed") && !strings.Contains(stderr, "already passed") {
 		t.Fatalf("report failed for an unexpected reason: %q", stderr)
 	}
 	select {
@@ -577,9 +588,6 @@ func TestStartRejectsExplicitClosedRun(t *testing.T) {
 	}
 	f.asLead(t)
 	acceptPass(t, f, "writer", "1")
-	if Run([]string{"close"}) != 0 {
-		t.Fatal("close failed")
-	}
 	closedID := f.run(t).ID
 
 	if code, stderr := runtimeErrorOutput(t, "start", "--name", "second", "--role", "研究", "--task", f.task, "--run", closedID); code == 0 {
@@ -658,7 +666,14 @@ func TestCloseDetectsMemberJoinedDuringClose(t *testing.T) {
 		t.Fatal("report failed")
 	}
 	f.asLead(t)
-	acceptPass(t, f, "writer", "1")
+	runID := f.run(t).ID
+	if err := store.UpdateRun(runID, func(run *store.Run) error {
+		m := run.Members["writer"]
+		m.AcceptedTurn, m.AcceptedRev, m.Verdict = 1, m.Revision, "pass"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	ready := filepath.Join(t.TempDir(), "tab-close-ready")
 	t.Setenv("FAKE_HERDR_DELAY_TAB_CLOSE_MS", "500")
@@ -676,7 +691,8 @@ func TestCloseDetectsMemberJoinedDuringClose(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// close holds the run lock; this start blocks at the member insert.
+	// close holds the run lock; this start is refused before it can join the
+	// accepted, still-open member.
 	startCode := Run([]string{"start", "--name", "second", "--role", "研究", "--task", f.task})
 	closeCode := <-closeDone
 	if startCode == 0 && closeCode == 0 {
@@ -712,19 +728,23 @@ func TestPartialCloseDoesNotPrintRunHints(t *testing.T) {
 		if Run([]string{"report", "--turn", "1", "--file", f.result}) != 0 {
 			t.Fatalf("report %s failed", name)
 		}
-		f.asLead(t)
-		acceptPass(t, f, name, "1")
 	}
-	code, output := runtimeOutput(t, "close", "writer")
+	f.asLead(t)
+	code, output := runtimeOutput(t, "accept", "writer", "--turn", "1", "--result", "pass", "--file", f.result)
 	if code != 0 {
-		t.Fatalf("partial close failed: %s", output)
+		t.Fatalf("partial accept failed: %s", output)
 	}
-	if strings.Contains(output, "run closed") || strings.Contains(output, "run dir kept") {
-		t.Fatalf("partial close printed run lifecycle hints: %s", output)
+	if strings.Contains(output, "run completed") || strings.Contains(output, "run dir kept") {
+		t.Fatalf("partial accept printed run lifecycle hints: %s", output)
 	}
 	run := f.run(t)
 	if run.Closed || run.Members["writer"].State != "closed" || run.Members["checker"].State == "closed" {
-		t.Fatalf("partial close state = %+v", run)
+		t.Fatalf("partial accept state = %+v", run)
+	}
+	acceptPass(t, f, "checker", "1")
+	run = f.run(t)
+	if !run.Closed || run.Outcome != "completed" {
+		t.Fatalf("final accept did not complete the run: %+v", run)
 	}
 }
 
@@ -736,7 +756,6 @@ func TestPruneWaitsForCloseCleanup(t *testing.T) {
 		t.Fatal("report failed")
 	}
 	f.asLead(t)
-	acceptPass(t, f, "writer", "1")
 	run := f.run(t)
 	runDir := store.RunDir(run.ID)
 	workspace := run.TeamWorkspace
@@ -748,7 +767,9 @@ func TestPruneWaitsForCloseCleanup(t *testing.T) {
 	t.Setenv("FAKE_HERDR_DELAY_WORKSPACE_CLOSE_MS", "500")
 	t.Setenv("FAKE_HERDR_WORKSPACE_CLOSE_READY_FILE", ready)
 	closeDone := make(chan int, 1)
-	go func() { closeDone <- Run([]string{"close"}) }()
+	go func() {
+		closeDone <- Run([]string{"accept", "writer", "--turn", "1", "--result", "pass", "--file", f.result})
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(ready); err == nil {
@@ -797,7 +818,6 @@ func TestCloseKeepsRunOpenWhenWorkspaceCleanupFails(t *testing.T) {
 		t.Fatal("report failed")
 	}
 	f.asLead(t)
-	acceptPass(t, f, "writer", "1")
 	run := f.run(t)
 	workspace := run.TeamWorkspace
 	if workspace == "" {
@@ -805,27 +825,30 @@ func TestCloseKeepsRunOpenWhenWorkspaceCleanupFails(t *testing.T) {
 	}
 
 	t.Setenv("FAKE_HERDR_FAIL", "workspace close")
-	code, stderr := runtimeErrorOutput(t, "close")
+	code, stderr := runtimeErrorOutput(t, "accept", "writer", "--turn", "1", "--result", "pass", "--file", f.result)
 	if code == 0 {
-		t.Fatal("close succeeded although workspace cleanup failed")
+		t.Fatal("accept succeeded although workspace cleanup failed")
 	}
-	if !strings.Contains(stderr, "workspace cleanup failed") || !strings.Contains(stderr, "retry close") {
+	if !strings.Contains(stderr, "workspace cleanup failed") {
 		t.Fatalf("cleanup failure is not explained: %q", stderr)
 	}
 	retained := f.run(t)
 	if retained.Closed {
 		t.Fatal("run was closed without cleaning its owned workspace")
 	}
+	if retained.Members["writer"].State != "closed" {
+		t.Fatalf("passing member was not closed: %+v", retained.Members["writer"])
+	}
 	if retained.TeamWorkspace != workspace || !retained.TeamWorkspaceOwned {
 		t.Fatalf("layout was lost after cleanup failure: %+v", retained)
 	}
 
 	t.Setenv("FAKE_HERDR_FAIL", "")
-	if code, stderr := runtimeErrorOutput(t, "close"); code != 0 {
-		t.Fatalf("retry close failed: %s", stderr)
+	if code, stderr := runtimeErrorOutput(t, "finish"); code != 0 {
+		t.Fatalf("retry finish failed: %s", stderr)
 	}
 	final := f.run(t)
-	if !final.Closed || final.TeamWorkspace != "" || final.TeamWorkspaceOwned {
+	if !final.Closed || final.Outcome != "completed" || final.TeamWorkspace != "" || final.TeamWorkspaceOwned {
 		t.Fatalf("retry did not finish cleanup: %+v", final)
 	}
 }

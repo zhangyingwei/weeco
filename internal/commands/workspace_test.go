@@ -57,10 +57,10 @@ func TestRuntimeCloseRemovesOwnedWorkspace(t *testing.T) {
 	}
 	f.asLead(t)
 	acceptPass(t, f, "writer", "1")
-	if Run([]string{"close"}) != 0 {
-		t.Fatal("close failed")
-	}
 	closed := f.run(t)
+	if !closed.Closed || closed.Outcome != "completed" {
+		t.Fatalf("accept did not complete the run: %+v", closed)
+	}
 	if closed.TeamWorkspace != "" || closed.TeamWorkspaceOwned {
 		t.Fatalf("closed run kept its owned workspace: %+v", closed)
 	}

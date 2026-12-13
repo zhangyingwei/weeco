@@ -20,6 +20,7 @@ commands:
   report   submit this member's result or blocker
   accept   record that the lead accepted a submitted turn
   close    close this run's member panes
+  finish   close accepted members, clean up and finalize the run
   prune    delete local records of closed runs
   config   write, show or migrate the global model configuration
   policy   print the resolved workflow policy
@@ -60,6 +61,8 @@ func Run(args []string) int {
 		return cmdAccept(args[1:])
 	case "close":
 		return cmdClose(args[1:])
+	case "finish":
+		return cmdFinish(args[1:])
 	case "prune":
 		return cmdPrune(args[1:])
 	case "config":

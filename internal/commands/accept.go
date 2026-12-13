@@ -85,6 +85,24 @@ func cmdAccept(args []string) int {
 	fmt.Printf("member: %s\nturn: %d\nresult: %s\nreport: %s\nnote: %s\n", name, acceptedTurn, result, report, notePath)
 	if result == "fail" {
 		fmt.Printf("next: send the rework with weeco send %s --file %s\n", name, notePath)
+		return 0
+	}
+
+	// A pass is terminal for this member. Close it in the same command so the
+	// lead cannot leave accepted work open by forgetting a second action.
+	closedNow, closeErr := closeMember(runID, name, false, "")
+	if closeErr != nil {
+		return fail(fmt.Errorf("pass recorded; close failed: %w; retry: weeco close %s", closeErr, name))
+	}
+	if closedNow {
+		fmt.Printf("closed: %s\n", name)
+	}
+	closed, outcome, _, finalizeErr := finalizeRun(runID)
+	if finalizeErr != nil {
+		return fail(fmt.Errorf("member %s closed; run finalization failed: %w; retry: weeco finish", name, finalizeErr))
+	}
+	if closed {
+		printRunResult(outcome, run.Dir)
 	}
 	return 0
 }
