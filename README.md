@@ -92,7 +92,7 @@ Wayland、真实 Linux 桌面、Windows 深色模式、新包更新下载/安装
 
 最小运行记录保存在 `~/.weeco/runs/<id>/run.json`，并保留任务、报告快照。`status` 先返回报告开头摘要和完整报告路径；负责人按摘要决定是否打开全文，验收仍以实际产物与原始来源为准。CLI 管理成员与通信，成果仍由团队按实际任务交付；负责人核对当前版本、原始来源和实际观察，说明未验证项与剩余问题。已关闭 run 的本地记录用 `weeco prune` 删除（`--dry-run` 先预览）；未关闭的 run 一律保留，`prune` 不关闭成员、不删除 worktree。
 
-v0.13.2 在扁平命令接口上新增 `finish`，并将 `accept --result pass` 改为验收后立即自动关闭成员（`pass` 后禁止 `send`/`report`/复用），由 `finalizeRun` 统一收尾 run 与 `outcome`（`completed`/`canceled`）；等级、自定义员工（`employees`）、验收记录、报告摘要和 `prune` 未知 flag 校验等能力保持不变，不提供旧流程兼容层。App 首次启动/内部安装器把旧二进制、技能源和 PATH shim 重命名到 `~/.weeco/backups/` 后再写入新内容；Windows 默认把默认 shim 目录追加到当前用户 Path（`--no-path` 关闭）。未知用户文件会报告冲突，需 `--force` 才备份并替换。安装不再写 Agent 技能目录或旧 slash 命令。升级不会回滚历史信任设置；归档位置与处理结果见安装输出。
+v0.13.3 在 v0.13.2 扁平命令接口的基础上新增内嵌技能规范 `weeco-docs.md` 与 `workflow.doc_evolve` 策略（默认 `auto`，支持 `ask`/`never`），在 `/weeco` 开发周期内按“共享文件唯一写者 + `Docs match source` + `Seen 3×` 晋升剪枝”自动维护目标项目文档与错题本；其余命令接口（`finish`、`accept` 自动关闭、等级、自定义员工 `employees`、验收记录、报告摘要和 `prune` 未知 flag 校验）保持不变，不提供旧流程兼容层。App 首次启动/内部安装器把旧二进制、技能源和 PATH shim 重命名到 `~/.weeco/backups/` 后再写入新内容；Windows 默认把默认 shim 目录追加到当前用户 Path（`--no-path` 关闭）。未知用户文件会报告冲突，需 `--force` 才备份并替换。安装不再写 Agent 技能目录或旧 slash 命令。升级不会回滚历史信任设置；归档位置与处理结果见安装输出。
 
 ## 开发与验证
 
@@ -108,7 +108,7 @@ make build
 
 真实 Herdr 环境用 Python + Vue 记事本项目跑过 Claude 成员的主要流程：负责人写需求与任务、两名成员并行实现、backend/checker 正常提交报告、负责人独立运行测试与 HTTP 集成、独立 checker 发现后端 id 越界缺陷、`send` 返工修复；当时前端成员因 `npm` 构建被审批拒绝而提交 blocked，构建由负责人完成并以 cancel 关闭，不是所有成员都正常提交。这属于文档自述：日期、机器、命令与原始输出均未留存，仓库内无法复核。
 
-v0.13.2 已在真实 Herdr 环境用贪吃蛇 HTML 项目（OMP 成员）验证 `start → report → 独立核对 → accept fail → send 返工 → accept pass 自动关闭 → run completed → workspace 自动关闭` 主路径；`finish` 重试与 `close --cancel` 路径目前由自动化测试（fake Herdr）覆盖。v0.13.0 的自定义员工启动、配置可见、报告、验收与关闭链路已在真实 Herdr 环境用 OMP 冒烟；另用小型 Go 修复任务验证了实现、隐藏验收、独立核对与返工闭环。等级、候选失败转移、画师、`send` 投递确认、`status --wait` 超时、多成员并发关闭与运行锁并发仍主要经过自动回归（fake Herdr）。画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。
+v0.13.3 已在真实 Herdr 环境用原生 HTML 无限画布画板新项目（4 轮）与存量老项目（1 轮）验证 `weeco-docs` 的新项目建骨架、`/clear` 跨会话错题传承、纯内部重构零文档扰动、`Seen 3×` 自治晋升剪枝以及老项目首次询问不毁原文档。v0.13.2 已在真实 Herdr 环境用贪吃蛇 HTML 项目（OMP 成员）验证 `start → report → 独立核对 → accept fail → send 返工 → accept pass 自动关闭 → run completed → workspace 自动关闭` 主路径；`finish` 重试与 `close --cancel` 路径目前由自动化测试（fake Herdr）覆盖。v0.13.0 的自定义员工启动、配置可见、报告、验收与关闭链路已在真实 Herdr 环境用 OMP 冒烟；另用小型 Go 修复任务验证了实现、隐藏验收、独立核对与返工闭环。等级、候选失败转移、画师、`send` 投递确认、`status --wait` 超时、多成员并发关闭与运行锁并发仍主要经过自动回归（fake Herdr）。画师默认使用 Codex 后能否稳定产出图片，需要单独做真实冒烟。
 
 真实测试暴露并修复了两个审批相关问题：成员上报曾被 auto 分类器判为缺少授权；成员 pane 停在模态提示时 herdr 仍报告 prompt 成功。现在 Claude 成员以 `bypassPermissions` 启动并挂 PreToolUse guard，Codex 使用 `workspace-write` 沙箱，PI/OMP 使用 `tool_call` guard；`send` 会等待成员真正进入 `working`。Claude/PI/OMP 的 guard 是护栏，不是沙箱，脚本混淆或解释器内删除仍可能绕过；Codex 的沙箱限制写入范围。成员权限与栅栏边界必须在任务中写清；小样本也不能证明任意领域任务都可靠。
 
