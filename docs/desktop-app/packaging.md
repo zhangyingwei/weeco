@@ -186,7 +186,7 @@ Linux：包不做代码签名；如需仓库签名，由发布流程在包生成
 - `tagPrefix` 固定 `desktop-v`：桌面版标签为 `desktop-v1.1.3`，不会与旧 CLI 标签（`v0.12.x`）混淆；MyGo 通过 prefix 找最新的桌面 release。独立 CLI release 已停发，CLI 随 App 发布。
 - **普通构建不需要私钥**：没有 `MYGO_UPDATER_PRIVATE_KEY`（或仓库外的 `updates.privateKey`）时，`mygo build` 输出 `Not signing an update: set MYGO_UPDATER_PRIVATE_KEY or updates.privateKey`，仍正常产出 App、DMG、Windows 安装包、Linux 包；只是不产签名更新归档。`make desktop-build` / `make desktop-dist` 因此可离线复现。
 - 发布构建：设置 `MYGO_UPDATER_PRIVATE_KEY`（CI secret）后执行 `go tool mygo build -platform ... -upload`，生成签名归档、`update-<target>.json`、delta，并上传到该版本 GitHub release（草稿）或 `updates.s3` 桶。
-- 历史条件（1.0.0 发布前）：仓库没有 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“还没有可用的桌面版本（UPD-404）”。`desktop-v1.0.0`、`desktop-v1.0.1`、`desktop-v1.0.2`、`desktop-v1.1.0`、`desktop-v1.1.1`、`desktop-v1.1.2` 均已发布并带 `update-*.json`，当前读者不应再把 UPD-404 当成现状。
+- 历史条件（1.0.0 发布前）：仓库没有 `desktop-v*` release / 更新清单，App 的“检查更新”会显示“还没有可用的桌面版本（UPD-404）”。`desktop-v1.0.0`、`desktop-v1.0.1`、`desktop-v1.0.2`、`desktop-v1.1.0`、`desktop-v1.1.1`、`desktop-v1.1.2`、`desktop-v1.1.3` 均已发布并带 `update-*.json`，当前读者不应再把 UPD-404 当成现状。
 - 更新发现不依赖 GitHub REST API：App 通过 `https://github.com/zhangyingwei/weeco/releases.atom` 找到最新的 `desktop-v*`（跳过含 `-` 的预发布标签），再下载该 release 的签名清单 `update-<target>.json`。这样不会触发未认证 REST API 的 60 次/小时限流。
 - 更新窗口固定简体中文；检查/下载失败统一输出「错误码 + 中文说明 + 截断后的原始错误」，码表见 `desktop/update_source.go`（`UPD-101` 网络、`UPD-102` 超时、`UPD-403` 访问被拒/限流、`UPD-404` 无桌面版本、`UPD-500` 服务异常、`UPD-901` 清单异常、`UPD-902` 下载失败、`UPD-903` 不安全地址）。
 - 顺序：先跑 `make desktop-check`/`make desktop-dist`，再改 `mygo.json` 的 app 版本并打 `desktop-v<app version>` 标签；App 与 CLI 的版本各自独立。
@@ -282,14 +282,14 @@ make desktop-dist
 
 查询方式：`gh release view desktop-v1.0.0 --json assets`（2026-12-10）。
 
-### 当前 1.1.2 release 资产
+### 当前 1.1.3 release 资产
 
-| `desktop-v1.1.2` 资产 | 字节 |
+| `desktop-v1.1.3` 资产 | 字节 |
 |---|---|
-| `weeco-1.1.2.dmg` | 26,006,016 |
-| `weeco-setup-1.1.2-amd64.exe` | 16,830,097 |
-| `weeco-setup-1.1.2-arm64.exe` | 15,482,215 |
-| `weeco_1.1.2_amd64.deb` | 22,592,998 |
-| `weeco-1.1.2-linux-amd64.tar.gz` | 22,603,628 |
+| `weeco-1.1.3.dmg` | 26,015,744 |
+| `weeco-setup-1.1.3-amd64.exe` | 16,837,421 |
+| `weeco-setup-1.1.3-arm64.exe` | 15,492,591 |
+| `weeco_1.1.3_amd64.deb` | 22,600,738 |
+| `weeco-1.1.3-linux-amd64.tar.gz` | 22,613,513 |
 
-查询方式：`gh release view desktop-v1.1.2 --json assets`（2026-12-13）。本地 `make desktop-dist` 产物的 SHA-256 与 release 资产一致，上表字节数与本地产物相同。
+查询方式：`gh release view desktop-v1.1.3 --json assets`（2026-12-14）。本地 `make desktop-dist` 产物字节数与 release 资产一致，并通过 `desktoppack verify` 5 目标核验。
