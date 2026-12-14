@@ -64,13 +64,14 @@ var (
 // Workflow is the policy the Skill follows. It does not change the team
 // protocol: it supplies defaults for decisions that otherwise need a question
 // (execution ceiling, prototype, workspace) and gates the lead's judgment
-// (independent check, code_gc, stop conditions).
+// (independent check, code_gc, doc_evolve, stop conditions).
 type Workflow struct {
 	ExecutionCeiling string   `json:"execution_ceiling"`
 	Prototype        string   `json:"prototype"`
 	Workspace        string   `json:"workspace"`
 	IndependentCheck string   `json:"independent_check"`
 	CodeGC           string   `json:"code_gc"`
+	DocEvolve        string   `json:"doc_evolve"`
 	DefaultLevel     string   `json:"default_level"`
 	Language         string   `json:"language"`
 	StopBefore       []string `json:"stop_before"`
@@ -87,6 +88,7 @@ func DefaultWorkflow() Workflow {
 		Workspace:        "ask",
 		IndependentCheck: "risky",
 		CodeGC:           "major",
+		DocEvolve:        "auto",
 		DefaultLevel:     DefaultLevel,
 		Language:         "zh-CN",
 		StopBefore:       []string{},
@@ -101,6 +103,7 @@ var (
 	validWorkspaces        = map[string]bool{"ask": true, "worktree": true, "current": true}
 	validIndependentChecks = map[string]bool{"risky": true, "always": true, "never": true}
 	validCodeGCs           = map[string]bool{"major": true, "ask": true, "always": true, "never": true}
+	validDocEvolves        = map[string]bool{"auto": true, "ask": true, "never": true}
 )
 
 // effortPattern accepts the shape of a CLI reasoning level. The set is not
@@ -532,6 +535,9 @@ func validateFile(path string, fc *fileConfig) error {
 		if workflow.CodeGC != "" && !validCodeGCs[workflow.CodeGC] {
 			return fmt.Errorf("%s: workflow.code_gc must be major, ask, always or never", path)
 		}
+		if workflow.DocEvolve != "" && !validDocEvolves[workflow.DocEvolve] {
+			return fmt.Errorf("%s: workflow.doc_evolve must be auto, ask or never", path)
+		}
 		if workflow.DefaultLevel != "" && !validLevel(workflow.DefaultLevel) {
 			return fmt.Errorf("%s: workflow.default_level must be %s", path, strings.Join(LevelNames, ", "))
 		}
@@ -732,6 +738,9 @@ func mergeWorkflow(base, override Workflow) Workflow {
 	if override.CodeGC != "" {
 		base.CodeGC = override.CodeGC
 	}
+	if override.DocEvolve != "" {
+		base.DocEvolve = override.DocEvolve
+	}
 	if override.DefaultLevel != "" {
 		base.DefaultLevel = override.DefaultLevel
 	}
@@ -756,6 +765,7 @@ func normalizeWorkflow(w Workflow) Workflow {
 	w.Workspace = strings.ToLower(strings.TrimSpace(w.Workspace))
 	w.IndependentCheck = strings.ToLower(strings.TrimSpace(w.IndependentCheck))
 	w.CodeGC = strings.ToLower(strings.TrimSpace(w.CodeGC))
+	w.DocEvolve = strings.ToLower(strings.TrimSpace(w.DocEvolve))
 	w.DefaultLevel = strings.ToLower(strings.TrimSpace(w.DefaultLevel))
 	w.Language = strings.TrimSpace(w.Language)
 	w.StopBefore = normalizeStopBefore(w.StopBefore)
@@ -807,8 +817,8 @@ func (w Workflow) Describe() string {
 	if len(w.StopBefore) > 0 {
 		stop = strings.Join(w.StopBefore, "; ")
 	}
-	return fmt.Sprintf("execution_ceiling: %s\nprototype: %s\nworkspace: %s\nindependent_check: %s\ncode_gc: %s\ndefault_level: %s\nlanguage: %s\nwait_timeout_s: %d\nready_timeout_ms: %d\nstop_before: %s\n",
-		w.ExecutionCeiling, w.Prototype, w.Workspace, w.IndependentCheck, w.CodeGC,
+	return fmt.Sprintf("execution_ceiling: %s\nprototype: %s\nworkspace: %s\nindependent_check: %s\ncode_gc: %s\ndoc_evolve: %s\ndefault_level: %s\nlanguage: %s\nwait_timeout_s: %d\nready_timeout_ms: %d\nstop_before: %s\n",
+		w.ExecutionCeiling, w.Prototype, w.Workspace, w.IndependentCheck, w.CodeGC, w.DocEvolve,
 		w.DefaultLevel, w.Language, w.WaitTimeoutS, w.ReadyTimeoutMS, stop)
 }
 
@@ -907,8 +917,8 @@ func (c *Config) Describe() string {
 		fmt.Fprintf(&b, "legacy: ignored fields: %s\n", strings.Join(c.Legacy, ", "))
 	}
 	wf := c.WorkflowPolicy()
-	fmt.Fprintf(&b, "workflow: execution_ceiling=%s prototype=%s workspace=%s independent_check=%s code_gc=%s default_level=%s language=%s\n",
-		wf.ExecutionCeiling, wf.Prototype, wf.Workspace, wf.IndependentCheck, wf.CodeGC, wf.DefaultLevel, wf.Language)
+	fmt.Fprintf(&b, "workflow: execution_ceiling=%s prototype=%s workspace=%s independent_check=%s code_gc=%s doc_evolve=%s default_level=%s language=%s\n",
+		wf.ExecutionCeiling, wf.Prototype, wf.Workspace, wf.IndependentCheck, wf.CodeGC, wf.DocEvolve, wf.DefaultLevel, wf.Language)
 	for _, level := range LevelNames {
 		fmt.Fprintf(&b, "%-7s %s\n", level+":", FormatCandidates(c.Levels[level]))
 	}
@@ -966,6 +976,7 @@ const Example = `{
     "workspace": "ask",
     "independent_check": "risky",
     "code_gc": "major",
+    "doc_evolve": "auto",
     "default_level": "mid",
     "language": "zh-CN",
     "stop_before": [],

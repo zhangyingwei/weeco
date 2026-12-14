@@ -280,7 +280,7 @@ func TestWorkflowDefaultsAndPartialOverride(t *testing.T) {
 	}
 	wf := cfg.WorkflowPolicy()
 	if wf.ExecutionCeiling != "P1" || wf.Prototype != "never" || wf.Workspace != "ask" ||
-		wf.IndependentCheck != "risky" || wf.CodeGC != "major" || wf.DefaultLevel != "mid" ||
+		wf.IndependentCheck != "risky" || wf.CodeGC != "major" || wf.DocEvolve != "auto" || wf.DefaultLevel != "mid" ||
 		wf.Language != "zh-CN" || wf.WaitTimeoutS != 120 || wf.ReadyTimeoutMS != 60000 {
 		t.Fatalf("workflow = %+v", wf)
 	}
@@ -312,6 +312,28 @@ func TestWorkflowCodeGCOverrideAndNormalize(t *testing.T) {
 	}
 }
 
+func TestWorkflowDocEvolveOverrideAndNormalize(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{" auto ", "auto"},
+		{"ASK", "ask"},
+		{"Never", "never"},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.json")
+		writeConfig(t, path, `{"workflow":{"doc_evolve":"`+tc.raw+`"}}`)
+		cfg, err := LoadFiles(path, "")
+		if err != nil {
+			t.Fatalf("%q: %v", tc.raw, err)
+		}
+		if got := cfg.WorkflowPolicy().DocEvolve; got != tc.want {
+			t.Fatalf("%q: doc_evolve = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
 func TestWorkflowRejectsInvalidValues(t *testing.T) {
 	cases := []struct {
 		name string
@@ -323,6 +345,7 @@ func TestWorkflowRejectsInvalidValues(t *testing.T) {
 		{"workspace", `{"workflow":{"workspace":"auto"}}`, "workspace"},
 		{"check", `{"workflow":{"independent_check":"no"}}`, "independent_check"},
 		{"code_gc", `{"workflow":{"code_gc":"sometimes"}}`, "code_gc"},
+		{"doc_evolve", `{"workflow":{"doc_evolve":"always"}}`, "doc_evolve"},
 		{"level", `{"workflow":{"default_level":"huge"}}`, "default_level"},
 		{"removed_max_members", `{"workflow":{"max_members":4}}`, "max_members"},
 		{"wait", `{"workflow":{"wait_timeout_s":4000}}`, "wait_timeout_s"},
@@ -345,7 +368,7 @@ func TestWorkflowRejectsInvalidValues(t *testing.T) {
 func TestSaveGlobalPreservesWorkflow(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WEECO_HOME", dir)
-	writeConfig(t, GlobalPath(), `{"workflow":{"prototype":"never","code_gc":"ask","stop_before":["生产发布"]}}`)
+	writeConfig(t, GlobalPath(), `{"workflow":{"prototype":"never","code_gc":"ask","doc_evolve":"ask","stop_before":["生产发布"]}}`)
 
 	cfg := Builtin()
 	cfg.Levels["mid"] = []Candidate{{Agent: "codex", Model: "gpt-6", Effort: "high"}}
@@ -361,7 +384,7 @@ func TestSaveGlobalPreservesWorkflow(t *testing.T) {
 	if err := json.Unmarshal(data, &fc); err != nil {
 		t.Fatal(err)
 	}
-	if fc.Workflow == nil || fc.Workflow.Prototype != "never" || fc.Workflow.CodeGC != "ask" ||
+	if fc.Workflow == nil || fc.Workflow.Prototype != "never" || fc.Workflow.CodeGC != "ask" || fc.Workflow.DocEvolve != "ask" ||
 		strings.Join(fc.Workflow.StopBefore, ",") != "生产发布" {
 		t.Fatalf("workflow not preserved: %+v", fc.Workflow)
 	}

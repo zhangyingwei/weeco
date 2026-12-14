@@ -8,7 +8,7 @@
 
 默认团队只用 `senior`、`mid`、`junior`、`temp` 四个内置等级员工，默认取 `policy.default_level`（内置 `mid`）。全局配置的 `employees` 可以配置自定义员工（含内置画师），按名字调用；字段只有 `name`、`description`（什么场景需要他）、`agent`、`model`、`effort`，没有 key、内部 ID、Profile、工作类型或权限开关。内置画师是 `employees` 中唯一 `builtin: "artist"` 的条目，不能删除、名字可改，`--role artist` / `--role 画师` 仍兼容。用户点名某名自定义员工时，该员工优先使用；员工不可用时必须阻塞让用户修复，不能静默换成等级员工。
 
-每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选和自定义员工列表；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。执行上限、原型、工作区、独立检查、代码清理（`code_gc`）等默认值来自同一文件的 `workflow` 块，用 `weeco policy show [--json]` 查看生效策略。
+每个等级的模型候选只写在全局 `~/.weeco/config.json`，用 `weeco config check` 查看实际生效的候选和自定义员工列表；`model` 省略时使用对应 CLI 的默认模型。项目 `.weeco/config.json` 在 v1 中被忽略并给出一次警告，用 `weeco config migrate --project PATH` 把旧项目等级复制到全局文件。执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、文档维护与错题进化（`doc_evolve`）等默认值来自同一文件的 `workflow` 块，用 `weeco policy show [--json]` 查看生效策略。
 
 ## 安装
 

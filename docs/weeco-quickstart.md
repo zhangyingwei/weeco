@@ -85,6 +85,7 @@ weeco config check
     "workspace": "worktree",
     "independent_check": "always",
     "code_gc": "major",
+    "doc_evolve": "auto",
     "default_level": "senior",
     "language": "zh-CN",
     "stop_before": ["生产发布", "数据库迁移"]
@@ -92,7 +93,7 @@ weeco config check
 }
 ```
 
-`execution_ceiling` 为 `ask`（默认）时按旧规则询问；`P0`/`P1`/`P2`/`all` 直接执行到该级别。`prototype` 为 `ask`（默认）/`always`/`never`；`workspace` 为 `ask`（默认）/`worktree`/`current`；`independent_check` 为 `risky`（默认）/`always`/`never`；`code_gc` 控制代码清理审计（`weeco-gc`），为 `major`（默认，大节点由负责人自治完成诊断与安全区重构）/`always`（每次代码任务自治清理）/`ask`（大节点跑只读诊断后交用户勾选）/`never`。`code_gc` 是否触发看实际代码改动和阈值，不看成员类型或任务标签；无代码改动时在交付报告记录“无代码改动，未触发 GC”。团队成员不设硬人数上限，按分工收益决定。
+`execution_ceiling` 为 `ask`（默认）时按旧规则询问；`P0`/`P1`/`P2`/`all` 直接执行到该级别。`prototype` 为 `ask`（默认）/`always`/`never`；`workspace` 为 `ask`（默认）/`worktree`/`current`；`independent_check` 为 `risky`（默认）/`always`/`never`；`code_gc` 控制代码清理审计（`weeco-gc`），为 `major`（默认，大节点由负责人自治完成诊断与安全区重构）/`always`（每次代码任务自治清理）/`ask`（大节点跑只读诊断后交用户勾选）/`never`。`doc_evolve` 控制项目文档维护与错题进化（`weeco-docs`），为 `auto`（默认，新项目自动建骨架、收尾按真实纠偏更新错题本并在跨 3 次 Run 达 `Seen 3×` 时自治晋升入硬规范并披露；老项目首次启用仍先问一次）/`ask`（每次进化先提议再改）/`never`（完全关闭）。`code_gc` 是否触发看实际代码改动和阈值，不看成员类型或任务标签；无代码改动时在交付报告记录“无代码改动，未触发 GC”。团队成员不设硬人数上限，按分工收益决定。
 
 ## 用目标启动协作
 
@@ -104,7 +105,7 @@ weeco config check
 
 负责人使用已有目标和授权，按成果与依赖分配工作。这个简单任务可以由负责人写稿，1 名真实成员逐条核对材料、字数和空缺；人数共 2 人。任务复杂时按实际工作增加成员，不按固定领域岗位凑人数。
 
-动手前，负责人会先用简短要点说明：我理解的目标与交付物、不做什么、准备怎么分工、执行顺序、验收方式和关键假设。说明后直接开始，不等待确认；如果发现理解偏差，可以直接打断并提出修改。只有明确要求“先确认”、`policy.prototype=ask` 且涉及 UI 原型确认、或 `policy.execution_ceiling=ask` 且计划有分级需要确认执行上限时，负责人才会暂停等待。
+动手前，负责人会先用简短要点说明：我理解的目标与交付物、不做什么、准备怎么分工、执行顺序、验收方式和关键假设。说明后直接开始，不等待确认；如果发现理解偏差，可以直接打断并提出修改。只有明确要求“先确认”、`policy.prototype=ask` 且涉及 UI 原型确认、`policy.execution_ceiling=ask` 且计划有分级需要确认执行上限、或老项目首次启用 `weeco-docs`（`policy.doc_evolve != never`）需要确认一次时，负责人才会暂停等待。
 
 等级成员各定一个等级，默认取 `policy.default_level`；定级标准与员工规则见[团队工作模型](weeco-team-model.md#2-等级)。自定义员工按名字启动，不需要等级。需要专业能力时按名字引入 `employees` 中的自定义员工；需要生成图片时派内置画师（默认 Codex，可在 `employees` 中调整）。用户点名某名自定义员工时，该员工优先；不可用时阻塞让用户修复，不能静默替换。
 

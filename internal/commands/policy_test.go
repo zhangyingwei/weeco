@@ -34,7 +34,7 @@ func TestPolicyShowDefaults(t *testing.T) {
 	}
 	if payload.Policy.ExecutionCeiling != "ask" || payload.Policy.Prototype != "ask" ||
 		payload.Policy.Workspace != "ask" || payload.Policy.IndependentCheck != "risky" ||
-		payload.Policy.CodeGC != "major" || payload.Policy.DefaultLevel != "mid" ||
+		payload.Policy.CodeGC != "major" || payload.Policy.DocEvolve != "auto" || payload.Policy.DefaultLevel != "mid" ||
 		payload.Policy.Language != "zh-CN" || payload.Policy.WaitTimeoutS != 120 ||
 		payload.Policy.ReadyTimeoutMS != 60000 {
 		t.Fatalf("policy = %+v", payload.Policy)
@@ -50,7 +50,7 @@ func TestPolicyShowReadsWorkflow(t *testing.T) {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"workflow":{"execution_ceiling":"P2","prototype":"never","workspace":"worktree","independent_check":"always","code_gc":"ask","default_level":"senior","language":"en","stop_before":["生产发布"],"wait_timeout_s":60}}`
+	body := `{"workflow":{"execution_ceiling":"P2","prototype":"never","workspace":"worktree","independent_check":"always","code_gc":"ask","doc_evolve":"ask","default_level":"senior","language":"en","stop_before":["生产发布"],"wait_timeout_s":60}}`
 	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +68,7 @@ func TestPolicyShowReadsWorkflow(t *testing.T) {
 		"workspace: worktree",
 		"independent_check: always",
 		"code_gc: ask",
+		"doc_evolve: ask",
 		"default_level: senior",
 		"language: en",
 		"wait_timeout_s: 60",
@@ -103,6 +104,7 @@ func TestMemberPolicyBlock(t *testing.T) {
 	workflow := config.DefaultWorkflow()
 	workflow.ExecutionCeiling = "P1"
 	workflow.CodeGC = "always"
+	workflow.DocEvolve = "ask"
 	workflow.StopBefore = []string{"生产发布", "数据库\n迁移"}
 	workflow.Language = "en"
 	block := memberPolicyBlock(workflow)
@@ -116,8 +118,8 @@ func TestMemberPolicyBlock(t *testing.T) {
 			t.Errorf("block missing %q:\n%s", want, block)
 		}
 	}
-	if strings.Contains(block, "code_gc") {
-		t.Errorf("lead-only code_gc must not be injected into regular member block:\n%s", block)
+	if strings.Contains(block, "code_gc") || strings.Contains(block, "doc_evolve") {
+		t.Errorf("lead-only code_gc/doc_evolve must not be injected into regular member block:\n%s", block)
 	}
 	for _, forbidden := range []string{"画师", "不适用", "豁免"} {
 		if strings.Contains(block, forbidden) {

@@ -302,6 +302,14 @@ weeco send lead --run <id> --file /abs/question.md
 
 `code_gc` 的执行细节与两轮 Turn 闭环见负责人 Skill 的「检查、清理与交付」和 `weeco-gc.md`。
 
+### 文档维护与错题进化（`weeco-docs`）
+
+项目文档维护与错题进化由 `policy.doc_evolve` 控制（默认 `auto`，可选 `ask` / `never`），完整规则见 `weeco-docs.md`：
+
+- **角色分工**：全局共享文档（`AGENTS.md`、`CLAUDE.md`、`LESSONS.md`、`docs/subsystems/README.md`、`docs/code-standards.md`）由负责人作为唯一写者串行维护；工程成员只按授权范围同步对应子系统现状文档（`docs/subsystems/<module>.md`），纯内部重构不改文档。
+- **新旧项目启用**：新项目在 `auto` 下按需建立最小骨架，不建空壳文件；老项目首次接入时即使 `auto` 也先询问用户一次，沿用既有文档并只补写本次真实改动的子系统。
+- **验收与收尾进化**：开发验收阶段核对 `Docs match source`；在 `weeco-gc` 之后、最终交付之前，仅在出现结构变化或真实纠偏（`accept fail`、独立检查反例、`weeco-gc` 新引入 P0 或老板当场纠偏）时沉淀 `LESSONS.md`（无真实纠偏不写）。同类教训跨 3 次不同 Run 达到 `Seen 3×` 时，`auto` 模式下由负责人直接晋升入 `docs/code-standards.md`、从 `LESSONS.md` 剪枝并在交付报告显式披露；`ask` 模式下以建议呈现交用户拍板。
+
 ### 返工
 
 发现问题时，写清：
@@ -355,7 +363,7 @@ weeco accept checker --turn N --result fail --file /abs/rework-note.txt
 
 ### 用户可配的内容
 
-每个等级有一组模型候选；顶层 `employees` 数组配置自定义员工，内置画师是其中 `builtin: "artist"` 的一项；`workflow` 块配置执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、默认等级、语言、停止条件和超时。未写的字段由内置默认值决定，`weeco policy show` 显示最终生效策略。
+每个等级有一组模型候选；顶层 `employees` 数组配置自定义员工，内置画师是其中 `builtin: "artist"` 的一项；`workflow` 块配置执行上限、原型、工作区、独立检查、代码清理（`code_gc`）、文档维护与错题进化（`doc_evolve`）、默认等级、语言、停止条件和超时。未写的字段由内置默认值决定，`weeco policy show` 显示最终生效策略。
 
 ```json
 {

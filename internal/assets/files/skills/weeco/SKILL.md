@@ -35,6 +35,7 @@ App 安装成功后，唯一 CLI 固定在 `~/.weeco/bin/weeco`（Windows 为 `~
 | `prototype` | `ask` | UI 任务：`ask` 询问 / `always` 先做原型 / `never` 跳过原型 | 仅 `ask`（原型成稿后必确认） |
 | `independent_check` | `risky` | 独立检查：`always` 每项 / `risky` 高错误代价项（见「检查、清理与交付」）/ `never` 负责人自验 | 否 |
 | `code_gc` | `major` | 代码清理：`major` 大节点自治 / `always` 每次自治 / `ask` 交用户勾选 / `never` 关闭 | 仅 `ask` |
+| `doc_evolve` | `auto` | 项目文档维护与错题进化：`auto` 自治（老项目首次仍询问一次）/ `ask` 建档与晋升交用户确认 / `never` 关闭 | 老项目首次 / `ask` |
 | `default_level` | `mid` | 未显式指定 `--level` 时的默认等级 | 否 |
 | `language` | `zh-CN` | 文档、报告、提交信息与面向用户说明的语言 | 否 |
 | `stop_before` | `[]` | 命中列表中的操作前必须让用户确认（仅追加暂停点；语义见下） | 命中时 |
@@ -89,8 +90,16 @@ weeco start --name ... --role ... \
 
 动手前用简短要点说明：目标与交付物（及明确不做什么）、工作区（路径与分支）、工作拆解（人数、等级/角色、产物与文件归属、依赖与并行）、执行顺序、验收方式与证据、关键假设与待决问题。
 
-- **开工前暂停**仅限：用户明确要求先确认；工作区有未提交改动或 Herdr 报 Git 信任问题；`policy.execution_ceiling=ask` 且文档有 P0/P1/P2；`policy.prototype=ask` 且涉及 UI 原型。其他情况说明后直接开始，用户提出修改则按修改调整。
+- **开工前暂停**仅限：用户明确要求先确认；工作区有未提交改动或 Herdr 报 Git 信任问题；`policy.execution_ceiling=ask` 且文档有 P0/P1/P2；`policy.prototype=ask` 且涉及 UI 原型；`policy.doc_evolve != never` 且老项目尚未接入文档维护体系时首次开工询问一次（或 `policy.doc_evolve=ask` 需建档时）。其他情况说明后直接开始，用户提出修改则按修改调整。
 - **执行与收尾中暂停**：命中 `policy.stop_before`；UI 原型完成待用户确认；`policy.code_gc=ask` 时 Turn 1 清单待用户勾选；成员阻塞需用户决策；worktree 交付前的合并/保留/删除决策。
+
+### 项目文档探测与启用（`weeco-docs`）
+
+规则详阅 [weeco-docs.md](weeco-docs.md)（按 `policy.doc_evolve` 控制，默认 `auto`）。
+
+- **先探测**：开工前检查仓库是否存在 `AGENTS.md`、`CLAUDE.md`、`LESSONS.md`、`docs/subsystems/` 及既有规范/架构文档。已有文档须在拆任务前阅读，并将相关子系统文档路径与近期错题写入对应成员任务文件。
+- **新项目**（无已有代码或尚无文档体系的起步项目）：`auto` 下在首个实质性开发 Run 按最小骨架按需创建（`AGENTS.md`、`CLAUDE.md` 及有清晰模块边界时的 `docs/subsystems/README.md` 与首批子系统文档；**不建空的 `LESSONS.md` 或空规范**）；`ask` 下开工前确认一次；`never` 关闭。
+- **老项目**（已有代码且尚未接入本体系）：即使 `policy.doc_evolve=auto`，**首次开工也必须询问老板一次**是否启用增量文档维护与错题本（并说明将沿用既有 `CLAUDE.md`/`docs/`，不覆盖原文件、按“改到哪块补哪块”建子系统文档）。老板拒绝则跳过；若仓库已接入（如路由已指向 `LESSONS.md` 或 `docs/subsystems/`），后续 Run 不再重复询问。
 
 ### 计划分级与执行上限
 
@@ -126,7 +135,7 @@ weeco start --name ... --role ... \
 - 画师：内置画师是 `employees` 中唯一 `builtin: "artist"` 的员工，不能删除，名字可改；`--role artist` / `--role 画师` 仍兼容，启动前确认其 Agent 已安装（`weeco agents`），未安装先改配置或说明阻塞。精确文字、二维码、图表交 `junior` 合成。
 - 语言：文档、报告、提交信息与面向用户说明用 `policy.language`；代码、命令和项目既有文档保持原语言。
 - 文件落盘：项目代码、文档、设计、原型放项目内；**任务文件、成员报告、验收备注、GC 日志与探针等过程文件放系统临时目录（如 `/tmp/weeco-<slug>/`）**，避免污染项目 Git 工作区。CLI 只自动快照 `--task` 指向的任务文件、`report` 提交的报告和 `accept` 的验收备注到 `~/.weeco/runs/<id>/`；GC 日志、探针、命令输出等其他过程文件不会被快照，需要留存时写进报告或自己保存。任务引用的共享材料须在项目或 run 目录有可读副本。
-- 任务文件必备项：目标、等级或自定义员工、边界、原始材料位置、负责产物或文件（共享工作区写明归属）、依赖、交付位置、执行上限、核验标准（UI 任务另写原型路径或 UI 验收标准）。
+- 任务文件必备项：目标、等级或自定义员工、边界、原始材料位置、负责产物或文件（共享工作区写明归属）、依赖、交付位置、执行上限、核验标准（UI 任务另写原型路径或 UI 验收标准；启用 `weeco-docs` 时另写关联子系统文档路径、相关错题及契约同步要求）。
 - 运行与安全：成员须为真实 Herdr pane，缺 `herdr` 或 Agent CLI 时说明阻塞，不把单会话模拟成团队。成员以最大权限启动（Claude `bypassPermissions` + PreToolUse guard / PI·OMP 最大权限 + `tool_call` guard / Codex `workspace-write` 沙箱）；启动 Claude 前自动写工作目录与 worktree 主检出根信任记录。guard 仅覆盖 Bash 不覆盖文件写入工具，不得通过 `send` 要求成员绕过。
 
 ### 协作命令
@@ -153,7 +162,7 @@ weeco policy show
 - **run 生命周期**：`accept pass` 记录验收并关闭该成员；最后一个成员关闭后 finalizer 才设置 `run.closed`，并给出 `outcome=completed` 或 `canceled`，同时清理 weeco 创建的 workspace。`pass` 后成员不能 `send`、不能新报告，也不可复用；同一 run 继续派活必须先启动新成员，且存在 accepted-open 成员时 `start` 会被拒绝。需要在最后一个成员验收后继续同一 run：先 `start` 新成员，再对最后一个成员执行 `accept pass`。`finish` 用于关闭已验收但尚未关闭的成员、重试 owned workspace 清理；存在 running/pending/fail 成员时拒绝。`close --cancel --reason` 结束成员但 `outcome=canceled`，不能冒充完成。worktree 场景的新 run 必须重新显式传入 `--dir` 和 `--team-pane`。
 - `start` 未确认成员真正开始 → 保留成员 tab，检查后 `send` 重试或 `close --cancel`。`send` 时成员仍在 `working` 会被拒绝，先等报告或检查 tab。发送后未确认进入新 turn 时，`send` 返回未确认错误并保留新 turn（不把旧完成当新完成），`status` 显示该成员 `delivery: pending`；重试前先检查成员 pane。
 - **等待报告（硬性）**：`start`/`send` 之后，负责人必须用 `status --wait` 等到本轮所有预期报告或阻塞到齐。`status --wait` 默认超时取 `policy.wait_timeout_s`（可 `--timeout SEC` 临时覆盖），但超时只表示这一次没等到：核对状态后必须重新执行 `status --wait`，不能结束回合改为“等待成员主动汇报”。正常 `report` 不会通知负责人 pane，只有 `send lead` 会；`idle`、无输出、超时均不代表完成。超时退出码保持 0，机器可读信号是 JSON 的 `reason: timeout`（文本输出的 `reason:` 行），不新增失败退出码或 flag。
-- 成员用 `report --turn N --file FILE` 提交（阻塞加 `--blocked`），必须用本轮收到的 N；`send lead --file FILE` 只通信，不等于授权。成员报告后等待返工或关闭，不自行验收、不自关团队、不用 `/weeco` 改角色。成员行为见 [member-prompt.md](member-prompt.md)，代码清理规范见 [weeco-gc.md](weeco-gc.md)。
+- 成员用 `report --turn N --file FILE` 提交（阻塞加 `--blocked`），必须用本轮收到的 N；`send lead --file FILE` 只通信，不等于授权。成员报告后等待返工或关闭，不自行验收、不自关团队、不用 `/weeco` 改角色。成员行为见 [member-prompt.md](member-prompt.md)，代码清理规范见 [weeco-gc.md](weeco-gc.md)，文档维护与错题进化规范见 [weeco-docs.md](weeco-docs.md)。
 
 ## 检查、清理与交付
 
@@ -177,7 +186,12 @@ weeco policy show
     - **Turn 1（只读诊断）**：按 [weeco-gc.md](weeco-gc.md) 只读扫描（`branch` 覆盖该分支全部已提交 + 未提交 + 新增文件），严禁改源码或向仓库留临时文件，提交分级清单。
     - **裁决**：① **本次改动新引入的 P0 缺陷**属于功能返工（先补测再修），不得跳过交付；② **安全区条目**（范围内 + 有测试覆盖 + 纯内部不改公开契约与外部行为）在 `major`/`always` 下由负责人过滤误报后直接 `weeco send gc` 写入批准 ID 清单与必跑测试命令进入 Turn 2（无安全区条目则直接 `accept gc --turn 1 --result pass`），在 `ask` 下交用户勾选；③ **非安全区条目**（存量历史债、无测试高风险清理、涉及公开契约或命中 `stop_before`）默认跳过，汇总进交付报告的「待确认清理建议」，不中途阻断流程。
     - **Turn 2（定向重构）**：`gc` 仅改批准条目并逐批跑静态检查与测试，失败条目立即回滚标为跳过。负责人核验实际 `git diff` 与全量测试确认零回归后，`accept gc --turn 2 --result pass`（会自动关闭 gc 成员；不再为安全区清理套娃派第二轮 `checker`），交付报告附精简清理对账摘要。
-- **交付报告门禁段**：写清 `code_gc`、UI 原型、独立检查、执行上限、工作区是否触发及实际证据；未触发也要写判断依据。
+- **文档同步与错题进化（`weeco-docs`，`policy.doc_evolve` 默认 `auto`）**：
+  - 顺序：开发与验收阶段同步核验 **`Docs match source`**（触及职责、接口、状态流转、配置、运行路径、兼容规则或失败行为的改动，须核对对应子系统文档已同步且路径/符号可解析；纯内部重构不改文档）；收尾进化放在 `weeco-gc` 之后、最终交付之前执行。
+  - **共享文件唯一写者**：全局共享文档（`AGENTS.md`、`CLAUDE.md`、`LESSONS.md`、`docs/subsystems/README.md`、`docs/code-standards.md`）统一由**负责人**串行更新，不交由多名并行成员同时修改。
+  - **收尾触发信号**（仅命中任一条时执行，干净无返工且无结构变化的常规 Run 跳过并在交付报告记录依据）：① 新项目首次建骨架或老项目补建了子系统文档，须更新 `AGENTS.md`/`CLAUDE.md`/`docs/subsystems/README.md`；② 本次 Run 发生过真实纠偏（`accept fail` 返工、独立检查反例、`weeco-gc` 新引入 P0 或老板当场纠偏）→ 负责人依据实际证据向 `LESSONS.md` 提炼 1–3 条教训并累加 `Seen N×`（无真实纠偏严禁硬凑）；③ `LESSONS.md` 存在达到跨 3 次不同 Run 的 `Seen 3×` 条目或超出 200 行预算。
+  - **`Seen 3×` 晋升与剪枝**：`auto` 模式下，负责人直接将 `Seen 3×` 教训晋升进 `docs/code-standards.md`（或落地为自动化测试/Lint），同步从 `LESSONS.md` 删除该条，并在交付报告中明确公示晋升内容与 3 次 Run 证据；`ask` 模式下不直接改硬规范，写入交付报告「待确认文档进化建议」交老板拍板。详细规范见 [weeco-docs.md](weeco-docs.md)。
+- **交付报告门禁段**：写清 `code_gc`、`doc_evolve`（含更新的现状文档、新增/删除的错题及依据、自治晋升条目或跳过依据）、UI 原型、独立检查、执行上限、工作区是否触发及实际证据；未触发也要写判断依据。
 - **报告摘要**：`status` 先给报告开头摘要和完整报告路径。先读摘要判断是否需要打开全文；需要返工定位、核验细节或摘要不足以判断时才读完整报告。摘要不是验收证据，仍以实际产物和原始来源为准。
 - **返工、验收与关闭**：
   - 发现问题 → `accept <alias> --turn N --result fail --file NOTE` 并 `send <alias> --file NOTE` 开返工轮（写清现象、期望、依据、修复边界）；负责人也可自修并重查受影响结果。
